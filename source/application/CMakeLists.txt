@@ -55,6 +55,7 @@ set(HEADERS
     run/GuiTraceSeed.h
     run/RayTracingDialog.h
     run/SelectSurfaceDialog.h
+    run/SurfacePowerDialog.h
     script/AboutScriptDialog.h
     script/CodeEditor.h
     script/GuiScriptSceneAdapter.h
@@ -129,6 +130,7 @@ set(SOURCES
     run/FluxAnalysisDialog.cpp
     run/RayTracingDialog.cpp
     run/SelectSurfaceDialog.cpp
+    run/SurfacePowerDialog.cpp
     script/AboutScriptDialog.cpp
     script/CodeEditor.cpp
     script/GuiScriptSceneAdapter.cpp
@@ -199,6 +201,7 @@ set(TONATIUHPP_SIMULATION_SOURCES
     core/ScientificFactoryCatalog.cpp
     core/SimulationSession.cpp
     core/TracePreparation.cpp
+    core/SurfacePowerFiles.cpp
 )
 set(TONATIUHPP_SIMULATION_HEADERS
     core/NativeTraceSignature.h
@@ -209,6 +212,7 @@ set(TONATIUHPP_SIMULATION_HEADERS
     core/ScientificFactoryCatalog.h
     core/SimulationSession.h
     core/TracePreparation.h
+    core/SurfacePowerFiles.h
 )
 add_library(TonatiuhSimulation STATIC
     ${TONATIUHPP_SIMULATION_SOURCES}
@@ -532,6 +536,7 @@ install(TARGETS ${ProjectName}
 # It is excluded from production builds configured with BUILD_TESTING=OFF.
 # The helper is inert in other test builds without the explicit test env vars.
 if(BUILD_TESTING)
+    target_link_libraries(tonatiuhpp-gui PRIVATE Qt6::Test)
     target_sources(tonatiuhpp-gui PRIVATE
         "${CMAKE_SOURCE_DIR}/../tests/integration/gui/NativeGuiAcceptance.cpp"
         "${CMAKE_SOURCE_DIR}/../tests/integration/gui/NativeGuiAcceptance.h"

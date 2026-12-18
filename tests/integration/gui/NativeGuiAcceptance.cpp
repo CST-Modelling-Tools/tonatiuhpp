@@ -19,20 +19,44 @@
 #include <QDebug>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QKeyEvent>
+#include <QWindow>
+#include <QUndoStack>
+#include <QTabWidget>
 #include <QPointer>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScreen>
+#include <QSettings>
 #include <QSpinBox>
 #include <QTimer>
+#include <QtTest/QTest>
+#include <QTableWidget>
+#include <QTreeView>
+#include <QItemSelectionModel>
+#include <QSet>
+#include <Inventor/actions/SoSearchAction.h>
+#include <Inventor/nodes/SoSelection.h>
+#include <Inventor/SoPath.h>
+#include <Inventor/nodes/SoCamera.h>
+#include "tree/SceneTreeModel.h"
+#include "kernel/run/InstanceNode.h"
+#include "kernel/scene/TSceneKit.h"
+#include "view/GraphicRoot.h"
+#include "view/GraphicView.h"
 #include <QWidget>
 
 #include "main/MainWindow.h"
@@ -48,6 +72,7 @@ public:
         : m_main(window), m_mode(std::move(mode)), m_report(std::move(report)),
           m_outputDir(std::move(outputDir)), m_scriptFile(std::move(scriptFile))
     {
+        m_stageClock.start();
         m_data.insert("schema", "tonatiuhpp.native-gui-acceptance.v1");
         m_data.insert("mode", m_mode);
         m_data.insert("status", "RUNNING");
@@ -59,20 +84,48 @@ public:
     {
         // Deliberately bounded; fail rather than leaving a modal test running
         // indefinitely. The caller can inspect the preserved report.
-        QTimer::singleShot(120000, [this] {
+        const int watchdogMs = m_mode == "surface-power-large-selection" ? 110000 : 120000;
+        QTimer::singleShot(watchdogMs, [this] {
             if (!m_finished) fail("Timed out while exercising real GUI widgets");
         });
         if (!m_main || !m_main->isVisible()) {
             fail("MainWindow not visible after GUI initialization");
             return;
         }
-        if (m_mode == "interactive-file") {
+        // The real GUI and all test modes must use the disposable settings
+        // directory, never the maintainer's native registry/preferences.
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
+        const QString settingsDir = qEnvironmentVariable("TONATIUHPP_NATIVE_GUI_SETTINGS_DIR");
+        const QString expectedSettings = QDir(settingsDir).absoluteFilePath("Tonatiuh/Cyprus.ini");
+        const QString actualSettings = QFileInfo(settings.fileName()).absoluteFilePath();
+        m_data.insert("settings_file", actualSettings);
+        if (settingsDir.isEmpty() || settings.format() != QSettings::IniFormat ||
+            QDir::cleanPath(actualSettings) != QDir::cleanPath(expectedSettings)) {
+            fail("Native GUI settings are not isolated in the acceptance directory");
+            return;
+        }
+        m_data.insert("isolated_settings_verified", true);
+        if (m_mode == "window-placement") {
+            verifyWindowPlacement();
+        } else if (m_mode == "interactive-file") {
             runRayDialog(true, 0, [this] { verifyInteractiveFile(); });
         } else if (m_mode == "seeded-interception") {
             runRayDialog(false, 0, [this] { runEditorScript(); });
         } else if (m_mode == "scene-undo-redo") {
             // Execute the full Fresnel scene script in the real Qt editor.
             runEditorScript();
+        } else if (m_mode == "interactive-surface-power" || m_mode == "surface-power-reopen") {
+            runSurfacePowerDialog();
+        } else if (m_mode == "surface-power-modified") {
+            // Double every cylinder dimension in the open GUI document,
+            // without altering the startup scene file.
+            m_main->SetValue("//Node", "scale", "0.4 0.4 0.4");
+            runSurfacePowerDialog();
+        } else if (m_mode == "surface-power-live" || m_mode == "surface-power-large-selection" ||
+                   m_mode == "surface-power-3d-selection") {
+            // The real Script Editor replaces the startup scene with an
+            // unsaved absorber. No scene save or file-backed trace is used.
+            runEditorScript([this] { runSurfacePowerDialog(); });
         } else if (m_mode == "interactive-flux") {
             // A one-ray no-export GUI Run configures the same seed used later
             // by the *actual* interactive Flux Analysis QDialog.
@@ -85,6 +138,77 @@ public:
     }
 
 private:
+    void verifyWindowPlacement()
+    {
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
+        const QRect input = settings.value("windowGeometry").toRect();
+        const bool maximize = settings.value("windowMaximized").toBool();
+        const QRect frame = m_main->frameGeometry();
+        const QRect normal = m_main->normalGeometry();
+        bool reachable = false;
+        bool normalReachable = false;
+        bool inputReachable = false;
+        for (QScreen* screen : QGuiApplication::screens()) {
+            const QRect work = screen->availableGeometry();
+            // The top center must be accessible even if a small display
+            // cannot accommodate the window's minimum layout size.
+            reachable |= work.contains(QPoint(frame.center().x(),
+                                               frame.top() + qMin(16, frame.height() - 1)));
+            normalReachable |= work.contains(normal.topLeft());
+            inputReachable |= work.intersects(input);
+        }
+        const bool reopen = qEnvironmentVariable("TONATIUHPP_TEST_WINDOW_REOPEN") == "1";
+        const auto rectJson = [](const QRect& rect) {
+            return QJsonObject{{"x", rect.x()}, {"y", rect.y()},
+                               {"width", rect.width()}, {"height", rect.height()}};
+        };
+        QJsonArray screens;
+        for (QScreen* screen : QGuiApplication::screens()) {
+            screens.append(QJsonObject{{"name", screen->name()},
+                                       {"work_area", rectJson(screen->availableGeometry())}});
+        }
+        m_data.insert("startup_geometry", QJsonObject{
+            {"saved", rectJson(input)}, {"frame", rectJson(frame)},
+            {"normal", rectJson(normal)}, {"screens", screens},
+            {"input_reachable", inputReachable}, {"frame_reachable", reachable},
+            {"normal_reachable", normalReachable}, {"expected_maximized", maximize},
+            {"actual_maximized", m_main->isMaximized()}, {"minimized", m_main->isMinimized()},
+            {"reopen", reopen}});
+        if (!reopen && input != QRect(900000, 900000, 800, 600)) {
+            fail("Off-screen startup fixture was not read from the isolated settings");
+            return;
+        }
+        if (!input.isValid() || inputReachable != reopen ||
+            m_main->isMaximized() != maximize || m_main->isMinimized() ||
+            !reachable || !normal.isValid() || !normalReachable) {
+            fail("Startup window did not recover to a reachable display with the requested state");
+            return;
+        }
+        if (reopen && normal.topLeft() != input.topLeft()) {
+            fail("A valid saved window position was not preserved on reopening");
+            return;
+        }
+        // Exercise the real close path, including settings persistence.
+        if (!m_main->close()) {
+            fail("Main window did not close normally");
+            return;
+        }
+        settings.sync();
+        const QRect persistedNormal = settings.value("windowGeometry").toRect();
+        const bool persistedMaximized = settings.value("windowMaximized").toBool();
+        m_data.insert("persisted_geometry", rectJson(persistedNormal));
+        m_data.insert("persisted_maximized", persistedMaximized);
+        if (settings.status() != QSettings::NoError || persistedNormal != normal ||
+            persistedMaximized != maximize) {
+            fail("Closing did not persist the normal geometry and maximized preference");
+            return;
+        }
+        m_data.insert("window_placement_verified", true);
+        m_data.insert("maximized", maximize);
+        m_data.insert("reopened_valid_position", reopen);
+        pass("Reachable startup window and normal geometry persistence verified");
+    }
+
     template<class T>
     T* required(QWidget* parent, const char* objectName)
     {
@@ -101,6 +225,19 @@ private:
         if (output.write(json) != json.size() || !output.commit()) {
             qWarning("Native GUI acceptance could not write its report");
         }
+    }
+
+    // Keep progress evidence even if the Python driver has to terminate a
+    // stalled large-scene process before finish() can write its final report.
+    void largeCheckpoint(const QString& stage)
+    {
+        if ((m_mode != "surface-power-large-selection" && m_mode != "surface-power-3d-selection") || m_finished) return;
+        const qint64 elapsed = m_stageClock.elapsed();
+        m_stageHistory.append(QJsonObject{{"stage", stage}, {"elapsed_ms", elapsed}});
+        m_data.insert("stage", stage);
+        m_data.insert("elapsed_ms", elapsed);
+        m_data.insert("stage_history", m_stageHistory);
+        writeReport();
     }
 
     void finish(const QString& state, const QString& message, int exitCode)
@@ -269,6 +406,21 @@ private:
             pass("Actual Fresnel Script Editor and GUI Undo/Redo passed 3 complete cycles");
             return;
         }
+        if (m_mode == "surface-power-live" || m_mode == "surface-power-large-selection" ||
+                   m_mode == "surface-power-3d-selection") {
+            if (m_mode == "surface-power-live") {
+                const auto* log = editor->findChild<QPlainTextEdit*>("logWidget");
+                if (!log || !log->toPlainText().contains("ISPA SCRIPT PASS") ||
+                    !QFileInfo::exists(QFileInfo(m_scriptFile).absolutePath() + "/script-ispa-result/surface-power.json")) {
+                    fail("Script Editor did not finish ISPA assertions and deliver the result");
+                    return;
+                }
+            }
+            largeCheckpoint("script completed; closing editor");
+            editor->close();
+            if (after) QTimer::singleShot(0, [after] { after(); });
+            return;
+        }
         const QString scriptDir = QFileInfo(m_scriptFile).absolutePath();
         if (m_mode == "seeded-interception") {
             if (!QFileInfo::exists(scriptDir + "/script_interception_result.csv")) {
@@ -389,8 +541,891 @@ private:
         pass("Actual FluxAnalysisDialog Run computed 8x8 positive Qt color map and statistics");
     }
 
+    void runSurfacePowerDialog()
+    {
+        // Only the test process uses Qt's own file pickers so the native
+        // acceptance driver can select paths without OS-specific automation.
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        auto* action = m_main->findChild<QAction*>("actionRunSurfacePower");
+        if (!action) { fail("Real GUI Integrated Surface Power Analysis action missing"); return; }
+        largeCheckpoint("opening modeless ISPA dialog");
+        action->trigger(); // The modeless ISPA configuration returns immediately.
+        QTimer::singleShot(100, [this] { configureSurfacePowerDialog(0); });
+    }
+
+    void acceptFilePicker(QPushButton* button, const QString& path)
+    {
+        // QFileDialog's filesystem model populates asynchronously. On Windows,
+        // selectFile() alone can leave an existing-file picker's filename empty.
+        // Drive the actual non-native dialog, including its normal validation,
+        // and retry only while that same modal is open. The timer belongs to
+        // this synchronous button click and cannot affect a later dialog.
+        QTimer timer;
+        timer.setInterval(100);
+        QPointer<QFileDialog> picker;
+        const QString expected = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+        const QString pickerStage = QString("file picker %1: %2")
+            .arg(button->objectName(), QFileInfo(path).fileName());
+        largeCheckpoint(pickerStage + ": opening");
+        int attempts = 0;
+        bool accepted = false;
+        QObject::connect(&timer, &QTimer::timeout, &timer, [&] {
+            if (m_finished) {
+                timer.stop();
+                if (picker) picker->reject();
+                return;
+            }
+            QWidget* modalWidget = QApplication::activeModalWidget();
+            if (++attempts > 50) {
+                timer.stop();
+                fail(QString("File picker did not accept '%1'; directory: %2; selected files: %3")
+                    .arg(expected,
+                        picker ? picker->directory().absolutePath() : QStringLiteral("<no picker>"),
+                        picker ? picker->selectedFiles().join("; ") : QStringLiteral("<no picker>")));
+                if (picker) picker->reject();
+                else if (auto* warning = qobject_cast<QDialog*>(modalWidget))
+                    warning->reject();
+                return;
+            }
+            if (!picker) {
+                picker = qobject_cast<QFileDialog*>(modalWidget);
+                if (!picker) return; // Give the real modal time to open.
+                picker->setDirectory(picker->fileMode() == QFileDialog::Directory
+                    ? expected : QFileInfo(expected).absolutePath());
+            }
+            if (modalWidget != picker.data()) {
+                // Unexpected secondary modal (e.g. validation error). Do not
+                // suppress it or allow the test to succeed with a wrong path.
+                if (auto* warning = qobject_cast<QMessageBox*>(modalWidget)) {
+                    timer.stop();
+                    fail("File picker displayed a warning: " + warning->text());
+                    warning->reject();
+                    if (picker) picker->reject();
+                }
+                return;
+            }
+            // Avoid selectFile() in directory mode as well: selecting the
+            // absolute directory through the model can navigate to its parent
+            // and leave that parent selected while the model is populating.
+            // Enter the exact folder path or the file basename in the actual
+            // filename editor, then let QFileDialog perform normal validation.
+            auto* name = picker->findChild<QLineEdit*>("fileNameEdit");
+            if (!name) {
+                timer.stop();
+                fail("Actual Qt file picker has no filename editor");
+                picker->reject();
+                return;
+            }
+            name->setText(picker->fileMode() == QFileDialog::Directory
+                ? expected : QFileInfo(expected).fileName());
+            const QStringList selected = picker->selectedFiles();
+            if (selected.size() != 1 ||
+                QDir::cleanPath(QFileInfo(selected.front()).absoluteFilePath()) != expected)
+                return;
+            largeCheckpoint(pickerStage + ": accepting requested path");
+            if (!QMetaObject::invokeMethod(picker.data(), "accept", Qt::DirectConnection)) {
+                timer.stop();
+                fail("File picker could not invoke normal acceptance for: " + expected);
+                picker->reject();
+                return;
+            }
+            if (picker && picker->result() == QDialog::Accepted && !picker->isVisible()) {
+                accepted = true;
+                largeCheckpoint(pickerStage + ": accepted");
+                timer.stop();
+            }
+        });
+        timer.start();
+        button->click();
+        timer.stop();
+        largeCheckpoint(pickerStage + ": action returned");
+        if (!m_finished && !accepted)
+            fail("File picker closed without automatically accepting: " + expected);
+    }
+
+    QStringList resultDirectories() const
+    {
+        return QDir(m_outputDir).entryList({"surface-power-*"}, QDir::Dirs | QDir::NoDotAndDotDot);
+    }
+
+    QString newResultDirectory(const QStringList& previous) const
+    {
+        QStringList added = resultDirectories();
+        for (const QString& name : previous)
+            added.removeAll(name);
+        if (added.size() != 1)
+            return {};
+        const QString path = QDir(m_outputDir).filePath(added.front());
+        if (!QFileInfo::exists(QDir(path).filePath("job.json")) ||
+            !QFileInfo::exists(QDir(path).filePath("surface-power.json")) ||
+            !QFileInfo::exists(QDir(path).filePath("surface-power.csv")))
+            return {};
+        return path;
+    }
+
+    bool selectSymbolic(const QString& url)
+    {
+        auto* tree = m_main->findChild<QTreeView*>("sceneView");
+        auto* model = tree ? qobject_cast<SceneTreeModel*>(tree->model()) : nullptr;
+        if (!model || !tree->selectionModel()) {
+            fail("Existing symbolic scene tree or selection model missing");
+            return false;
+        }
+        const QModelIndex index = model->indexFromUrl(url);
+        if (!index.isValid()) {
+            fail("Cannot select symbolic scene occurrence: " + url);
+            return false;
+        }
+        tree->selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
+        return true;
+    }
+
+    bool selectViaPickingCallback(const QString& url)
+    {
+        auto* tree = m_main->findChild<QTreeView*>("sceneView");
+        auto* model = tree ? qobject_cast<SceneTreeModel*>(tree->model()) : nullptr;
+        const QModelIndex index = model ? model->indexFromUrl(url) : QModelIndex();
+        InstanceNode* instance = index.isValid() ? model->getInstance(index) : nullptr;
+        if (!instance || !instance->getNode()) {
+            fail("Cannot resolve an actual scene occurrence for 3D selection callback");
+            return false;
+        }
+        // Exercise the real Coin-to-symbolic picking adapter without a
+        // display-coordinate-dependent mouse click. Use the actual scene
+        // node/path, not a synthetic ISPA selection.
+        tree->selectionModel()->clearSelection();
+        auto* selection = new SoSelection;
+        selection->ref();
+        selection->addChild(m_main->getSceneKit());
+        SoSearchAction search;
+        search.setNode(instance->getNode());
+        search.setInterest(SoSearchAction::FIRST);
+        search.apply(selection);
+        if (search.getPath())
+            selection->select(search.getPath());
+        const bool picked = selection->getNumSelected() == 1;
+        // SelectionFinish is a private Qt slot, also reached by the real
+        // GraphicRoot selectionChanged signal. Preserve its visibility.
+        const bool invoked = picked && QMetaObject::invokeMethod(
+            m_main.data(), "SelectionFinish", Qt::DirectConnection,
+            Q_ARG(SoSelection*, selection));
+        selection->unref();
+        if (!invoked || !tree->selectionModel()->hasSelection()) {
+            fail("3D picking callback did not populate the shared selection model");
+            return false;
+        }
+        return true;
+    }
+
+    bool clickSymbolic(QTreeView* tree, const QModelIndex& index, Qt::KeyboardModifiers modifiers)
+    {
+        if (!index.isValid()) return false;
+        tree->scrollTo(index);
+        const QRect rect = tree->visualRect(index);
+        if (!rect.isValid() || !tree->viewport()->rect().contains(rect.center()))
+            return false;
+        const QPoint pos = rect.center();
+        // A visible rectangle alone does not guarantee that the point
+        // actually addresses the requested row in the current layout.
+        if (tree->indexAt(pos) != index) {
+            m_data.insert("symbolic_click_wrong_index", QJsonObject{
+                {"requested_row", index.row()}, {"hit_row", tree->indexAt(pos).row()},
+                {"point_x", pos.x()}, {"point_y", pos.y()}});
+            return false;
+        }
+        const QString step = QString("symbolic row %1 modifier %2")
+            .arg(index.row()).arg(static_cast<int>(modifiers));
+        // Preserve the deterministic viewport target used by the earlier
+        // Ctrl-click checks. Only the Shift range needs application-wide
+        // modifier state (Qt consults it in currentChanged). Use a non-shown
+        // test window for the key events, so the modeless dialog and Coin
+        // viewer do not receive unrelated input or change mouse focus.
+        QWindow modifierWindow;
+        if (modifiers == Qt::ShiftModifier) {
+            largeCheckpoint(step + ": key press");
+            QTest::keyPress(&modifierWindow, Qt::Key_Shift, Qt::ShiftModifier);
+            if (!(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)) {
+                QTest::keyRelease(&modifierWindow, Qt::Key_Shift);
+                return false;
+            }
+        }
+        const QPoint global = tree->viewport()->mapToGlobal(pos);
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(pos), QPointF(global),
+                          Qt::LeftButton, Qt::LeftButton, modifiers);
+        QMouseEvent release(QEvent::MouseButtonRelease, QPointF(pos), QPointF(global),
+                            Qt::LeftButton, Qt::NoButton, modifiers);
+        largeCheckpoint(step + ": mouse press");
+        QApplication::sendEvent(tree->viewport(), &press);
+        largeCheckpoint(step + ": mouse release");
+        QApplication::sendEvent(tree->viewport(), &release);
+        if (modifiers == Qt::ShiftModifier) {
+            largeCheckpoint(step + ": key release");
+            QTest::keyRelease(&modifierWindow, Qt::Key_Shift);
+            if (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)
+                return false;
+        }
+        largeCheckpoint(step + ": complete");
+        return true;
+    }
+
+    bool pickOccurrence(SceneTreeModel* model, const QModelIndex& index, bool toggle)
+    {
+        // The real ray-pick adapter receives Coin occurrence paths. This
+        // tests its selection semantics independently of camera coordinates.
+        SoPath* path = model->pathFromIndex(index);
+        if (!path) return false;
+        const SoPath* picked = path;
+        const bool invoked = QMetaObject::invokeMethod(m_main.data(), "onScenePicked",
+            Qt::DirectConnection, Q_ARG(const SoPath*, picked), Q_ARG(bool, toggle));
+        path->unref();
+        return invoked;
+    }
+
+    bool click3D(GraphicView* view, Qt::KeyboardModifiers modifiers)
+    {
+        QObject* receiver = view->selectionInputTarget();
+        auto* window = qobject_cast<QWindow*>(receiver);
+        auto* widget = qobject_cast<QWidget*>(receiver);
+        const QSize size = window ? window->size() : (widget ? widget->size() : QSize());
+        if (!size.isValid() || size.width() == 0 || size.height() == 0) return false;
+        const QPoint pos(size.width() / 2, size.height() / 2);
+        const QPoint global = window ? window->mapToGlobal(pos) : widget->mapToGlobal(pos);
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(pos), QPointF(global),
+                          Qt::LeftButton, Qt::LeftButton, modifiers);
+        QMouseEvent release(QEvent::MouseButtonRelease, QPointF(pos), QPointF(global),
+                            Qt::LeftButton, Qt::NoButton, modifiers);
+        QApplication::sendEvent(receiver, &press);
+        QApplication::sendEvent(receiver, &release);
+        if (modifiers == Qt::ControlModifier) {
+            QKeyEvent keyRelease(QEvent::KeyRelease, Qt::Key_Control, Qt::NoModifier);
+            QApplication::sendEvent(receiver, &keyRelease);
+        }
+        return true;
+    }
+
+    bool verify3DControlClick(const QString& fieldUrl)
+    {
+        auto* view = m_main->findChild<GraphicView*>("widgetView3D");
+        SoCamera* camera = view ? view->getCamera() : nullptr;
+        if (!camera) {
+            fail("3D picking viewer or camera missing"); return false;
+        }
+
+        // The small picking fixture contains only two shapes. Position the
+        // actual camera above each one to make the center hit deterministic
+        // without repeatedly rendering the overlapping stress scene.
+        largeCheckpoint("separating 3D fixture shapes");
+        m_main->SetValue(fieldUrl + "/H0", "translation", "-3 0 0");
+        m_main->SetValue(fieldUrl + "/H1", "translation", "3 0 0");
+        auto aim = [camera, view](float x) {
+            camera->position.setValue(x, 0.0f, 10.0f);
+            camera->pointAt(SbVec3f(x, 0.0f, 0.0f), SbVec3f(0.0f, 1.0f, 0.0f));
+            camera->nearDistance.setValue(0.1f);
+            camera->farDistance.setValue(100.0f);
+            view->render();
+        };
+        auto selectedBranches = [this, &fieldUrl] {
+            QSet<QString> branches;
+            for (const InstanceNode* node : m_main->surfacePowerSelection()) {
+                const QString url = node->getURL();
+                if (url == fieldUrl + "/H0" || url.startsWith(fieldUrl + "/H0/"))
+                    branches.insert("H0");
+                else if (url == fieldUrl + "/H1" || url.startsWith(fieldUrl + "/H1/"))
+                    branches.insert("H1");
+                else
+                    branches.insert("unexpected:" + url);
+            }
+            return branches;
+        };
+        largeCheckpoint("aiming camera at first shape");
+        aim(-3.0f);
+        largeCheckpoint("clicking first shape");
+        if (!click3D(view, Qt::ControlModifier) || selectedBranches() != QSet<QString>{"H0"}) {
+            fail("Actual 3D Ctrl-click failed to select the first separated shape"); return false;
+        }
+        largeCheckpoint("aiming camera at second shape");
+        aim(3.0f);
+        largeCheckpoint("clicking second shape");
+        if (!click3D(view, Qt::ControlModifier) || selectedBranches() != QSet<QString>{"H0", "H1"} ||
+            m_main->getSceneKit()->m_graphicRoot->getSelection()->getNumSelected() != 2) {
+            fail("Actual 3D Ctrl-click failed to add the second separated shape"); return false;
+        }
+        if (!click3D(view, Qt::ControlModifier) || selectedBranches() != QSet<QString>{"H0"}) {
+            fail("Actual 3D Ctrl-click failed to deselect the second shape"); return false;
+        }
+        if (!click3D(view, Qt::ControlModifier) || selectedBranches() != QSet<QString>{"H0", "H1"}) {
+            fail("Actual 3D Ctrl-click failed to re-add the second shape"); return false;
+        }
+        // The midpoint between the two absorbers is empty. A Ctrl-click
+        // there must leave the highlighted objects intact.
+        largeCheckpoint("checking empty 3D space");
+        aim(0.0f);
+        if (!click3D(view, Qt::ControlModifier) ||
+            selectedBranches() != QSet<QString>{"H0", "H1"} ||
+            m_main->getSceneKit()->m_graphicRoot->getSelection()->getNumSelected() != 2) {
+            fail("Actual Ctrl-click in empty 3D space changed the selection"); return false;
+        }
+        // Plain center click replaces the two selections without allowing
+        // a multi-object transform gesture to reach Coin.
+        aim(3.0f);
+        if (!click3D(view, Qt::NoModifier) || selectedBranches() != QSet<QString>{"H1"}) {
+            fail("Actual plain 3D click failed to return to a single selection"); return false;
+        }
+        aim(0.0f);
+        if (!click3D(view, Qt::NoModifier) || !selectedBranches().isEmpty() ||
+            m_main->getSceneKit()->m_graphicRoot->getSelection()->getNumSelected() != 0) {
+            fail("Actual plain click in empty 3D space did not clear selection"); return false;
+        }
+        m_data.insert("actual_3d_background_click", true);
+        m_data.insert("actual_3d_ctrl_click", true);
+        largeCheckpoint("actual 3D click checks passed");
+        return true;
+    }
+
+    bool verifyMultipleSelection(QTreeView* tree, QTableWidget* surfaces,
+                                 QPushButton* addFront, QPushButton* addBack, QPushButton* removeAll)
+    {
+        auto* model = qobject_cast<SceneTreeModel*>(tree->model());
+        auto* selection = tree->selectionModel();
+        auto* undo = m_main->findChild<QUndoStack*>();
+        auto* parameters = m_main->findChild<QWidget*>("parametersTabs");
+        if (!model || !selection || !undo || !parameters ||
+            tree->selectionMode() != QAbstractItemView::ExtendedSelection) {
+            fail("Shared extended selection or editing controls missing"); return false;
+        }
+        const QString fieldUrl = "//Node/ISPAStress/Field";
+        const QModelIndex field = model->indexFromUrl(fieldUrl);
+        const QModelIndex first = model->indexFromUrl(fieldUrl + "/H0");
+        const QModelIndex second = model->indexFromUrl(fieldUrl + "/H1");
+        const QModelIndex third = model->indexFromUrl(fieldUrl + "/H2");
+        if (!field.isValid() || !first.isValid() || !second.isValid() || !third.isValid()) {
+            fail("Multi-selection fixture rows missing"); return false;
+        }
+        for (QModelIndex parent = field; parent.isValid(); parent = parent.parent())
+            tree->expand(parent);
+        tree->collapse(first);
+        tree->collapse(second);
+        tree->collapse(third);
+
+        auto highlightCount = [this] {
+            return m_main->getSceneKit()->m_graphicRoot->getSelection()->getNumSelected();
+        };
+        auto selectedCount = [selection] { return selection->selectedRows(0).size(); };
+        if (!clickSymbolic(tree, first, Qt::NoModifier) ||
+            !clickSymbolic(tree, third, Qt::ControlModifier) ||
+            selectedCount() != 2 || !selection->isSelected(first) ||
+            !selection->isSelected(third) || highlightCount() != 2) {
+            fail("Symbolic Ctrl-click did not add two independent highlighted objects"); return false;
+        }
+        // Real UI actions and execution entry points must both be guarded.
+        largeCheckpoint("Ctrl selection passed; checking edit guards");
+        const QStringList editActions{"actionEditCopy", "actionEditCut", "actionEditDelete",
+                                      "actionEditPaste", "actionEditPasteLink"};
+        for (const QString& name : editActions) {
+            auto* action = m_main->findChild<QAction*>(name);
+            if (!action || action->isEnabled()) {
+                fail("Single-object edit action remains enabled: " + name); return false;
+            }
+        }
+        const QStringList editButtons{"buttonInsertNode", "buttonInsertShape", "buttonInsertTracker",
+                                      "buttonInsertArray", "buttonNodeImport", "buttonNodeExport"};
+        for (const QString& name : editButtons) {
+            auto* button = m_main->findChild<QPushButton*>(name);
+            if (!button || button->isEnabled()) {
+                fail("Single-object edit button remains enabled: " + name); return false;
+            }
+        }
+        if (parameters->isEnabled() || tree->dragEnabled() ||
+            tree->editTriggers() != QAbstractItemView::NoEditTriggers) {
+            fail("Parameter, rename or drag editing remains enabled for multi-selection"); return false;
+        }
+        const int undoIndex = undo->index();
+        const int childCount = model->rowCount(field);
+        m_main->Copy();
+        m_main->Cut();
+        m_main->Delete();
+        m_main->PasteCopy();
+        m_main->PasteLink();
+        m_main->InsertNode();
+        m_main->InsertShape();
+        m_main->InsertTracker();
+        m_main->InsertArray();
+        m_main->SetName("MustNotRename");
+        const bool manipInvoked = QMetaObject::invokeMethod(m_main.data(), "SoTransform_to_SoJackManip",
+                                                             Qt::DirectConnection);
+        if (!manipInvoked || undo->index() != undoIndex || model->rowCount(field) != childCount ||
+            selectedCount() != 2 || !model->indexFromUrl(fieldUrl + "/H0").isValid() ||
+            !model->indexFromUrl(fieldUrl + "/H2").isValid()) {
+            fail("Direct single-object operation changed the scene or selection"); return false;
+        }
+        // An explicitly addressed script operation must still work while
+        // several unrelated objects are selected.
+        largeCheckpoint("checking explicit URL edit and undo");
+        m_main->SetValue(fieldUrl + "/H1", "translation", "1 0 0");
+        if (undo->index() != undoIndex + 1 || selectedCount() != 2) {
+            fail("Explicit URL script edit was blocked by multi-selection"); return false;
+        }
+        undo->undo();
+
+        largeCheckpoint("adding four oriented sides");
+        addFront->click();
+        addBack->click();
+        if (surfaces->rowCount() != 4) {
+            fail("ISPA did not add the two selected objects' independent sides"); return false;
+        }
+        QSet<QString> urls;
+        for (int row = 0; row < surfaces->rowCount(); ++row)
+            urls.insert(surfaces->item(row, 0)->text() + " " + surfaces->item(row, 1)->text());
+        const QSet<QString> expected{fieldUrl + "/H0/Shape front", fieldUrl + "/H0/Shape back",
+                                     fieldUrl + "/H2/Shape front", fieldUrl + "/H2/Shape back"};
+        if (urls != expected) {
+            fail("Multi-selection ISPA added incorrect oriented occurrences"); return false;
+        }
+        removeAll->click();
+
+        // Toggling the current row off leaves another selected row. Editing
+        // must reactivate for that actual row, not the stale current index.
+        if (!clickSymbolic(tree, third, Qt::ControlModifier) || selectedCount() != 1 ||
+            !selection->isSelected(first) || highlightCount() != 1 || !parameters->isEnabled()) {
+            fail("Ctrl deselection did not recover single-object selection"); return false;
+        }
+        for (const QString& name : editActions)
+            if (!m_main->findChild<QAction*>(name)->isEnabled()) {
+                fail("Single-object edit did not reactivate: " + name); return false;
+            }
+
+        // Preserve the actual mouse sequence (plain click on the remaining
+        // selection, then Shift-click). Capture each stage independently so
+        // a native failure identifies the input, Qt range or Coin sync.
+        auto shiftSnapshot = [&] {
+            QJsonArray selectedUrls;
+            for (const QModelIndex& idx : selection->selectedRows(0)) {
+                if (const InstanceNode* node = model->getInstance(idx))
+                    selectedUrls.append(node->getURL());
+            }
+            const QModelIndex current = selection->currentIndex();
+            const auto* currentNode = current.isValid() ? model->getInstance(current) : nullptr;
+            return QJsonObject{
+                {"selected_urls", selectedUrls}, {"selected_count", selectedCount()},
+                {"highlight_count", highlightCount()},
+                {"current_url", currentNode ? currentNode->getURL() : QString()},
+                {"first_row", first.row()}, {"second_row", second.row()}, {"third_row", third.row()},
+                {"first_expanded", tree->isExpanded(first)}, {"second_expanded", tree->isExpanded(second)},
+                {"third_expanded", tree->isExpanded(third)}, {"tree_has_focus", tree->hasFocus()}};
+        };
+        m_data.insert("shift_before", shiftSnapshot());
+        const bool anchorClicked = clickSymbolic(tree, first, Qt::NoModifier);
+        m_data.insert("shift_anchor_clicked", anchorClicked);
+        m_data.insert("shift_after_anchor", shiftSnapshot());
+        const bool rangeClicked = anchorClicked && clickSymbolic(tree, third, Qt::ShiftModifier);
+        m_data.insert("shift_range_clicked", rangeClicked);
+        m_data.insert("shift_after_range", shiftSnapshot());
+        largeCheckpoint("Shift input completed; checking range");
+        if (!rangeClicked || selectedCount() != 3 || !selection->isSelected(first) ||
+            !selection->isSelected(second) || !selection->isSelected(third) || highlightCount() != 3) {
+            fail(QString("Symbolic Shift-click range selection did not synchronize: anchor click=%1, "
+                         "range click=%2, selected=%3, highlights=%4")
+                     .arg(anchorClicked).arg(rangeClicked).arg(selectedCount()).arg(highlightCount()));
+            return false;
+        }
+
+        // Test actual Coin picking paths in both directions. The normal
+        // callback remains covered by the individual-cylinder acceptance.
+        largeCheckpoint("Shift range passed; checking Coin path toggles");
+        if (!pickOccurrence(model, second, true) || selectedCount() != 2 ||
+            selection->isSelected(second) || highlightCount() != 2 ||
+            !pickOccurrence(model, second, true) || selectedCount() != 3 ||
+            !selection->isSelected(second) || highlightCount() != 3 ||
+            !pickOccurrence(model, first, false) || selectedCount() != 1 ||
+            !selection->isSelected(first) || highlightCount() != 1) {
+            fail("3D picking adapter did not toggle or replace the shared selection"); return false;
+        }
+        const SoPath* noHit = nullptr;
+        if (!QMetaObject::invokeMethod(m_main.data(), "onScenePicked", Qt::DirectConnection,
+                                       Q_ARG(const SoPath*, noHit), Q_ARG(bool, false)) ||
+            selectedCount() != 0 || highlightCount() != 0) {
+            fail("3D background selection did not clear both views"); return false;
+        }
+        m_data.insert("multi_object_selection", true);
+        m_data.insert("single_edit_guards", true);
+        m_data.insert("explicit_url_edit_preserved", true);
+        m_data.insert("multi_object_oriented_surfaces", 4);
+        return true;
+    }
+
+    void configureSurfacePowerDialog(int tries)
+    {
+        if (m_finished) return;
+        auto* dialog = m_main->findChild<QDialog*>("SurfacePowerDialog");
+        if (!dialog || !dialog->isVisible()) {
+            if (tries < 75)
+                QTimer::singleShot(100, [this, tries] { configureSurfacePowerDialog(tries + 1); });
+            else
+                fail("Actual modeless surface power window not visible");
+            return;
+        }
+        // Assert the compact size policy independently of the platform's
+        // realized geometry, which can vary with the live scene's labels.
+        QSize compactTarget(720, 500);
+        QSize work;
+        if (QScreen* display = m_main->screen()) {
+            work = display->availableGeometry().size();
+            if (work.isValid())
+                compactTarget = compactTarget.boundedTo(QSize(work.width() * 3 / 4, work.height() * 4 / 5));
+        }
+        const QSize minimumHint = dialog->minimumSizeHint();
+        const QSize minimum = dialog->minimumSize();
+        const QSize limit = compactTarget.expandedTo(minimumHint).expandedTo(minimum);
+        const QSize actual = dialog->size();
+        const QSize preferred = dialog->sizeHint();
+        const QSize frame = dialog->frameGeometry().size();
+        // On a normal desktop the initial client must fit within 800x600
+        // (80x100 logical pixels beyond the requested 720x500). Apply the
+        // available working area to bound that outer envelope and respect
+        // genuine widget minima on small screens or with large fonts.
+        QSize usableEnvelope(800, 600);
+        if (work.isValid())
+            usableEnvelope = usableEnvelope.boundedTo(work);
+        const QSize nativeLimit = usableEnvelope.expandedTo(limit);
+        const auto dimensions = [](const QSize& size) {
+            return QJsonObject{{"width", size.width()}, {"height", size.height()}};
+        };
+        m_data.insert("compact_dialog_geometry", QJsonObject{
+            {"actual", dimensions(actual)}, {"target", dimensions(compactTarget)},
+            {"minimum_hint", dimensions(minimumHint)}, {"minimum", dimensions(minimum)},
+            {"limit", dimensions(limit)}, {"preferred", dimensions(preferred)},
+            {"frame", dimensions(frame)}, {"native_limit", dimensions(nativeLimit)},
+            {"screen_available", dimensions(work)}, {"device_pixel_ratio", dialog->devicePixelRatioF()}});
+        if (preferred != limit ||
+            actual.width() > nativeLimit.width() || actual.height() > nativeLimit.height()) {
+            fail(QString("ISPA default dialog size is not compact: preferred %1x%2 (target %3x%4), "
+                         "actual %5x%6 (native limit %7x%8)")
+                     .arg(preferred.width()).arg(preferred.height()).arg(limit.width()).arg(limit.height())
+                     .arg(actual.width()).arg(actual.height()).arg(nativeLimit.width()).arg(nativeLimit.height()));
+            dialog->reject(); return;
+        }
+        m_data.insert("compact_dialog_verified", true);
+        const QStringList footerNames{"surfacePowerLoadJob", "surfacePowerSaveJob",
+                                      "surfacePowerRun", "surfacePowerClose"};
+        for (const QString& name : footerNames) {
+            const auto buttons = dialog->findChildren<QPushButton*>(name);
+            if (buttons.size() != 1 || !buttons.front()->isVisible()) {
+                fail("Expected exactly one visible permanent ISPA button: " + name);
+                dialog->reject(); return;
+            }
+        }
+        m_data.insert("unique_footer_buttons_verified", true);
+        largeCheckpoint("compact size verified; configuring dialog");
+        if (dialog->isModal() || QApplication::activeModalWidget()) {
+            fail("ISPA configuration must allow selection in the main window");
+            dialog->reject();
+            return;
+        }
+        auto* output = required<QLineEdit>(dialog, "surfacePowerResultsParent");
+        if (m_finished) { dialog->reject(); return; }
+        if (!output->isReadOnly()) {
+            fail("Results location should be a read-only parent path"); dialog->reject(); return;
+        }
+        if (m_mode == "surface-power-reopen") {
+            if (QFileInfo(output->text()).canonicalFilePath() != QFileInfo(m_outputDir).canonicalFilePath()) {
+                fail("Results parent was not remembered after application restart"); dialog->reject(); return;
+            }
+            m_data.insert("remembered_results_parent", output->text());
+            dialog->accept();
+            pass("Results parent restored in a fresh application process");
+            return;
+        }
+
+        auto* surfaces = required<QTableWidget>(dialog, "surfacePowerSurfaces");
+        auto* results = required<QTableWidget>(dialog, "surfacePowerResults");
+        auto* rays = required<QLineEdit>(dialog, "surfacePowerRays");
+        auto* seed = required<QLineEdit>(dialog, "surfacePowerSeed");
+        auto* trackers = required<QCheckBox>(dialog, "surfacePowerTrackers");
+        auto* browse = required<QPushButton>(dialog, "surfacePowerBrowseParent");
+        auto* save = required<QPushButton>(dialog, "surfacePowerSaveJob");
+        auto* load = required<QPushButton>(dialog, "surfacePowerLoadJob");
+        auto* run = required<QPushButton>(dialog, "surfacePowerRun");
+        auto* status = required<QLabel>(dialog, "surfacePowerStatus");
+        auto* editSelection = required<QPushButton>(dialog, "surfacePowerEditSelection");
+        auto* addFront = required<QPushButton>(dialog, "surfacePowerAddFront");
+        auto* addBack = required<QPushButton>(dialog, "surfacePowerAddBack");
+        auto* remove = required<QPushButton>(dialog, "surfacePowerRemoveSelected");
+        auto* removeAll = required<QPushButton>(dialog, "surfacePowerRemoveAll");
+        auto* openResults = required<QPushButton>(dialog, "surfacePowerOpenResults");
+        auto* resultSummary = required<QLabel>(dialog, "surfacePowerResultSummary");
+        auto* selectionCount = required<QLabel>(dialog, "surfacePowerSelectionCount");
+        if (m_finished) { dialog->reject(); return; }
+
+        const bool live = m_mode == "surface-power-live";
+        const bool large = m_mode == "surface-power-large-selection";
+        const bool picking = m_mode == "surface-power-3d-selection";
+        const bool modified = m_mode == "surface-power-modified";
+        auto* source = required<QLabel>(dialog, "surfacePowerSceneSource");
+        if (m_finished) { dialog->reject(); return; }
+        if ((live || large || picking) && !source->text().contains("unsaved")) {
+            fail("Script-created scene was not recognized as unsaved"); dialog->reject(); return;
+        }
+        if (modified && !source->text().contains("unarchived state")) {
+            fail("Modified saved scene was not recognized as unarchived"); dialog->reject(); return;
+        }
+        const QString target = live ? "//Node/ScriptISPA/Receiver/Shape" : "//Node/Shape";
+        const QDir parent(m_outputDir);
+        const QString jobPath = parent.filePath("experiment.json");
+        rays->setText("20001");
+        seed->setText("123456789");
+        trackers->setChecked(false);
+        largeCheckpoint("choosing results parent");
+        acceptFilePicker(browse, m_outputDir);
+        if (m_finished) { dialog->reject(); return; }
+        if (QFileInfo(output->text()).canonicalFilePath() != QFileInfo(m_outputDir).canonicalFilePath()) {
+            fail("Browse did not select the parent directory"); dialog->reject(); return;
+        }
+        if (openResults->isEnabled() || surfaces->rowCount() != 0) {
+            fail("New ISPA window must contain no included surfaces or prior results"); dialog->reject(); return;
+        }
+        auto* symbolicTree = m_main->findChild<QTreeView*>("sceneView");
+        if (!symbolicTree || !symbolicTree->selectionModel()) {
+            fail("Existing symbolic selection model missing"); dialog->reject(); return;
+        }
+        symbolicTree->selectionModel()->clearSelection();
+        addFront->click();
+        if (surfaces->rowCount() != 0 || !status->text().contains("Select an object")) {
+            fail("No scene selection should add no surfaces"); dialog->reject(); return;
+        }
+        if (picking) {
+            largeCheckpoint("checking actual 3D Ctrl-click on two-object scene");
+            if (!verify3DControlClick("//Node/ISPAStress/Field")) {
+                dialog->reject(); return;
+            }
+            dialog->reject();
+            pass("Actual 3D selection, deselection and background mouse gestures");
+            return;
+        }
+        if (large) {
+            largeCheckpoint("verifying multi-selection");
+            if (!verifyMultipleSelection(symbolicTree, surfaces, addFront, addBack, removeAll)) {
+                dialog->reject(); return;
+            }
+            largeCheckpoint("multi-selection passed; adding large group");
+            if (!selectSymbolic("//Node/ISPAStress/Field")) { dialog->reject(); return; }
+            addFront->click();
+            if (surfaces->rowCount() != 1024) {
+                fail("Large group did not add exactly 1024 front sides: " + status->text()); dialog->reject(); return;
+            }
+            addFront->click(); // Duplicate group addition must do nothing.
+            if (surfaces->rowCount() != 1024) {
+                fail("Duplicate group addition changed selection size"); dialog->reject(); return;
+            }
+            addBack->click();
+            if (surfaces->rowCount() != 2048 || !selectionCount->text().contains("2,048")) {
+                fail("Large group did not add 1024 independent back sides with a grouped count"); dialog->reject(); return;
+            }
+            QSet<QString> keys;
+            for (int row = 0; row < surfaces->rowCount(); ++row) {
+                const QString url = surfaces->item(row, 0)->text();
+                const QString side = surfaces->item(row, 1)->text();
+                if (!url.startsWith("//Node/ISPAStress/Field/") ||
+                    (side != "front" && side != "back")) {
+                    fail("Large group selection has a non-descendant or invalid side"); dialog->reject(); return;
+                }
+                keys.insert(url + " " + side);
+            }
+            if (keys.size() != 2048) {
+                fail("Large group selection has repeated oriented surfaces"); dialog->reject(); return;
+            }
+            largeCheckpoint("saving 2048 oriented targets");
+            acceptFilePicker(save, jobPath);
+            if (m_finished || !QFileInfo::exists(jobPath)) {
+                if (!m_finished) fail("Large group experiment could not be saved");
+                dialog->reject(); return;
+            }
+            removeAll->click();
+            largeCheckpoint("reloading 2048 oriented targets");
+            acceptFilePicker(load, jobPath);
+            if (m_finished || surfaces->rowCount() != 2048) {
+                if (!m_finished) fail("Large group experiment round-trip lost targets");
+                dialog->reject(); return;
+            }
+            largeCheckpoint("2048 targets reloaded successfully");
+            // The main scene remains editable while configuring ISPA.
+            // A renamed group must invalidate its old occurrence URLs before
+            // any trace or result delivery, rather than silently tracing it.
+            if (!selectSymbolic("//Node/ISPAStress/Field")) { dialog->reject(); return; }
+            largeCheckpoint("checking stale targets after rename");
+            m_main->SetName("RenamedField");
+            run->click();
+            if (!resultDirectories().isEmpty() || !status->text().contains("Missing or ambiguous surface URL")) {
+                fail("Stale selected URLs were not rejected after a scene edit: " + status->text()); dialog->reject(); return;
+            }
+            m_data.insert("stale_selection_rejected", true);
+            surfaces->selectAll();
+            remove->click();
+            if (surfaces->rowCount() != 0) {
+                fail("Bulk removal left selected surfaces"); dialog->reject(); return;
+            }
+            m_data.insert("large_group_oriented_surfaces", 2048);
+            m_data.insert("job_round_trip", true);
+            // The modeless dialog must not retain old scene pointers or
+            // experiment selections after a document replacement.
+            QPointer<QDialog> old(dialog);
+            m_main->Clear();
+            if (old) {
+                fail("Replacing current scene did not discard old ISPA window"); return;
+            }
+            m_data.insert("scene_replacement_discards_experiment", true);
+            pass("Real symbolic group selection, duplicate prevention, bulk removal and scene replacement");
+            return;
+        }
+        // Empty selection must not launch a save dialog or create a file.
+        save->click();
+        if (QFileInfo::exists(jobPath) || !status->text().contains("Select at least one")) {
+            fail("GUI allowed an empty experiment"); dialog->reject(); return;
+        }
+        // Select a group via the actual symbolic view and one shape via
+        // the existing Coin picking callback. Both feed the same model.
+        const QString group = live ? "//Node/ScriptISPA/Receiver" : "//Node";
+        if (!selectSymbolic(group)) { dialog->reject(); return; }
+        addFront->click();
+        addFront->click(); // Deduplicate repeated additions.
+        if (surfaces->rowCount() != 1 || surfaces->item(0, 0)->text() != target ||
+            surfaces->item(0, 1)->text() != "front") {
+            fail("Symbolic group did not add only its unique front side"); dialog->reject(); return;
+        }
+        if (!selectViaPickingCallback(target)) { dialog->reject(); return; }
+        addBack->click();
+        if (surfaces->rowCount() != 2 || surfaces->item(1, 0)->text() != target ||
+            surfaces->item(1, 1)->text() != "back") {
+            fail("3D selection did not add the independent back side"); dialog->reject(); return;
+        }
+        m_data.insert("existing_selection_paths", true);
+        // The ordinary ungrouped input above remains accepted. Reject bad
+        // comma grouping, then save an explicitly grouped positive integer.
+        rays->setText("20,01");
+        save->click();
+        if (QFileInfo::exists(jobPath) || !status->text().contains("positive integer")) {
+            fail("Malformed grouped ray count was accepted"); dialog->reject(); return;
+        }
+        rays->setText("20,001");
+        acceptFilePicker(save, jobPath);
+        if (m_finished) { dialog->reject(); return; }
+        if (!QFileInfo::exists(jobPath) || !resultDirectories().isEmpty()) {
+            fail("Save experiment as failed or prematurely created results: " + status->text()); dialog->reject(); return;
+        }
+        // Reload through real controls rather than relying on defaults.
+        rays->setText("1");
+        seed->setText("0");
+        trackers->setChecked(true);
+        removeAll->click();
+        acceptFilePicker(load, jobPath);
+        if (m_finished) { dialog->reject(); return; }
+        if (rays->text() != "20,001" || seed->text() != "123456789" || trackers->isChecked() ||
+            QFileInfo(output->text()).canonicalFilePath() != QFileInfo(m_outputDir).canonicalFilePath()) {
+            fail("Open experiment did not restore parameters and keep results parent: " + status->text());
+            dialog->reject(); return;
+        }
+        run->click();
+        if (m_finished) { dialog->reject(); return; }
+        const QString resultPath = newResultDirectory({});
+        if (results->rowCount() != 2 || resultPath.isEmpty() || !openResults->isEnabled()) {
+            fail("GUI did not deliver separate results and job: " + status->text()); dialog->reject(); return;
+        }
+        QJsonArray rows, exactRows;
+        for (int row = 0; row < results->rowCount(); ++row) {
+            QJsonArray cells, exactCells;
+            for (int col = 0; col < 6; ++col) {
+                if (!results->item(row, col)) {
+                    fail("GUI result table is incomplete"); dialog->reject(); return;
+                }
+                cells.append(results->item(row, col)->text());
+                exactCells.append(results->item(row, col)->toolTip());
+            }
+            rows.append(cells);
+            exactRows.append(exactCells);
+        }
+        m_data.insert("displayed_power_summary", resultSummary->text());
+        m_data.insert("displayed_power_summary_exact", resultSummary->toolTip());
+        QFile authoritative(QDir(resultPath).filePath("surface-power.json"));
+        if (!authoritative.open(QIODevice::ReadOnly)) {
+            fail("Cannot open GUI result"); dialog->reject(); return;
+        }
+        const auto before = authoritative.readAll();
+        authoritative.close();
+        // Re-run the same experiment without entering a different folder.
+        auto previous = resultDirectories();
+        run->click();
+        if (m_finished) { dialog->reject(); return; }
+        const QString repeatPath = newResultDirectory(previous);
+        if (repeatPath.isEmpty() || repeatPath == resultPath || results->rowCount() != 2) {
+            fail("Repeated analysis did not create an independent results folder"); dialog->reject(); return;
+        }
+
+        // Exercise post-run controls. Opening the archived job must restore
+        // the experiment but never cause reuse of its completed directory.
+        acceptFilePicker(load, QDir(resultPath).filePath("job.json"));
+        if (m_finished) { dialog->reject(); return; }
+        if (!surfaces->isVisible() ||
+            QFileInfo(output->text()).canonicalFilePath() != QFileInfo(m_outputDir).canonicalFilePath()) {
+            fail("Archived experiment did not reopen with the remembered parent"); dialog->reject(); return;
+        }
+        surfaces->selectRow(1);
+        remove->click();
+        if (surfaces->rowCount() != 1 || surfaces->item(0, 1)->text() != "front") {
+            fail("Removing the back side did not retain the front side"); dialog->reject(); return;
+        }
+        if (!selectSymbolic(target)) { dialog->reject(); return; }
+        addBack->click();
+        if (surfaces->rowCount() != 2 || surfaces->item(1, 1)->text() != "back") {
+            fail("Cannot re-add back after a run"); dialog->reject(); return;
+        }
+        surfaces->selectRow(1);
+        remove->click();
+        previous = resultDirectories();
+        run->click();
+        if (m_finished) { dialog->reject(); return; }
+        const QString frontPath = newResultDirectory(previous);
+        if (results->rowCount() != 1 || frontPath.isEmpty()) {
+            fail("Changed selection did not produce a new one-sided result: " + status->text()); dialog->reject(); return;
+        }
+        const QJsonArray firstFront = rows.at(0).toArray();
+        const QJsonArray firstFrontExact = exactRows.at(0).toArray();
+        for (int col = 0; col < 6; ++col) {
+            if (!results->item(0, col) ||
+                results->item(0, col)->text() != firstFront.at(col).toString() ||
+                results->item(0, col)->toolTip() != firstFrontExact.at(col).toString()) {
+                fail("Front-only rerun differs from first front result"); dialog->reject(); return;
+            }
+        }
+        // Remove all affects only the next experiment, not completed files.
+        editSelection->click();
+        removeAll->click();
+        if (surfaces->rowCount() != 0) {
+            fail("Remove all left an oriented surface included"); dialog->reject(); return;
+        }
+        previous = resultDirectories();
+        run->click();
+        if (resultDirectories() != previous || results->rowCount() != 1 ||
+            !authoritative.open(QIODevice::ReadOnly) || authoritative.readAll() != before) {
+            fail("Empty or changed selection damaged previous results"); dialog->reject(); return;
+        }
+        authoritative.close();
+        m_data.insert("selection_reused_after_run", true);
+        m_data.insert("unsaved_script_scene", live);
+        m_data.insert("modified_saved_scene", modified);
+        m_data.insert("displayed_surface_power_rows", rows);
+        m_data.insert("displayed_surface_power_exact_rows", exactRows);
+        m_data.insert("job_round_trip", true);
+        m_data.insert("automatic_distinct_directories", true);
+        m_data.insert("first_result_dir", resultPath);
+        m_data.insert("repeat_result_dir", repeatPath);
+        m_data.insert("front_result_dir", frontPath);
+        dialog->accept();
+        pass("Real surface power dialog saved, loaded and repeated experiments with distinct folders");
+    }
+
     QPointer<MainWindow> m_main;
     QString m_mode, m_report, m_outputDir, m_scriptFile;
+    QElapsedTimer m_stageClock;
+    QJsonArray m_stageHistory;
     QJsonObject m_data;
     std::function<void()> m_afterRay;
     bool m_finished = false;

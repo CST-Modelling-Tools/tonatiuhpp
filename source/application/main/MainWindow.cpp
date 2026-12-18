@@ -7,6 +7,7 @@
 #include <memory>
 #include <utility>
 
+#include <QAction>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileDialog>
@@ -17,6 +18,9 @@
 #include <QPluginLoader>
 #include <QProgressDialog>
 #include <QSettings>
+#include <QScopedValueRollback>
+#include <QScreen>
+#include <QGuiApplication>
 #include <QStandardPaths>
 #include "core/ApplicationDataPaths.h"
 #include <QStringList>
@@ -47,6 +51,7 @@
 #include <Inventor/nodes/SoCoordinate3.h>
 #include <Inventor/nodes/SoLineSet.h>
 #include <Inventor/nodes/SoSelection.h>
+#include <Inventor/SoPath.h>
 #include <Inventor/nodes/SoSeparator.h>
 #include <Inventor/nodes/SoTransform.h>
 #include <Inventor/nodekits/SoSceneKit.h>
@@ -107,6 +112,7 @@
 #include "main/Document.h"
 #include "run/FluxAnalysis.h"
 #include "run/FluxAnalysisDialog.h"
+#include "run/SurfacePowerDialog.h"
 #include "run/GuiTraceSeed.h"
 #include "run/RayTracingDialog.h"
 #include "script/ScriptWindow.h"
@@ -123,6 +129,50 @@
 #include "updater/UpdateDialog.h"
 
 namespace {
+// Use logical coordinates and each screen's working area, not the bounding
+// rectangle of the virtual desktop (which may contain gaps).
+QRect visibleStartupGeometry(QRect saved)
+{
+    QScreen* target = QGuiApplication::primaryScreen();
+    qint64 bestOverlap = 0;
+    for (QScreen* screen : QGuiApplication::screens()) {
+        const QRect area = screen->availableGeometry();
+        if (!area.isValid())
+            continue;
+        const QRect overlap = saved.intersected(area);
+        const qint64 pixels = overlap.isValid()
+            ? qint64(overlap.width()) * overlap.height() : 0;
+        if (!target || !target->availableGeometry().isValid() || pixels > bestOverlap) {
+            target = screen;
+            bestOverlap = pixels;
+        }
+    }
+    if (!target || !target->availableGeometry().isValid())
+        return saved; // No usable display reported by the platform.
+
+    const QRect area = target->availableGeometry();
+    // Reserve room for native window decorations before the hidden window
+    // has a reliable frame geometry.
+    QRect usable = area.adjusted(8, 40, -8, -8);
+    if (!usable.isValid())
+        usable = area;
+    if (usable.contains(saved) && saved.isValid())
+        return saved;
+
+    const QSize size = (saved.isValid() ? saved.size() : QSize(800, 600))
+        .boundedTo(usable.size());
+    QRect result(saved.topLeft(), size);
+    if (bestOverlap == 0 || !saved.isValid()) {
+        result.moveCenter(usable.center());
+    } else {
+        result.moveLeft(qBound(usable.left(), result.left(),
+                               usable.right() - result.width() + 1));
+        result.moveTop(qBound(usable.top(), result.top(),
+                              usable.bottom() - result.height() + 1));
+    }
+    return result;
+}
+
 std::uint64_t resolvedGuiMasterSeed()
 {
     return static_cast<std::uint64_t>(QTime::currentTime().msec());
@@ -349,6 +399,8 @@ MainWindow::MainWindow(QString fileName, CustomSplashScreen* splash, QWidget* pa
 
 MainWindow::~MainWindow()
 {
+    delete m_surfacePowerDialog;
+    m_surfacePowerDialog = nullptr;
     // Finish borrowed-buffer lifetime before releasing its exporter; both
     // must die before the plugin factory or model scene is destroyed.
     delete ui;
@@ -465,10 +517,8 @@ void MainWindow::SetupGraphicView()
 
 //    ui->splitterH->setStretchFactor(0, 1);
 
-    connect(
-        m_modelSelection, SIGNAL(currentChanged(QModelIndex,QModelIndex)),
-        m_graphicView[0], SLOT(currentChanged(QModelIndex,QModelIndex))
-    );
+    connect(m_graphicView[0], &GraphicView::scenePicked,
+            this, &MainWindow::onScenePicked);
 
     m_focusView = 0;
 
@@ -572,17 +622,18 @@ void MainWindow::SetupTreeView()
 
     connect(
         ui->parametersTabs->getView()->getModel(), SIGNAL(fieldTextModified(SoNode*, QString, QString)),
-        this, SLOT(setFieldText(SoNode*, QString, QString))
+        this, SLOT(onInteractiveFieldTextModified(SoNode*, QString, QString))
     );
     connect(
         ui->parametersTabs->getView()->getModel(), SIGNAL(fieldNodeModified(SoNode*, QString, SoNode*)),
-        this, SLOT(setFieldNode(SoNode*, QString, SoNode*))
+        this, SLOT(onInteractiveFieldNodeModified(SoNode*, QString, SoNode*))
     );
 
-    connect(
-        m_modelSelection, SIGNAL(currentChanged(const QModelIndex&,const QModelIndex&)),
-        this, SLOT(ChangeSelection(const QModelIndex&))
-    );
+    connect(m_modelSelection, &QItemSelectionModel::selectionChanged,
+            this, &MainWindow::refreshSceneSelection);
+    connect(m_modelScene, &QAbstractItemModel::modelReset,
+            this, &MainWindow::refreshSceneSelection);
+    refreshSceneSelection();
 }
 
 /*!
@@ -629,6 +680,7 @@ void MainWindow::SetupTriggers()
     // run
     connect(ui->actionRun, SIGNAL(triggered()), this, SLOT(RunCompleteRayTracer()) );
     connect(ui->actionRunFlux, SIGNAL(triggered()), this, SLOT(RunFluxAnalysisDialog()) );
+    connect(ui->actionRunSurfacePower, &QAction::triggered, this, &MainWindow::RunSurfacePowerDialog);
 
     // layout
     connect(ui->buttonInsertNode, SIGNAL(pressed()), this, SLOT(InsertNode()) );
@@ -644,7 +696,8 @@ void MainWindow::SetupTriggers()
  */
 void MainWindow::FinishManipulation()
 {
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    if (!singleSelectedIndex().isValid()) return;
+    QModelIndex currentIndex = singleSelectedIndex();
     SoBaseKit* coinNode = static_cast<SoBaseKit*>(m_modelScene->getInstance(currentIndex)->getNode() );
 
     SoTransform* nodeTransform = static_cast<SoTransform*>(coinNode->getPart("transform", true) );
@@ -684,7 +737,7 @@ void MainWindow::onUndoStack()
     const QModelIndex current = m_modelSelection->currentIndex();
     if (current.isValid() && !m_modelScene->getInstance(current))
         m_modelSelection->clear();
-    ChangeSelection(m_modelSelection->currentIndex());
+    refreshSceneSelection();
     //    UpdateLightSize();
 }
 
@@ -693,6 +746,7 @@ void MainWindow::onUndoStack()
  */
 void MainWindow::StartManipulation(SoDragger* dragger)
 {
+    if (multipleSceneSelection()) return;
     SoSearchAction coinSearch;
     coinSearch.setNode(dragger);
     coinSearch.setInterest(SoSearchAction::FIRST);
@@ -751,6 +805,8 @@ void MainWindow::onAirDialog()
  */
 void MainWindow::onNodeDragAndDrop(const QModelIndex& indexParent, const QModelIndex& index, bool isMove)
 {
+    if (!index.isValid() || index != singleSelectedIndex() ||
+        !indexParent.isValid() || !m_modelScene->getInstance(indexParent)) return;
     InstanceNode* instance = m_modelScene->getInstance(index);
     SoNode* node = instance->getNode();
 
@@ -774,7 +830,7 @@ void MainWindow::fileOpen()
     if (!OkToContinue()) return;
 
     // HKEY_CURRENT_USER\Software\Tonatiuh\Cyprus
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
     QString dirName = settings.value("dirProjects", "").toString();
 
     QString fileName = openFileWithDirectory(
@@ -944,6 +1000,48 @@ void MainWindow::RunCompleteRayTracer()
     Run();
 }
 
+SurfacePowerSceneContext MainWindow::surfacePowerSceneContext() const
+{
+    SurfacePowerSceneContext context;
+    if (!m_document || !m_modelScene)
+        return context;
+    context.scene = m_document->getSceneKit();
+    InstanceNode* sceneRoot = m_modelScene->getInstance(QModelIndex());
+    context.layoutRoot = sceneRoot && sceneRoot->childCount() > 0 ? sceneRoot->childAt(0) : nullptr;
+    context.sceneFile = m_fileName;
+    context.modified = m_document->isModified();
+    return context;
+}
+
+QList<InstanceNode*> MainWindow::surfacePowerSelection() const
+{
+    QList<InstanceNode*> roots;
+    if (!m_modelSelection || !m_modelScene)
+        return roots;
+    // The symbolic scene view and 3D picking already share this model.
+    // Do not infer a selection from the current index after deselection.
+    for (const QModelIndex& index : m_modelSelection->selectedRows(0)) {
+        if (InstanceNode* node = m_modelScene->getInstance(index))
+            roots.append(node);
+    }
+    return roots;
+}
+
+void MainWindow::RunSurfacePowerDialog()
+{
+    const auto context = surfacePowerSceneContext();
+    if (!context.scene || !context.layoutRoot) {
+        showWarning(tr("No scene is available for Integrated Surface Power Analysis."));
+        return;
+    }
+    if (!m_surfacePowerDialog)
+        m_surfacePowerDialog = new SurfacePowerDialog(this);
+    m_surfacePowerDialog->refreshSceneInformation();
+    m_surfacePowerDialog->show();
+    m_surfacePowerDialog->raise();
+    m_surfacePowerDialog->activateWindow();
+}
+
 /*!
  * Runs the ray tracer for the analysis of the surface. A dialog will be opened to set the surface and flux calculation parameters.
  */
@@ -982,7 +1080,7 @@ bool MainWindow::fileSave()
  */
 bool MainWindow::fileSaveAs()
 {
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
     QString dirName = settings.value("dirProjects", "").toString();
 
     QString fileName = saveFileWithDirectory(
@@ -1006,9 +1104,8 @@ bool MainWindow::fileSaveAs()
 
 void MainWindow::nodeExport(QString fileName)
 {
-    if (!m_modelSelection->hasSelection()) return;
-
-    QModelIndex index = ui->sceneView->currentIndex();
+    const QModelIndex index = singleSelectedIndex();
+    if (!index.isValid()) return;
     SoNode* node = m_modelScene->getInstance(index)->getNode();
     if (!node->getTypeId().isDerivedFrom(TSeparatorKit::getClassTypeId()))
     {
@@ -1020,7 +1117,7 @@ void MainWindow::nodeExport(QString fileName)
 
     // file
     if (fileName.isEmpty()) {
-        QSettings settings("Tonatiuh", "Cyprus");
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
         QString dirName = settings.value("dirProjects", "").toString();
 
         fileName = saveFileWithDirectory(
@@ -1049,9 +1146,8 @@ void MainWindow::nodeExport(QString fileName)
 
 void MainWindow::nodeImport(QString fileName)
 {
-    QModelIndex index = ui->sceneView->currentIndex();
-    if (!index.isValid())
-        index = ui->sceneView->rootIndex();
+    QModelIndex index = singleSelectedIndex();
+    if (!index.isValid()) return;
 
     SoNode* node = m_modelScene->getInstance(index)->getNode();
     if (!node->getTypeId().isDerivedFrom(TSeparatorKit::getClassTypeId()))
@@ -1062,7 +1158,7 @@ void MainWindow::nodeImport(QString fileName)
 
     // file
     if (fileName.isEmpty()) {
-        QSettings settings("Tonatiuh", "Cyprus");
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
         QString dirName = settings.value("dirProjects", "").toString();
 
         fileName = openFileWithDirectory(
@@ -1103,31 +1199,118 @@ void MainWindow::nodeImport(QString fileName)
 /*!
  * Changes the selected elements to the nodes into \a selection.
  */
+QModelIndex MainWindow::singleSelectedIndex() const
+{
+    const auto rows = m_modelSelection->selectedRows(0);
+    if (rows.size() != 1 || !m_modelScene->getInstance(rows.front()))
+        return {};
+    return rows.front();
+}
+
+bool MainWindow::multipleSceneSelection() const
+{
+    return m_modelSelection->selectedRows(0).size() > 1;
+}
+
+void MainWindow::refreshSceneSelection()
+{
+    if (m_syncingSelection) return;
+    QScopedValueRollback<bool> syncing(m_syncingSelection, true);
+    const auto rows = m_modelSelection->selectedRows(0);
+    const QModelIndex single = singleSelectedIndex();
+    const bool multiple = rows.size() > 1;
+    const bool one = single.isValid();
+
+    // The selected set, not currentIndex(), is authoritative. The current
+    // index may refer to a deselected row after Ctrl-click.
+    ui->actionEditCut->setEnabled(one);
+    ui->actionEditCopy->setEnabled(one);
+    ui->actionEditDelete->setEnabled(one);
+    ui->actionEditPaste->setEnabled(one);
+    ui->actionEditPasteLink->setEnabled(one);
+    ui->menuComponent->setEnabled(one);
+    ui->buttonInsertNode->setEnabled(one);
+    ui->buttonInsertShape->setEnabled(one);
+    ui->buttonInsertTracker->setEnabled(one);
+    ui->buttonInsertArray->setEnabled(one);
+    ui->buttonNodeImport->setEnabled(one);
+    ui->buttonNodeExport->setEnabled(one);
+    ui->sceneView->setDragEnabled(one);
+    ui->sceneView->setEditTriggers(one ? QAbstractItemView::DoubleClicked
+                                       : QAbstractItemView::NoEditTriggers);
+    m_graphicView[0]->setMultipleSceneSelection(multiple);
+    ChangeSelection(single);
+
+    // Rebuild the 3D highlight once per selection update, not once per row.
+    // Programmatic Coin selection must not feed back into the Qt model.
+    if (rows.isEmpty() && m_graphicsRoot->getSelection()->getNumSelected() == 0)
+        return;
+    m_graphicsRoot->deselectAll();
+    for (const QModelIndex& index : rows) {
+        InstanceNode* instance = m_modelScene->getInstance(index);
+        if (!instance || !instance->getNode() ||
+            !instance->getNode()->getTypeId().isDerivedFrom(SoBaseKit::getClassTypeId()))
+            continue;
+        SoPath* path = m_modelScene->pathFromIndex(index);
+        if (path) {
+            m_graphicsRoot->select(path);
+            path->unref();
+        }
+    }
+    m_graphicView[0]->render();
+}
+
 void MainWindow::SelectionFinish(SoSelection* selection)
 {
-    if (selection->getNumSelected() == 0) {
-        m_graphicsRoot->deselectAll();
-        m_modelSelection->clearSelection();
-        m_graphicView[0]->render();
-        return;
+    if (m_syncingSelection) return;
+    QItemSelection selected;
+    QModelIndex last;
+    for (int i = 0; i < selection->getNumSelected(); ++i) {
+        SoPath* path = selection->getPath(i);
+        if (!path || !path->containsNode(m_document->getSceneKit())) continue;
+        const QModelIndex index = m_modelScene->indexFromPath(*static_cast<SoNodeKitPath*>(path));
+        if (index.isValid()) {
+            selected.select(index, index);
+            last = index;
+        }
     }
-    SoPath* path = selection->getPath(0);
-    if (!path) return;
-    if (!path->containsNode(m_document->getSceneKit())) return;
+    {
+        QScopedValueRollback<bool> syncing(m_syncingSelection, true);
+        m_modelSelection->select(selected, QItemSelectionModel::ClearAndSelect);
+        m_modelSelection->setCurrentIndex(last, QItemSelectionModel::NoUpdate);
+    }
+    refreshSceneSelection();
+}
 
-    SoNodeKitPath* nodeKitPath = static_cast<SoNodeKitPath*>(path);
-//    if (nodeKitPath->getTail()->getTypeId().isDerivedFrom(SoDragger::getClassTypeId() ) )
-//        return;
+void MainWindow::onScenePicked(const SoPath* path, bool toggle)
+{
+    if (m_syncingSelection) return;
+    QModelIndex index;
+    if (path && path->containsNode(m_document->getSceneKit()))
+        index = m_modelScene->indexFromPath(*static_cast<const SoNodeKitPath*>(path));
+    {
+        QScopedValueRollback<bool> syncing(m_syncingSelection, true);
+        if (index.isValid()) {
+            m_modelSelection->select(index, toggle ? QItemSelectionModel::Toggle
+                                                  : QItemSelectionModel::ClearAndSelect);
+            m_modelSelection->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+        } else if (!toggle) {
+            m_modelSelection->clear();
+        }
+    }
+    refreshSceneSelection();
+}
 
-    QModelIndex index = m_modelScene->indexFromPath(*nodeKitPath);
-    if (!index.isValid()) return;
-    m_modelSelection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
-//    m_selectionModel->select(index, QItemSelectionModel::ClearAndSelect);
+void MainWindow::onInteractiveFieldTextModified(SoNode* node, QString field, QString value)
+{
+    if (ui->tabWidget->currentIndex() != 0 && !singleSelectedIndex().isValid()) return;
+    setFieldText(node, field, value);
+}
 
-    SoPath* pathCorrected = m_modelScene->pathFromIndex(index);
-    m_graphicsRoot->deselectAll();
-    m_graphicsRoot->select(pathCorrected);
-    m_graphicView[0]->render();
+void MainWindow::onInteractiveFieldNodeModified(SoNode* node, QString field, SoNode* value)
+{
+    if (ui->tabWidget->currentIndex() != 0 && !singleSelectedIndex().isValid()) return;
+    setFieldNode(node, field, value);
 }
 
 void MainWindow::setFieldText(SoNode* node, QString field, QString value)
@@ -1150,6 +1333,17 @@ void MainWindow::setFieldNode(SoNode* node, QString field, SoNode* value)
 void MainWindow::ShowMenu(const QModelIndex& index)
 {
     if (!index.isValid()) return;
+    if (multipleSceneSelection()) {
+        QMenu popupmenu(this);
+        popupmenu.addAction(ui->actionEditCut);
+        popupmenu.addAction(ui->actionEditCopy);
+        popupmenu.addAction(ui->actionEditPaste);
+        popupmenu.addAction(ui->actionEditPasteLink);
+        popupmenu.addAction(ui->actionEditDelete);
+        popupmenu.addAction("Collapse all", ui->sceneView, SLOT(collapseAll()));
+        popupmenu.exec(QCursor::pos());
+        return;
+    }
     m_modelSelection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
 
     InstanceNode* instanceNode = m_modelScene->getInstance(index);
@@ -1275,19 +1469,10 @@ void MainWindow::treeWorldDoubleClicked(QTreeWidgetItem* item, int /*column*/)
 void MainWindow::tabChanged(int tab)
 {
     if (tab == 2) { // Layout
-        QModelIndex index = ui->sceneView->currentIndex();
-        SoNode* node;
-        if (!index.isValid())
-            node = 0;
-        else if (index == ui->sceneView->rootIndex())
-            node = 0;
-        else {
-            InstanceNode* instance = m_modelScene->getInstance(index);
-            node = instance->getNode();
-        }
-        ui->parametersTabs->setNode(node);
+        ChangeSelection(singleSelectedIndex());
         m_graphicsRoot->enableSelection(true);
     } else if (tab == 0) { // World
+        ui->parametersTabs->setEnabled(true);
         treeWorldClicked(ui->treeWorldWidget->currentItem(), 0); // redo
         m_graphicsRoot->enableSelection(false);
     }
@@ -1295,7 +1480,7 @@ void MainWindow::tabChanged(int tab)
 
 void MainWindow::ChangeNodeName(const QModelIndex& index, const QString& name)
 {
-    if (!index.isValid()) return;
+    if (!index.isValid() || index != singleSelectedIndex()) return;
 
     InstanceNode* instance = m_modelScene->getInstance(index);
     if (!instance) return;
@@ -1386,23 +1571,24 @@ void MainWindow::ChangeSunPosition(int year, int month, int day, double hours, d
  */
 void MainWindow::Copy()
 {
-    if (!m_modelSelection->hasSelection() )
+    const QModelIndex index = singleSelectedIndex();
+    if (!index.isValid())
     {
         emit Abort(tr("Copy: No node seleted to copy.") );
         return;
     }
-    if (m_modelSelection->currentIndex() == ui->sceneView->rootIndex() )
+    if (index == ui->sceneView->rootIndex() )
     {
         emit Abort(tr("Copy: The root node can not bee copied.") );
         return;
     }
-    if (m_modelSelection->currentIndex().parent() == ui->sceneView->rootIndex() )
+    if (index.parent() == ui->sceneView->rootIndex() )
     {
         emit Abort(tr("Copy: The root node can not bee copied.") );
         return;
     }
 
-    CmdCopy* cmd = new CmdCopy(m_modelSelection->currentIndex(), m_clipboardNodes, m_modelScene);
+    CmdCopy* cmd = new CmdCopy(index, m_clipboardNodes, m_modelScene);
     m_undoStack->push(cmd);
 
     setDocumentModified(true);
@@ -1439,12 +1625,13 @@ void MainWindow::Copy(QString url)
  */
 void MainWindow::Cut()
 {
+    const QModelIndex index = singleSelectedIndex();
     bool isValid = true;
-    if (!m_modelSelection->hasSelection())
+    if (!index.isValid())
         isValid = false;
-    if (m_modelSelection->currentIndex() == ui->sceneView->rootIndex())
+    if (index == ui->sceneView->rootIndex())
         isValid = false;
-    if (m_modelSelection->currentIndex().parent() == ui->sceneView->rootIndex())
+    if (index.parent() == ui->sceneView->rootIndex())
         isValid = false;
 
     if (!isValid)
@@ -1453,7 +1640,7 @@ void MainWindow::Cut()
         return;
     }
 
-    CmdCut* cmd = new CmdCut(m_modelSelection->currentIndex(), m_clipboardNodes, m_modelScene);
+    CmdCut* cmd = new CmdCut(index, m_clipboardNodes, m_modelScene);
     m_undoStack->push(cmd);
 
     UpdateLightSize();
@@ -1502,12 +1689,12 @@ void MainWindow::Cut(QString url)
  */
 void MainWindow::Delete()
 {
-    if (!m_modelSelection->hasSelection())
+    if (!singleSelectedIndex().isValid())
     {
         emit Abort("Delete: There is no node selected to delete");
         return;
     }
-    QModelIndex index = m_modelSelection->currentIndex();
+    QModelIndex index = singleSelectedIndex();
     if (!index.isValid()) return;
     if (index == ui->sceneView->rootIndex()) return;
     if (index.parent() == ui->sceneView->rootIndex()) return;
@@ -1535,9 +1722,9 @@ void MainWindow::Delete(QString url)
         return;
     }
 
-    Delete(index);
     if (m_modelSelection->isSelected(index))
-        m_modelSelection->clearSelection();
+        m_modelSelection->select(index, QItemSelectionModel::Deselect);
+    Delete(index);
 }
 
 /*!
@@ -1582,12 +1769,12 @@ void MainWindow::Paste(QString url, QString pasteType)
  */
 void MainWindow::PasteCopy()
 {
-    if (!m_modelSelection->hasSelection())
+    if (!singleSelectedIndex().isValid())
     {
         emit Abort("PasteCopy: There is not node copied.");
         return;
     }
-    Paste(m_modelSelection->currentIndex(), false);
+    Paste(singleSelectedIndex(), false);
 }
 
 /*!
@@ -1595,12 +1782,12 @@ void MainWindow::PasteCopy()
  */
 void MainWindow::PasteLink()
 {
-    if (!m_modelSelection->hasSelection())
+    if (!singleSelectedIndex().isValid())
     {
         emit Abort("PasteCopy: There is not node copied.");
         return;
     }
-    Paste(m_modelSelection->currentIndex(), true);
+    Paste(singleSelectedIndex(), true);
 }
 
 /*!
@@ -1608,7 +1795,7 @@ void MainWindow::PasteLink()
  */
 void MainWindow::InsertNode()
 {
-    QModelIndex index = ui->sceneView->currentIndex();
+    QModelIndex index = singleSelectedIndex();
     if (!index.isValid()) return;
     ui->sceneView->expand(index);
 
@@ -1639,7 +1826,7 @@ void MainWindow::InsertNode()
 
 void MainWindow::InsertShape()
 {
-    QModelIndex index = ui->sceneView->currentIndex();
+    QModelIndex index = singleSelectedIndex();
     if (!index.isValid()) return;
     ui->sceneView->expand(index);
 
@@ -1662,7 +1849,7 @@ void MainWindow::InsertShape()
 
 void MainWindow::InsertTracker()
 {
-    QModelIndex index = ui->sceneView->currentIndex();
+    QModelIndex index = singleSelectedIndex();
     if (!index.isValid()) return;
     ui->sceneView->expand(index);
 
@@ -1690,7 +1877,7 @@ void MainWindow::InsertTracker()
 
 void MainWindow::InsertArray()
 {
-    QModelIndex index = ui->sceneView->currentIndex();
+    QModelIndex index = singleSelectedIndex();
     if (!index.isValid()) return;
     ui->sceneView->expand(index);
 
@@ -1731,7 +1918,8 @@ void MainWindow::InsertShapeSurface(QString name, int numberOfParameters, QVecto
  */
 void MainWindow::CreateComponentNode(QString componentType, QString nodeName, int numberofParameters, QVector<QVariant> parametersList)
 {
-    QModelIndex parentIndex = ui->sceneView->currentIndex();
+    if (!singleSelectedIndex().isValid()) return;
+    QModelIndex parentIndex = singleSelectedIndex();
     if (!parentIndex.isValid()) return;
 
     InstanceNode* parentInstance = m_modelScene->getInstance(parentIndex);
@@ -1795,7 +1983,11 @@ bool MainWindow::insertScriptNode(SoNode* insertedNode)
         emit Abort("InsertScene: script node or scene model is missing.");
         return false;
     }
-    QModelIndex index = ui->sceneView->currentIndex();
+    if (multipleSceneSelection()) {
+        emit Abort("InsertScene: select one parent group before insertion.");
+        return false;
+    }
+    QModelIndex index = singleSelectedIndex();
     if (!index.isValid())
         index = m_modelScene->index(0, 0, ui->sceneView->rootIndex()); // root is invisible
 
@@ -1889,7 +2081,10 @@ QJSValue MainWindow::render()
 void MainWindow::Select(QString url)
 {
     QModelIndex index = m_modelScene->indexFromUrl(url);
-    m_modelSelection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
+    if (index.isValid())
+        m_modelSelection->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
+    else
+        m_modelSelection->clear();
 }
 
 /*!
@@ -1897,19 +2092,19 @@ void MainWindow::Select(QString url)
  */
 void MainWindow::SetName(QString name)
 {
-    if (!m_modelSelection->hasSelection())
+    if (!singleSelectedIndex().isValid())
     {
         emit Abort(tr("SetNodeName: No node selected.") );
         return;
     }
 
-    if (m_modelSelection->currentIndex() == ui->sceneView->rootIndex())
+    if (singleSelectedIndex() == ui->sceneView->rootIndex())
     {
         emit Abort(tr("SetNodeName: Cannot change the name of the current selected node cannot.") );
         return;
     }
 
-    ChangeNodeName(m_modelSelection->currentIndex(), name);
+    ChangeNodeName(singleSelectedIndex(), name);
 }
 
 /*!
@@ -2617,8 +2812,9 @@ void MainWindow::SetRaysGrid(int width, int height)
 //Manipulators actions
 void MainWindow::SoTransform_to_SoCenterballManip()
 {
+    if (!singleSelectedIndex().isValid()) return;
     //Transform to a SoCenterballManip manipulator
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    QModelIndex currentIndex = singleSelectedIndex();
 
     InstanceNode* instanceNode = m_modelScene->getInstance(currentIndex);
     SoBaseKit* coinNode = static_cast<SoBaseKit*>(instanceNode->getNode() );
@@ -2643,8 +2839,9 @@ void MainWindow::SoTransform_to_SoCenterballManip()
 
 void MainWindow::SoTransform_to_SoJackManip()
 {
+    if (!singleSelectedIndex().isValid()) return;
     //Transform to a SoJackManip manipulator
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    QModelIndex currentIndex = singleSelectedIndex();
 
     InstanceNode* instanceNode = m_modelScene->getInstance(currentIndex);
     SoBaseKit* coinNode = static_cast< SoBaseKit* >(instanceNode->getNode() );
@@ -2669,8 +2866,9 @@ void MainWindow::SoTransform_to_SoJackManip()
 
 void MainWindow::SoTransform_to_SoHandleBoxManip()
 {
+    if (!singleSelectedIndex().isValid()) return;
     //Transform to a SoHandleBoxManip manipulator
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    QModelIndex currentIndex = singleSelectedIndex();
 
     InstanceNode* instanceNode = m_modelScene->getInstance(currentIndex);
     SoBaseKit* coinNode = static_cast< SoBaseKit* >(instanceNode->getNode() );
@@ -2695,8 +2893,9 @@ void MainWindow::SoTransform_to_SoHandleBoxManip()
 
 void MainWindow::SoTransform_to_SoTabBoxManip()
 {
+    if (!singleSelectedIndex().isValid()) return;
     //Transform to a SoTabBoxManip manipulator
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    QModelIndex currentIndex = singleSelectedIndex();
 
     InstanceNode* instanceNode = m_modelScene->getInstance(currentIndex);
     SoBaseKit* coinNode = static_cast< SoBaseKit* >(instanceNode->getNode() );
@@ -2721,8 +2920,9 @@ void MainWindow::SoTransform_to_SoTabBoxManip()
 
 void MainWindow::SoTransform_to_SoTrackballManip()
 {
+    if (!singleSelectedIndex().isValid()) return;
     //Transform to a SoTrackballManip manipulator
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    QModelIndex currentIndex = singleSelectedIndex();
 
     InstanceNode* instanceNode = m_modelScene->getInstance(currentIndex);
     SoBaseKit* coinNode = static_cast< SoBaseKit* >(instanceNode->getNode() );
@@ -2747,8 +2947,9 @@ void MainWindow::SoTransform_to_SoTrackballManip()
 
 void MainWindow::SoTransform_to_SoTransformBoxManip()
 {
+    if (!singleSelectedIndex().isValid()) return;
     //Transform to a SoTransformBoxManip manipulator
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    QModelIndex currentIndex = singleSelectedIndex();
 
     InstanceNode* instanceNode = m_modelScene->getInstance(currentIndex);
     SoBaseKit* coinNode = static_cast< SoBaseKit* >(instanceNode->getNode() );
@@ -2774,8 +2975,9 @@ void MainWindow::SoTransform_to_SoTransformBoxManip()
 
 void MainWindow::SoTransform_to_SoTransformerManip()
 {
+    if (!singleSelectedIndex().isValid()) return;
     //Transform to a SoTransformerManip manipulator
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    QModelIndex currentIndex = singleSelectedIndex();
 
     InstanceNode* instanceNode = m_modelScene->getInstance(currentIndex);
     SoBaseKit* coinNode = static_cast< SoBaseKit* >(instanceNode->getNode() );
@@ -2801,8 +3003,9 @@ void MainWindow::SoTransform_to_SoTransformerManip()
 
 void MainWindow::SoManip_to_SoTransform()
 {
+    if (!singleSelectedIndex().isValid()) return;
     //Transform manipulator to a SoTransform
-    QModelIndex currentIndex = ui->sceneView->currentIndex();
+    QModelIndex currentIndex = singleSelectedIndex();
 
     InstanceNode* instanceNode = m_modelScene->getInstance(currentIndex);
     SoBaseKit* coinNode = static_cast< SoBaseKit* >(instanceNode->getNode() );
@@ -2825,6 +3028,7 @@ void MainWindow::SoManip_to_SoTransform()
 void MainWindow::ChangeSelection(const QModelIndex& index)
 {
     if (ui->tabWidget->currentIndex() == 2) { // Layout
+        ui->parametersTabs->setEnabled(!multipleSceneSelection());
         SoNode* node;
         if (!index.isValid())
             node = 0;
@@ -2836,6 +3040,7 @@ void MainWindow::ChangeSelection(const QModelIndex& index)
         }
         ui->parametersTabs->setNode(node);
     } else if (ui->tabWidget->currentIndex() == 0) { // World
+        ui->parametersTabs->setEnabled(true);
         treeWorldClicked(ui->treeWorldWidget->currentItem(), 0); // redo
     }
 }
@@ -2847,9 +3052,8 @@ void MainWindow::ChangeSelection(const QModelIndex& index)
  */
 void MainWindow::CreateComponent(ComponentFactory* factory)
 {
-    QModelIndex index = ui->sceneView->currentIndex();
-    if (!index.isValid())
-        index = ui->sceneView->rootIndex();
+    QModelIndex index = singleSelectedIndex();
+    if (!index.isValid()) return;
 
     SoNode* node = m_modelScene->getInstance(index)->getNode();
     if (!node->getTypeId().isDerivedFrom(TSeparatorKit::getClassTypeId())) return;
@@ -2875,7 +3079,7 @@ void MainWindow::CreateComponent(ComponentFactory* factory)
  */
 void MainWindow::InsertShapeSurface(ShapeFactory* factory, int /*numberofParameters*/, QVector<QVariant> parametersList)
 {
-    QModelIndex index = ui->sceneView->currentIndex();
+    const QModelIndex index = singleSelectedIndex();
     if (!index.isValid()) return;
 
     InstanceNode* instance = m_modelScene->getInstance(index);
@@ -2894,6 +3098,10 @@ void MainWindow::InsertShapeSurface(ShapeFactory* factory, int /*numberofParamet
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (m_surfacePowerDialog && m_surfacePowerDialog->isBusy()) {
+        event->ignore();
+        return;
+    }
     if (OkToContinue())
     {
         writeSettings();
@@ -3047,7 +3255,7 @@ bool MainWindow::Paste(QModelIndex index, bool isShared)
         instance = instance->getParent();
     }
 
-    CmdPaste* cmd = new CmdPaste(isShared, m_modelSelection->currentIndex(), m_clipboardNodes, m_modelScene);
+    CmdPaste* cmd = new CmdPaste(isShared, index, m_clipboardNodes, m_modelScene);
     m_undoStack->push(cmd);
 
     UpdateLightSize();
@@ -3057,25 +3265,16 @@ bool MainWindow::Paste(QModelIndex index, bool isShared)
 
 void MainWindow::readSettings()
 {
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
 
-    // geometry
-    QRect rect = settings.value("windowGeometry", QRect(200, 200, 400, 400)).toRect();
-    setGeometry(rect);
-
-    // window state
-    Qt::WindowStates ws = Qt::WindowNoState;
-    if (settings.value("windowNoState", false).toBool())
-        ws ^= Qt::WindowNoState;
-//    if (settings.value("windowMinimized", false).toBool())
-//        ws ^= Qt::WindowMinimized;
+    // Validate the legacy saved client rectangle before applying the
+    // maximized state. Never restore minimized or active/focus flags.
+    const QRect rect = settings.value("windowGeometry", QRect(200, 200, 400, 400)).toRect();
+    setGeometry(visibleStartupGeometry(rect));
     if (settings.value("windowMaximized", true).toBool())
-        ws ^= Qt::WindowMaximized;
-//    if (settings.value("windowFullScreen", false).toBool())
-//        ws ^= Qt::WindowFullScreen;
-    if (settings.value("windowActive", false).toBool())
-        ws ^= Qt::WindowActive;
-    setWindowState(ws);
+        setWindowState(Qt::WindowMaximized);
+    else
+        setWindowState(Qt::WindowNoState);
 
     // recent files
     for (int n = 0; n < m_filesRecentMax; ++n) {
@@ -3092,9 +3291,11 @@ void MainWindow::readSettings()
 
 void MainWindow::writeSettings()
 {
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
 
-    settings.setValue("windowGeometry", geometry());
+    // Preserve the normal rectangle even when closing a maximized window.
+    const QRect normal = normalGeometry();
+    settings.setValue("windowGeometry", normal.isValid() ? normal : geometry());
 
     Qt::WindowStates ws = windowState();
     settings.setValue("windowNoState", ws.testFlag(Qt::WindowNoState));
@@ -3239,6 +3440,8 @@ void MainWindow::ShowRaysIn3DView()
  */
 bool MainWindow::openFileProject(const QString& fileName)
 {
+    if (m_surfacePowerDialog && m_surfacePowerDialog->isBusy())
+        return false;
 //    InstanceNode* sceneInstance = m_modelScene->getInstance(ui->sceneView->rootIndex() );
 
 //    InstanceNode* concentratorRoot = sceneInstance->children[sceneInstance->children.size() - 1];
@@ -3264,6 +3467,11 @@ bool MainWindow::openFileProject(const QString& fileName)
         }
     }
 
+    // A different document must not inherit the previous experiment's
+    // selected occurrence URLs. Only do this after successful file loading.
+    delete m_surfacePowerDialog;
+    m_surfacePowerDialog = nullptr;
+    m_modelSelection->clear();
     m_undoStack->clear();
     m_modelScene->clear();
     m_graphicsRoot->removeScene();
@@ -3308,6 +3516,9 @@ void MainWindow::setDocumentModified(bool value)
 {
     m_document->setModified(value);
     setWindowModified(value);
+    if (m_surfacePowerDialog && m_surfacePowerDialog->isVisible() &&
+        !m_surfacePowerDialog->isBusy())
+        m_surfacePowerDialog->refreshSceneInformation();
 }
 
 /*!

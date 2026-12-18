@@ -11,6 +11,8 @@
 #include <QFileInfo>
 #include <QDirIterator>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLibrary>
 #include <QPluginLoader>
 #include <QTextStream>
@@ -22,7 +24,9 @@
 #include "core/NativeRayHistorySignature.h"
 #include "core/RayTraceExecutor.h"
 #include "core/SimulationSession.h"
+#include "core/SurfacePowerFiles.h"
 #include "core/SceneLoader.h"
+#include "core/SceneInstanceBuilder.h"
 #include "core/TracePreparation.h"
 #include "core/TonatiuhCore.h"
 #include "headless/HeadlessScriptHost.h"
@@ -30,6 +34,7 @@
 #include "kernel/photons/PhotonsAbstract.h"
 #include "kernel/photons/PhotonsBuffer.h"
 #include "kernel/photons/PhotonsSettings.h"
+#include "kernel/run/InstanceNode.h"
 
 namespace
 {
@@ -116,6 +121,7 @@ bool failParse(QString* errorMessage, const QString& message)
         *errorMessage = message;
     return false;
 }
+
 }
 
 int HeadlessCommandRunner::run(const QStringList& arguments) const
@@ -138,8 +144,22 @@ int HeadlessCommandRunner::run(const QStringList& arguments) const
         return validateScene(args[1]);
     }
 
-    if (command == "trace-scene")
+    if (command == "trace-scene" || command == "list-surfaces" || command == "surface-power") {
+        if (args.size() == 2 && (args[1] == "--help" || args[1] == "-h")) {
+            if (command == "trace-scene")
+                printTraceUsage();
+            else if (command == "list-surfaces")
+                printListSurfacesUsage();
+            else
+                printSurfacePowerUsage();
+            return 0;
+        }
+        if (command == "list-surfaces")
+            return listSurfaces(args.mid(1));
+        if (command == "surface-power")
+            return surfacePowerJob(args.mid(1));
         return traceScene(args.mid(1));
+    }
 
     if (command == "benchmark")
         return benchmark(args.mid(1));
@@ -213,14 +233,81 @@ int HeadlessCommandRunner::validateScene(const QString& fileName) const
     return 0;
 }
 
+int HeadlessCommandRunner::listSurfaces(const QStringList& args) const
+{
+    if (args.size() != 3 || args[0].isEmpty() || args[0].startsWith('-') || args[1] != "--output" ||
+        args[2].isEmpty() || args[2].startsWith("--"))
+        return printUsageError("list-surfaces requires a scene path and --output FILE.");
+    QTextStream err(stderr);
+    const QString catalogPath = QFileInfo(args[2]).absoluteFilePath();
+    if (QFileInfo::exists(catalogPath) || QFileInfo(catalogPath).isSymLink())
+        return printUsageError("Catalog output must be a new file.");
+    TonatiuhCore::initializeCoin();
+    CorePluginRegistry plugins;
+    initializeSceneServices(args[0], &plugins);
+    LoadedScene scene;
+    QString error;
+    if (!SceneLoader::readFile(args[0], &scene, &error)) {
+        err << "Scene load failed: " << error << Qt::endl;
+        return 1;
+    }
+    const SceneInstanceTree tree = SceneInstanceBuilder::build(scene.get());
+    if (!tree.layoutRoot) {
+        err << "Scene has no layout." << Qt::endl;
+        return 1;
+    }
+    const auto urls = SurfacePowerFiles::catalog(tree.layoutRoot);
+    QJsonArray rows;
+    for (auto it = urls.cbegin(); it != urls.cend(); ++it)
+        rows.append(QJsonObject{{"surface_url", it.key()}, {"occurrence_count", it.value()},
+                                {"selectable", it.value() == 1 && !it.key().isEmpty()}});
+    const QJsonObject catalog{{"schema_version", 1},
+        {"scene_file", QFileInfo(args[0]).absoluteFilePath()}, {"surfaces", rows}};
+    if (!SurfacePowerFiles::writeNewJson(catalogPath, catalog, &error)) {
+        err << error << Qt::endl;
+        return 1;
+    }
+    QTextStream out(stdout);
+    out << "Surface catalog: " << catalogPath << Qt::endl;
+    return 0;
+}
+
+int HeadlessCommandRunner::surfacePowerJob(const QStringList& args) const
+{
+    if (args.size() != 1 || args[0].startsWith("--"))
+        return printUsageError("surface-power requires one JSON job file.");
+    SurfacePowerFiles::Job job;
+    QString error;
+    if (!SurfacePowerFiles::readJob(args[0], &job, &error))
+        return printUsageError(error);
+    TraceSceneArguments parsed;
+    parsed.sceneFileName = job.sceneFile;
+    parsed.rays = job.configuration.rays;
+    parsed.seed = static_cast<ulong>(job.configuration.masterSeed);
+    parsed.hasRays = parsed.hasSeed = parsed.noExport = true;
+    parsed.surfacePowerTargets = std::move(job.configuration.surfacePowerTargets);
+    parsed.surfacePowerOutputDirectory = job.outputDirectory;
+    parsed.updateTrackers = job.updateTrackers;
+    return traceScene(parsed);
+}
+
 int HeadlessCommandRunner::traceScene(const QStringList& args) const
 {
-    QTextStream out(stdout);
-    QTextStream err(stderr);
-
     TraceSceneArguments parsed;
     QString errorMessage;
     if (!parseTraceSceneArguments(args, &parsed, &errorMessage))
+        return printUsageError(errorMessage);
+    return traceScene(parsed);
+}
+
+int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
+{
+    QTextStream out(stdout);
+    QTextStream err(stderr);
+    QString errorMessage;
+
+    const bool fileResults = !parsed.surfacePowerOutputDirectory.isEmpty();
+    if (fileResults && !SurfacePowerFiles::validateNewResultDirectory(parsed.surfacePowerOutputDirectory, &errorMessage))
         return printUsageError(errorMessage);
 
     const QString a0SignatureFile = NativeTraceSignature::outputPathFromEnvironment();
@@ -253,15 +340,17 @@ int HeadlessCommandRunner::traceScene(const QStringList& args) const
     }
 
     const QString sceneFilePath = QFileInfo(parsed.sceneFileName).absoluteFilePath();
-    out << "Tracing scene: " << sceneFilePath << Qt::endl;
-    out << "scene_file: " << sceneFilePath << Qt::endl;
-    out << "rays: " << parsed.rays << Qt::endl;
-    out << "seed: " << parsed.seed << Qt::endl;
-    out << "photon_export: " << (!parsed.photonExportDirectory.isEmpty() ? "true" : "false") << Qt::endl;
-    out << "export_path: " << (parsed.photonExportDirectory.isEmpty()
-        ? QStringLiteral("none") : parsed.photonExportDirectory) << Qt::endl;
-    if (parsed.updateTrackers)
-        out << "tracker_update: enabled" << Qt::endl;
+    if (!fileResults) {
+        out << "Tracing scene: " << sceneFilePath << Qt::endl;
+        out << "scene_file: " << sceneFilePath << Qt::endl;
+        out << "rays: " << parsed.rays << Qt::endl;
+        out << "seed: " << parsed.seed << Qt::endl;
+        out << "photon_export: " << (!parsed.photonExportDirectory.isEmpty() ? "true" : "false") << Qt::endl;
+        out << "export_path: " << (parsed.photonExportDirectory.isEmpty()
+            ? QStringLiteral("none") : parsed.photonExportDirectory) << Qt::endl;
+        if (parsed.updateTrackers)
+            out << "tracker_update: enabled" << Qt::endl;
+    }
 
     // Retain exporter, plugin, settings and buffer until tracing is finished.
     // --no-export keeps the original non-recording headless path intact.
@@ -289,13 +378,14 @@ int HeadlessCommandRunner::traceScene(const QStringList& args) const
     session.retainResource(scene);
     session.retainResource(photonPlugin);
     session.retainResource(photonBuffer);
-    TextProgressReporter progress(&out);
+    TextProgressReporter progress(fileResults ? nullptr : &out);
     HeadlessTracePreparationInput preparationInput;
     preparationInput.scene = scene->get();
     preparationInput.photonBuffer = photonBuffer.get();
     preparationInput.exportSurfaceUrls = parsed.photonSurfaceUrls;
     preparationInput.configuration.rays = parsed.rays;
     preparationInput.configuration.masterSeed = parsed.seed;
+    preparationInput.configuration.surfacePowerTargets = parsed.surfacePowerTargets;
     preparationInput.updateTrackers = parsed.updateTrackers;
     preparationInput.progress = progress;
     if (a0Signature) {
@@ -312,7 +402,10 @@ int HeadlessCommandRunner::traceScene(const QStringList& args) const
     if (a0Signature || history)
         a0Inputs = NativeTraceSignature::inputsForPreparedTrace(
             parsed.sceneFileName, *session.preparedContext());
-    progress("Starting ray loop.");
+    if (fileResults)
+        out << "Tracing " << parsed.rays << " rays..." << Qt::endl;
+    else
+        progress("Starting ray loop.");
     if (!session.start(&errorMessage) || !session.waitForFinished(&errorMessage)) {
         err << "Trace failed: " << errorMessage << Qt::endl;
         return 1;
@@ -343,6 +436,25 @@ int HeadlessCommandRunner::traceScene(const QStringList& args) const
         }
         out << "a0_headless_signature: " << a0SignatureFile << Qt::endl;
     }
+
+    if (fileResults) {
+        if (session.state() != SimulationSession::State::Completed || result.surfacePower.empty()) {
+            err << "Surface power trace did not complete." << Qt::endl;
+            return 1;
+        }
+        if (!SurfacePowerFiles::saveSurfacePowerResults(parsed.surfacePowerOutputDirectory, sceneFilePath, parsed.seed,
+                                     parsed.updateTrackers, !parsed.photonExportDirectory.isEmpty(), result, &errorMessage)) {
+            err << errorMessage << Qt::endl;
+            return 1;
+        }
+        out << "Surface power results: " << parsed.surfacePowerOutputDirectory << Qt::endl;
+        return 0;
+    }
+
+    if (!result.surfacePower.empty())
+        out << "surface_power: " << QString::fromUtf8(
+            QJsonDocument(SurfacePowerFiles::integratedSurfacePowerJson(result)).toJson(QJsonDocument::Compact))
+            << Qt::endl;
 
     out.setRealNumberNotation(QTextStream::FixedNotation);
     out.setRealNumberPrecision(6);
@@ -466,6 +578,23 @@ bool HeadlessCommandRunner::parseTraceSceneArguments(const QStringList& args, Tr
             if (parsed->photonSurfaceUrls.contains(args[i]))
                 return failParse(errorMessage, "--photon-surface URL was specified more than once.");
             parsed->photonSurfaceUrls.append(args[i]);
+        } else if (option == "--surface-power") {
+            if (++i >= args.size() || args[i].isEmpty() || args[i].startsWith("--"))
+                return failParse(errorMessage, "--surface-power requires a scene surface URL and front or back.");
+            const QString url = args[i];
+            if (++i >= args.size() || (args[i] != "front" && args[i] != "back"))
+                return failParse(errorMessage, "--surface-power requires an explicit side: front or back.");
+            const bool isFront = args[i] == "front";
+            for (const auto& selected : parsed->surfacePowerTargets)
+                if (selected.surfaceUrl == url && selected.isFront == isFront)
+                    return failParse(errorMessage, "--surface-power URL and side were specified more than once.");
+            parsed->surfacePowerTargets.emplace_back(url, isFront);
+        } else if (option == "--surface-power-output-dir") {
+            if (!parsed->surfacePowerOutputDirectory.isEmpty())
+                return failParse(errorMessage, "--surface-power-output-dir was specified more than once.");
+            if (++i >= args.size() || args[i].trimmed().isEmpty() || args[i].startsWith("--"))
+                return failParse(errorMessage, "--surface-power-output-dir requires a new directory path.");
+            parsed->surfacePowerOutputDirectory = QDir::cleanPath(QFileInfo(args[i]).absoluteFilePath());
         } else if (option == "--update-trackers") {
             if (parsed->updateTrackers)
                 return failParse(errorMessage, "--update-trackers was specified more than once.");
@@ -475,6 +604,8 @@ bool HeadlessCommandRunner::parseTraceSceneArguments(const QStringList& args, Tr
         }
     }
 
+    if (!parsed->surfacePowerOutputDirectory.isEmpty() && parsed->surfacePowerTargets.empty())
+        return failParse(errorMessage, "--surface-power-output-dir requires at least one --surface-power selection.");
     if (!parsed->hasRays)
         return failParse(errorMessage, "trace-scene requires --rays N.");
     if (!parsed->hasSeed)
@@ -530,7 +661,10 @@ void HeadlessCommandRunner::printUsage() const
     out << "Usage:" << Qt::endl;
     out << "  tonatiuhpp-cli --help" << Qt::endl;
     out << "  tonatiuhpp-cli validate-scene <scene.tnhpp>" << Qt::endl;
-    out << "  tonatiuhpp-cli trace-scene <scene.tnhpp> --rays N --seed S --no-export [--update-trackers]\n  tonatiuhpp-cli trace-scene <scene.tnhpp> --rays N --seed S --photon-export-dir DIR [--update-trackers]" << Qt::endl;
+    out << "  tonatiuhpp-cli trace-scene <scene.tnhpp> --rays N --seed S (--no-export | --photon-export-dir DIR)\n"
+           "      [--update-trackers] [--surface-power URL front|back]... [--surface-power-output-dir DIR]" << Qt::endl;
+    out << "  tonatiuhpp-cli list-surfaces <scene.tnhpp> --output FILE" << Qt::endl;
+    out << "  tonatiuhpp-cli surface-power <job.json>" << Qt::endl;
     out << "  tonatiuhpp-cli benchmark <benchmark_config.json>" << Qt::endl;
     out << "  tonatiuhpp-cli run-script <script.tnhpps>" << Qt::endl;
     out << "  tonatiuhpp-cli check-updates" << Qt::endl;
@@ -538,11 +672,9 @@ void HeadlessCommandRunner::printUsage() const
     out << Qt::endl;
     out << "Commands:" << Qt::endl;
     out << "  validate-scene <scene.tnhpp>                         Validate that a Tonatiuh++ scene can be loaded." << Qt::endl;
-    out << "  trace-scene <scene.tnhpp> --rays N --seed S (--no-export | --photon-export-dir DIR) [--update-trackers]" << Qt::endl;
-    out << "                                                     File export requires an existing empty absolute directory; sufficient disk space is required." << Qt::endl;
-    out << "                                                     --photon-file-name NAME and --photon-file-size N (-1 for one file) are optional." << Qt::endl;
-    out << "                                                     --photon-surface URL selects a surface (repeatable; File export only)." << Qt::endl;
-    out << "                                                     --update-trackers applies GUI-like tracking (opt-in)." << Qt::endl;
+    out << "  trace-scene    Trace rays; use trace-scene --help for all options." << Qt::endl;
+    out << "  list-surfaces  Write the scene's optical surface URLs to a new JSON catalog." << Qt::endl;
+    out << "  surface-power Run an oriented surface power analysis from a JSON job file." << Qt::endl;
     out << "  benchmark <benchmark_config.json>                  Run a headless benchmark and write JSON results." << Qt::endl;
     out << "  run-script <script.tnhpps>                         Run a script through the limited true-headless API." << Qt::endl;
     out << "  check-updates                                       Check the complete IFW installation (exit 10 if available)." << Qt::endl;
@@ -555,6 +687,61 @@ void HeadlessCommandRunner::printUsage() const
     out << "  tn.validateScene(path)" << Qt::endl;
     out << "  tn.runBenchmark(path)" << Qt::endl;
     out << "  tn.traceScene({ scene, rays, seed, noExport: true })" << Qt::endl;
+    out << "  tn.runSurfacePowerAnalysis({ rays, seed, surfaces: [{ surface_url, side }],"
+           " updateTrackers: false, outputDir: optionalNewDirectory })" << Qt::endl;
+}
+
+void HeadlessCommandRunner::printTraceUsage() const
+{
+    QTextStream out(stdout);
+    out << "Usage: tonatiuhpp-cli trace-scene <scene.tnhpp> --rays N --seed S\n"
+           "       (--no-export | --photon-export-dir DIR) [--update-trackers]\n"
+           "       [--surface-power URL front|back]... [--surface-power-output-dir DIR]\n\n"
+           "--rays N                      Positive number of rays.\n"
+           "--seed S                      Nonnegative integer master seed.\n"
+           "--no-export                   Disable photon export.\n"
+           "--photon-export-dir DIR       Existing empty absolute directory; sufficient disk space required.\n"
+           "--photon-file-name NAME       Optional File export basename.\n"
+           "--photon-file-size N          Optional photons per file (-1: one file).\n"
+           "--photon-surface URL          Repeatable; File export only.\n"
+           "--update-trackers             Apply GUI-like tracking (opt-in).\n"
+           "--surface-power URL SIDE     Repeatable; SIDE must be front or back. Never combined.\n"
+           "--surface-power-output-dir DIR  New directory with archived job, JSON and CSV results; concise console output.\n"
+           "                              Without this option, surface_power JSON remains on stdout.\n\n"
+           "Discover URLs: tonatiuhpp-cli list-surfaces scene.tnhpp --output surfaces.json\n"
+           "Example: tonatiuhpp-cli trace-scene scene.tnhpp --rays 10000 --seed 123 --no-export\n"
+           "         --surface-power //Node/Shape front --surface-power-output-dir results\n"
+           "For file-based jobs: tonatiuhpp-cli surface-power --help" << Qt::endl;
+}
+
+void HeadlessCommandRunner::printListSurfacesUsage() const
+{
+    QTextStream out(stdout);
+    out << "Usage: tonatiuhpp-cli list-surfaces <scene.tnhpp> --output FILE\n"
+           "Writes a new JSON catalog without tracing rays. FILE must not exist.\n"
+           "Only unique URLs (selectable: true) can be selected. Specify front or back\n"
+           "when creating a surface-power job; the catalog itself selects nothing." << Qt::endl;
+}
+
+void HeadlessCommandRunner::printSurfacePowerUsage() const
+{
+    QTextStream out(stdout);
+    out << "Usage: tonatiuhpp-cli surface-power <job.json>\n"
+           "Example job JSON:\n"
+           "{\n"
+           "  \"schema_version\": 1,\n"
+           "  \"scene_file\": \"scene.tnhpp\",\n"
+           "  \"rays\": 10000,\n"
+           "  \"seed\": 123456789,\n"
+           "  \"update_trackers\": false,\n"
+           "  \"surfaces\": [{\"surface_url\": \"//Node/Shape\", \"side\": \"front\"}],\n"
+           "  \"output_dir\": \"results\"\n"
+           "}\n\n"
+           "Paths are relative to the job file or absolute. The result directory must not exist; its parent must exist.\n"
+           "Rays and seed may be exact decimal strings or safe JSON integers. Tracker updates default to false.\n"
+           "Select each URL and side explicitly; no combined side. Photon export is disabled.\n"
+           "Writes job.json (executed experiment), surface-power.json (authoritative) and surface-power.csv (readable table).\n"
+           "Discover URLs with list-surfaces --help." << Qt::endl;
 }
 
 int HeadlessCommandRunner::printUsageError(const QString& message) const

@@ -27,7 +27,9 @@ struct RayTraceWorkerState
 {
     std::shared_ptr<QPromise<void>> promise;
     std::atomic_bool* exportFailed = nullptr;
-    std::function<RayEnergyBudget(qulonglong, ulong)> traceChunk;
+    std::function<RayEnergyBudget(qulonglong, ulong, std::vector<SurfacePowerCounts>&)> traceChunk;
+    // Fixed worker slots avoid contention and per-chunk allocations.
+    std::vector<std::vector<SurfacePowerCounts>> workerPowerCounts;
     qulonglong chunkCount = 0;
     ulong chunkSize = 0;
     ulong totalRays = 0;
@@ -53,7 +55,7 @@ struct RayTraceWorkerState
         failed.store(true);
     }
 
-    void runWorker() noexcept
+    void runWorker(int worker) noexcept
     {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
         class WorkerServiceLevel
@@ -88,7 +90,7 @@ struct RayTraceWorkerState
                     chunkSize,
                     static_cast<qulonglong>(totalRays) - chunkStart
                 ));
-                const RayEnergyBudget budget = traceChunk(chunkIndex, raysThisChunk);
+                const RayEnergyBudget budget = traceChunk(chunkIndex, raysThisChunk, workerPowerCounts[worker]);
 
                 // addPhotons can stop partway through a chunk on export
                 // failure. Never count such a chunk as fully traced.
@@ -237,14 +239,19 @@ RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
         m_workerState->chunkSize = kRayChunkSize;
         m_workerState->totalRays = prepared.m_configuration.rays;
         m_workerState->remainingWorkers.store(workerCount);
+        m_workerState->workerPowerCounts.resize(workerCount);
+        for (auto& counts : m_workerState->workerPowerCounts)
+            counts.resize(prepared.m_configuration.surfacePowerTargets.size());
         struct TraceChunkRunner
         {
             RayTraceExecutor* executor;
             std::shared_ptr<PreparedTraceContext> workerContext;
 
-            RayEnergyBudget operator()(qulonglong chunkIndex, ulong raysThisChunk) const
+            RayEnergyBudget operator()(qulonglong chunkIndex, ulong raysThisChunk,
+                                       std::vector<SurfacePowerCounts>& counts) const
             {
                 StandardRandom random(StandardRandom::deriveChunkSeed(workerContext->m_configuration.masterSeed, chunkIndex));
+                SurfacePowerTally tally{workerContext->m_surfacePowerSelection, counts};
                 RayTracer tracer(*workerContext->m_sceneBvh,
                                  workerContext->m_sunInstance,
                                  workerContext->m_sunAperture,
@@ -257,7 +264,8 @@ RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
                                  &executor->m_exportFailed,
                                  workerContext->m_hitCallback,
                                  workerContext->m_historyCallback,
-                                 chunkIndex * static_cast<qulonglong>(kRayChunkSize));
+                                 chunkIndex * static_cast<qulonglong>(kRayChunkSize),
+                                 counts.empty() ? nullptr : &tally);
                 tracer(raysThisChunk);
                 return tracer.energyBudget();
             }
@@ -267,9 +275,11 @@ RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
         {
             std::shared_ptr<RayTraceWorkerState> workerState;
 
+            int worker;
+
             void operator()() const
             {
-                workerState->runWorker();
+                workerState->runWorker(worker);
             }
         };
 
@@ -281,7 +291,7 @@ RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
         for (int worker = 0; worker < workerCount; ++worker) {
             const std::shared_ptr<RayTraceWorkerState> workerState = m_workerState;
             workerTasks.emplace_back(
-                QRunnable::create(RayTraceWorkerTask{workerState}));
+                QRunnable::create(RayTraceWorkerTask{workerState, worker}));
         }
         for (std::unique_ptr<QRunnable>& workerTask : workerTasks) {
             QThreadPool::globalInstance()->start(workerTask.get());
@@ -355,6 +365,13 @@ bool RayTraceExecutor::waitForFinished(RayTraceExecution* execution, QString* er
             if (errorMessage)
                 *errorMessage = "Scientific integrity failure: completed ray chunks have inconsistent terminal accounting.";
             return false;
+        }
+        if (!execution->future.isCanceled() && !m_exportFailed.load()
+            && execution->fullyCompletedRays == execution->context()->rays()) {
+            execution->surfacePowerCounts.resize(execution->context()->configuration().surfacePowerTargets.size());
+            for (const auto& counts : m_workerState->workerPowerCounts)
+                for (std::size_t i = 0; i < counts.size(); ++i)
+                    execution->surfacePowerCounts[i] += counts[i];
         }
         return true;
     } catch (const std::exception& error) {

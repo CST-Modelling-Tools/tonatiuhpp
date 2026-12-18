@@ -510,6 +510,7 @@ border:none;
     </widget>
     <addaction name="actionRun"/>
     <addaction name="actionRunFlux"/>
+    <addaction name="actionRunSurfacePower"/>
     <addaction name="actionRunScript"/>
     <addaction name="separator"/>
     <addaction name="menuTest"/>
@@ -814,6 +815,14 @@ border:none;
    </property>
    <property name="shortcut">
     <string>Ctrl+Alt+R</string>
+   </property>
+  </action>
+  <action name="actionRunSurfacePower">
+   <property name="text">
+    <string>Integrated Surface Power Analysis...</string>
+   </property>
+   <property name="toolTip">
+    <string>Analyze power on selected oriented surfaces</string>
    </property>
   </action>
   <action name="actionHelpAbout">

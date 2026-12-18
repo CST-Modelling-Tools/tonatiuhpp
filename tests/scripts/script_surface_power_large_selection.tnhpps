@@ -1,0 +1,18 @@
+// Selection-only stress fixture: 1024 uniquely named optical occurrences.
+// No trace is made; overlapping placement does not affect the selection test.
+var root = new NodeObject;
+root.setName('ISPAStress');
+var field = root.createNode('Field');
+for (var i = 0; i < 1024; ++i) {
+    var heliostat = field.createNode('H' + i);
+    var shape = heliostat.createShape();
+    shape.setName('Shape');
+    shape.insertSurface('Planar');
+    var profile = shape.insertProfile('Box');
+    profile.setParameter('uSize', '1');
+    profile.setParameter('vSize', '1');
+    shape.insertMaterial('Absorber');
+}
+tn.Clear();
+tn.InsertScene(root);
+print('Large unsaved selection fixture created');

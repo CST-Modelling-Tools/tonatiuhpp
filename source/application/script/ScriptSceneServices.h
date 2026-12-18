@@ -18,6 +18,7 @@
 class QJSEngine;
 class SoNode;
 class TSceneKit;
+class InstanceNode;
 
 // One widget-free, per-engine domain facade. GUI binds its existing document
 // and undo stack; true-headless scripts bind an owned ScriptSceneDocument.
@@ -28,6 +29,7 @@ class ScriptSceneServices final : public QObject
 public:
     enum class FactoryKind { Shape, Profile, Material, Tracker, Sun, Air };
     using SceneProvider = std::function<TSceneKit*()>;
+    using LayoutProvider = std::function<InstanceNode*()>;
     using NodeCreator = std::function<SoNode*(FactoryKind, const QString&)>;
     using InterceptionConfiguration = std::function<SimulationConfig(ulong)>;
     // GUI-only presentation callback; never supplies the scientific power.
@@ -56,6 +58,7 @@ public:
     explicit ScriptSceneServices(QObject* parent = nullptr) : QObject(parent) {}
 
     void setSceneProvider(SceneProvider callback) { m_scene = std::move(callback); }
+    void setLayoutProvider(LayoutProvider callback) { m_layout = std::move(callback); }
     void setNodeCreator(NodeCreator callback) { m_create = std::move(callback); }
     void setInterceptionConfiguration(InterceptionConfiguration callback)
     {
@@ -115,6 +118,7 @@ public:
     Q_INVOKABLE QJSValue AddExportSurfaceURL(const QJSValue& url = QJSValue());
     Q_INVOKABLE QJSValue SetPhotonBufferSize(const QJSValue& size = QJSValue());
     Q_INVOKABLE QJSValue SetPhotonBufferAppend(const QJSValue& enabled = QJSValue());
+    Q_INVOKABLE QJSValue runSurfacePowerAnalysis(const QJSValue& options);
     Q_INVOKABLE QJSValue Run();
     Q_INVOKABLE QJSValue Run(const QJSValue& masterSeed);
     Q_INVOKABLE QJSValue RunFluxAnalysis(const QJSValue& surfaceURL,
@@ -168,6 +172,7 @@ private:
                              std::optional<std::uint64_t> masterSeed);
 
     SceneProvider m_scene;
+    LayoutProvider m_layout;
     NodeCreator m_create;
     InterceptionConfiguration m_interceptionConfiguration;
     InterceptionDisplay m_interceptionDisplay;

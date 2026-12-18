@@ -676,6 +676,7 @@ int HeadlessScriptHost::runScript(const QString& fileName) const
     SetPhotonBufferAppend: sceneApi.SetPhotonBufferAppend,
     Run: sceneApi.Run,
     RunFluxAnalysis: sceneApi.RunFluxAnalysis,
+    runSurfacePowerAnalysis: sceneApi.runSurfacePowerAnalysis,
     writeJson: function(path, value) {
       return api.writeJson(requirePath("tn.writeJson", path), value);
     },

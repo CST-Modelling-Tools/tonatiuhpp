@@ -41,6 +41,7 @@
 #include "kernel/air/AirTransmission.h"
 #include "kernel/air/AirVacuum.h"
 #include "kernel/material/MaterialRT.h"
+#include "kernel/material/MaterialFresnelUnpolarized.h"
 #include "kernel/shape/DifferentialGeometry.h"
 #include "kernel/random/StandardRandom.h"
 #include "libraries/math/3D/Ray.h"
@@ -1306,6 +1307,7 @@ TEST(ScientificSessionLifecycle, CancellationNeverBecomesCompleted)
 
     SimulationSession session;
     auto input = lifecycleInput(scene.get(), 3000000UL);
+    input.configuration.surfacePowerTargets = {{QStringLiteral("//Node/Shape"), true}};
     ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
     ASSERT_TRUE(session.start(&error)) << error.toStdString();
     session.cancel();
@@ -1314,6 +1316,7 @@ TEST(ScientificSessionLifecycle, CancellationNeverBecomesCompleted)
     EXPECT_EQ(session.result().raysTraced, session.fullyCompletedRays());
     EXPECT_LE(session.fullyCompletedRays(), 3000000U);
     EXPECT_FALSE(session.result().exportFailed);
+    EXPECT_TRUE(session.result().surfacePower.empty());
 }
 
 TEST(ScientificSessionLifecycle, WorkerExceptionReportsFailure)
@@ -1327,12 +1330,14 @@ TEST(ScientificSessionLifecycle, WorkerExceptionReportsFailure)
     input.hitCallback = [](const RayTracerHit&) {
         throw std::runtime_error("injected M3.1 worker failure");
     };
+    input.configuration.surfacePowerTargets = {{QStringLiteral("//Node/Shape"), true}};
     ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
     ASSERT_TRUE(session.start(&error)) << error.toStdString();
     EXPECT_FALSE(session.waitForFinished(&error));
     EXPECT_EQ(session.state(), SimulationSession::State::Failed);
     EXPECT_TRUE(error.contains("injected M3.1 worker failure")) << error.toStdString();
     EXPECT_LT(session.fullyCompletedRays(), 1024U);
+    EXPECT_TRUE(session.result().surfacePower.empty());
 }
 
 TEST(ScientificSessionLifecycle, ExportFailureReportsIncompleteRun)
@@ -1347,6 +1352,7 @@ TEST(ScientificSessionLifecycle, ExportFailureReportsIncompleteRun)
     SimulationSession session;
     auto input = lifecycleInput(scene.get(), 1024UL);
     input.photonBuffer = &photonBuffer;
+    input.configuration.surfacePowerTargets = {{QStringLiteral("//Node/Shape"), true}};
     ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
     ASSERT_TRUE(session.start(&error)) << error.toStdString();
     EXPECT_FALSE(session.waitForFinished(&error));
@@ -1354,6 +1360,7 @@ TEST(ScientificSessionLifecycle, ExportFailureReportsIncompleteRun)
     EXPECT_TRUE(session.exportFailed());
     EXPECT_TRUE(session.result().exportFailed);
     EXPECT_LE(session.fullyCompletedRays(), 1024U);
+    EXPECT_TRUE(session.result().surfacePower.empty());
 }
 
 TEST(ScientificSessionLifecycle, DestructorJoinsWorkersAndReleasesPins)
@@ -1376,6 +1383,256 @@ TEST(ScientificSessionLifecycle, DestructorJoinsWorkersAndReleasesPins)
         // A live session destructor must cancel and join before returning.
     }
     EXPECT_TRUE(weakToken.expired());
+}
+
+// Compare analysis-enabled execution against independent history observation.
+// Both planar Fresnel surfaces have z normals; with zero slope, the sign of
+// incoming/outgoing z independently distinguishes reflection and transmission.
+TEST(ScientificSurfacePower, FresnelCountsAndRandomStreamsMatchHistory)
+{
+    const QStringList urls{QStringLiteral("//Node/Incident/Shape"),
+                           QStringLiteral("//Node/Reflected/Shape")};
+    for (bool airEnabled : {false, true}) {
+        SCOPED_TRACE(airEnabled);
+        LoadedScene scene;
+        QString error;
+        ASSERT_TRUE(SceneLoader::readFile(fixturePath(ScientificScene::FresnelTwoSurfaceVacuum),
+                                          &scene, &error)) << error.toStdString();
+        SceneInstanceTree tree = SceneInstanceBuilder::build(scene.get());
+        auto* incident = findInstanceByUrl(tree.layoutRoot, urls[0]);
+        ASSERT_NE(incident, nullptr);
+        auto* kit = static_cast<TShapeKit*>(incident->getNode());
+        auto* fresnel = dynamic_cast<MaterialFresnelUnpolarized*>(kit->materialRT.getValue());
+        ASSERT_NE(fresnel, nullptr);
+        fresnel->slope.setValue(0.);
+        if (airEnabled) {
+            auto* air = new CountingExponentialAir;
+            air->constant.setValue(0.35);
+            ASSERT_TRUE(scene.get()->setPart("world.air.transmission", air));
+        }
+
+        SimulationSession session;
+        auto input = lifecycleInput(scene.get(), 20001UL);
+        PropagationObservation reference, observed;
+        input.historyCallback = [&reference](const RayTracerHistory& history) {
+            reference.history(history);
+        };
+        ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
+        ASSERT_TRUE(session.start(&error)) << error.toStdString();
+        ASSERT_TRUE(session.waitForFinished(&error)) << error.toStdString();
+        const auto baseline = session.result();
+        EXPECT_TRUE(baseline.surfacePower.empty());
+
+        for (const QString& url : urls) {
+            input.configuration.surfacePowerTargets.emplace_back(url, true);
+            input.configuration.surfacePowerTargets.emplace_back(url, false);
+        }
+        input.historyCallback = [&observed](const RayTracerHistory& history) {
+            observed.history(history);
+        };
+        ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
+        ASSERT_TRUE(session.start(&error)) << error.toStdString();
+        ASSERT_TRUE(session.waitForFinished(&error)) << error.toStdString();
+        const auto result = session.result();
+        ASSERT_EQ(result.surfacePower.size(), 4U);
+        EXPECT_EQ(result.energyBudget.launched, baseline.energyBudget.launched);
+        EXPECT_EQ(result.energyBudget.surfaceAbsorbed, baseline.energyBudget.surfaceAbsorbed);
+        EXPECT_EQ(result.energyBudget.airAbsorbed, baseline.energyBudget.airAbsorbed);
+        EXPECT_EQ(result.energyBudget.escaped, baseline.energyBudget.escaped);
+        EXPECT_DOUBLE_EQ(result.powerPerRay, baseline.powerPerRay);
+
+        const auto byRayIndex = [](const auto& a, const auto& b) {
+            return a.history.rayIndex < b.history.rayIndex;
+        };
+        std::sort(reference.histories.begin(), reference.histories.end(), byRayIndex);
+        std::sort(observed.histories.begin(), observed.histories.end(), byRayIndex);
+        ASSERT_EQ(reference.histories.size(), 20001U);
+        expectSamePropagation(reference, observed);
+
+        std::array<SurfacePowerCounts, 4> expected{};
+        for (const auto& ray : reference.histories) {
+            for (std::size_t j = 0; j < ray.history.steps.size(); ++j) {
+                const auto& step = ray.history.steps[j];
+                const auto index = urls.indexOf(ray.surfaceUrls[j]);
+                ASSERT_GE(index, 0);
+                auto& counts = expected[static_cast<std::size_t>(index) * 2 + (step.isFront ? 0 : 1)];
+                if (!step.continued)
+                    ++counts.absorbed;
+                else if (step.incomingDirection.z * step.outgoingDirection.z < 0.)
+                    ++counts.reflected;
+                else
+                    ++counts.transmitted;
+            }
+        }
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            const auto& row = result.surfacePower[i];
+            EXPECT_EQ(row.surfaceUrl, urls[static_cast<qsizetype>(i / 2)]);
+            EXPECT_EQ(row.isFront, i % 2 == 0);
+            EXPECT_EQ(row.counts.absorbed, expected[i].absorbed);
+            EXPECT_EQ(row.counts.reflected, expected[i].reflected);
+            EXPECT_EQ(row.counts.transmitted, expected[i].transmitted);
+            EXPECT_EQ(row.counts.incident(), expected[i].incident());
+            const auto watts = result.powerWatts(row.counts);
+            EXPECT_DOUBLE_EQ(watts.absorbed, expected[i].absorbed * result.powerPerRay);
+            EXPECT_NEAR(watts.incident, watts.absorbed + watts.reflected + watts.transmitted,
+                        1e-10 * result.inputPowerWatts());
+        }
+        EXPECT_GT(expected[0].reflected + expected[1].reflected, 0U);
+        EXPECT_GT(expected[0].transmitted + expected[1].transmitted, 0U);
+        EXPECT_EQ(expected[0].absorbed + expected[1].absorbed, 0U);
+        EXPECT_GT(expected[2].absorbed + expected[3].absorbed, 0U);
+        EXPECT_EQ(expected[2].reflected + expected[3].reflected, 0U);
+        EXPECT_EQ(expected[2].transmitted + expected[3].transmitted, 0U);
+        // Independent history must exercise both incidence sides; sums here
+        // are assertions against the system energy budget, not output rows.
+        EXPECT_GT(expected[0].incident() + expected[2].incident(), 0U);
+        EXPECT_GT(expected[1].incident() + expected[3].incident(), 0U);
+        EXPECT_EQ(expected[2].absorbed + expected[3].absorbed,
+                  result.energyBudget.surfaceAbsorbed);
+        if (airEnabled)
+            EXPECT_GT(result.energyBudget.airAbsorbed, 0U);
+        else
+            EXPECT_EQ(result.energyBudget.airAbsorbed, 0U);
+
+        // History-disabled execution selecting each receiver side alone.
+        // The other side must not be reported or included in its counts.
+        input.historyCallback = {};
+        for (bool front : {true, false}) {
+            input.configuration.surfacePowerTargets = {{urls[1], front}};
+            ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
+            ASSERT_TRUE(session.start(&error)) << error.toStdString();
+            ASSERT_TRUE(session.waitForFinished(&error)) << error.toStdString();
+            ASSERT_EQ(session.result().surfacePower.size(), 1U);
+            const auto& row = session.result().surfacePower[0];
+            EXPECT_EQ(row.surfaceUrl, urls[1]);
+            EXPECT_EQ(row.isFront, front);
+            const auto& counts = expected[front ? 2 : 3];
+            EXPECT_EQ(row.counts.absorbed, counts.absorbed);
+            EXPECT_EQ(row.counts.incident(), counts.incident());
+        }
+    }
+}
+
+TEST(ScientificSurfacePower, GuiAndFilteredPhotonRecordingPreserveSelection)
+{
+    LoadedScene scene;
+    QString error;
+    ASSERT_TRUE(SceneLoader::readFile(fixturePath(ScientificScene::SpecularTwoReflections),
+                                     &scene, &error)) << error.toStdString();
+    const QStringList urls{QStringLiteral("//Node/First/Shape"),
+                           QStringLiteral("//Node/Second/Shape"),
+                           QStringLiteral("//Node/Receiver/Shape")};
+    SimulationSession session;
+    auto input = lifecycleInput(scene.get(), 20001UL);
+    for (const QString& url : urls) {
+        input.configuration.surfacePowerTargets.emplace_back(url, true);
+        input.configuration.surfacePowerTargets.emplace_back(url, false);
+    }
+    ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
+    ASSERT_TRUE(session.start(&error)) << error.toStdString();
+    ASSERT_TRUE(session.waitForFinished(&error)) << error.toStdString();
+    const auto reference = session.result();
+    ASSERT_EQ(reference.surfacePower.size(), 6U);
+    EXPECT_GT(reference.surfacePower[0].counts.reflected + reference.surfacePower[1].counts.reflected, 0U);
+    EXPECT_GT(reference.surfacePower[2].counts.reflected + reference.surfacePower[3].counts.reflected, 0U);
+    EXPECT_GT(reference.surfacePower[4].counts.absorbed + reference.surfacePower[5].counts.absorbed, 0U);
+    std::uint64_t absorbed = 0;
+    for (const auto& row : reference.surfacePower) {
+        EXPECT_EQ(row.counts.transmitted, 0U);
+        absorbed += row.counts.absorbed;
+    }
+    EXPECT_EQ(absorbed, reference.energyBudget.surfaceAbsorbed);
+
+    SceneInstanceTree tree = SceneInstanceBuilder::build(scene.get());
+    InstanceNode sun(nullptr);
+    PhotonsBuffer photons(0, 0);
+    GuiTracePreparationInput gui;
+    gui.scene = scene.get();
+    gui.layoutRoot = tree.layoutRoot;
+    gui.sunInstance = &sun;
+    gui.configuration = input.configuration;
+    gui.photonBuffer = &photons;
+    auto* selected = findInstanceByUrl(tree.layoutRoot, urls[0]);
+    ASSERT_NE(selected, nullptr);
+    gui.exportSurfaceList = {selected}; // deliberately exclude receiver
+    ASSERT_TRUE(session.prepareGui(gui, &error)) << error.toStdString();
+    ASSERT_TRUE(session.start(&error)) << error.toStdString();
+    ASSERT_TRUE(session.waitForFinished(&error)) << error.toStdString();
+    const auto& actual = session.result();
+    ASSERT_EQ(actual.surfacePower.size(), 6U);
+    for (std::size_t i = 0; i < 6; ++i) {
+        EXPECT_EQ(actual.surfacePower[i].surfaceUrl, reference.surfacePower[i].surfaceUrl);
+        EXPECT_EQ(actual.surfacePower[i].isFront, reference.surfacePower[i].isFront);
+        EXPECT_EQ(actual.surfacePower[i].counts.absorbed, reference.surfacePower[i].counts.absorbed);
+        EXPECT_EQ(actual.surfacePower[i].counts.reflected, reference.surfacePower[i].counts.reflected);
+        EXPECT_EQ(actual.surfacePower[i].counts.transmitted, reference.surfacePower[i].counts.transmitted);
+    }
+    EXPECT_DOUBLE_EQ(actual.powerPerRay, reference.powerPerRay);
+    EXPECT_GT(photons.getPhotons().size(), 0U);
+}
+
+TEST(ScientificSurfacePower, SelectionAndRepeatedInteractions)
+{
+    InstanceNode first(nullptr), second(nullptr);
+    SurfacePowerSelection selection;
+    selection[&first][1] = 0; // front
+    selection[&first][0] = 1; // back
+    selection[&second][1] = 2; // front only
+    std::vector<SurfacePowerCounts> counts(3);
+    SurfacePowerTally tally{selection, counts};
+    tally.record(&first, true, MaterialInteraction::SpecularReflection);
+    tally.record(&first, true, MaterialInteraction::DiffuseReflection);
+    tally.record(&first, false, MaterialInteraction::Transmission);
+    tally.record(&second, false, MaterialInteraction::Absorbed); // unselected side
+    tally.record(&first, false, MaterialInteraction::Absorbed);
+    tally.record(&second, true, MaterialInteraction::Transmission);
+    EXPECT_EQ(counts[0].incident(), 2U);
+    EXPECT_EQ(counts[0].absorbed, 0U);
+    EXPECT_EQ(counts[0].reflected, 2U);
+    EXPECT_EQ(counts[0].transmitted, 0U);
+    EXPECT_EQ(counts[1].incident(), 2U);
+    EXPECT_EQ(counts[1].absorbed, 1U);
+    EXPECT_EQ(counts[1].reflected, 0U);
+    EXPECT_EQ(counts[1].transmitted, 1U);
+    EXPECT_EQ(counts[2].incident(), 1U);
+    EXPECT_EQ(counts[2].absorbed, 0U);
+    EXPECT_EQ(counts[2].transmitted, 1U);
+
+    LoadedScene scene;
+    QString error;
+    ASSERT_TRUE(SceneLoader::readFile(fixturePath(), &scene, &error)) << error.toStdString();
+    SimulationSession session;
+    auto input = lifecycleInput(scene.get(), 10UL);
+    for (const std::vector<SurfacePowerTarget>& targets : {
+        std::vector<SurfacePowerTarget>{{QStringLiteral("//Node"), true}},
+        std::vector<SurfacePowerTarget>{{QStringLiteral("//Node/DoesNotExist"), false}},
+        std::vector<SurfacePowerTarget>{{QStringLiteral("//Node/Shape"), true},
+                                        {QStringLiteral("//Node/Shape"), true}},
+        std::vector<SurfacePowerTarget>{{QString(), false}}}) {
+        input.configuration.surfacePowerTargets = targets;
+        EXPECT_FALSE(session.prepareHeadless(input, &error));
+        EXPECT_FALSE(error.isEmpty());
+        EXPECT_TRUE(session.result().surfacePower.empty());
+    }
+
+    // The same shape with two distinct, explicit sides is valid.
+    input.configuration.surfacePowerTargets = {{QStringLiteral("//Node/Shape"), true},
+                                               {QStringLiteral("//Node/Shape"), false}};
+    ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
+    ASSERT_TRUE(session.start(&error)) << error.toStdString();
+    ASSERT_TRUE(session.waitForFinished(&error)) << error.toStdString();
+    ASSERT_EQ(session.result().surfacePower.size(), 2U);
+    EXPECT_TRUE(session.result().surfacePower[0].isFront);
+    EXPECT_FALSE(session.result().surfacePower[1].isFront);
+
+    auto* group = static_cast<SoGroup*>(scene.get()->getLayout()->getPart("group", false));
+    ASSERT_NE(group, nullptr);
+    ASSERT_EQ(group->getNumChildren(), 1);
+    group->addChild(group->getChild(0)); // distinct occurrence, identical URL
+    input.configuration.surfacePowerTargets = {{QStringLiteral("//Node/Shape"), true}};
+    EXPECT_FALSE(session.prepareHeadless(input, &error));
+    EXPECT_TRUE(error.contains("2 shape matches")) << error.toStdString();
+    EXPECT_TRUE(session.result().surfacePower.empty());
 }
 
 TEST(ScientificTraceBaseline, HeadlessIsRepeatableAcrossIndependentScenes)

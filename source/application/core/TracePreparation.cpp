@@ -2,6 +2,8 @@
 
 #include <stdexcept>
 #include <type_traits>
+#include <QHash>
+#include <QPair>
 
 #include "core/RayTraceExecutor.h"
 #include "kernel/air/AirTransmission.h"
@@ -10,6 +12,7 @@
 #include "kernel/run/InstanceNode.h"
 #include "kernel/run/SceneBvh.h"
 #include "kernel/scene/TSceneKit.h"
+#include "kernel/scene/TShapeKit.h"
 #include "kernel/sun/SunAperture.h"
 #include "kernel/sun/SunKit.h"
 #include "kernel/sun/SunPosition.h"
@@ -46,6 +49,24 @@ void findPhotonExportSurface(InstanceNode* node, const QString& url,
     }
     for (InstanceNode* child : node->children())
         findPhotonExportSurface(child, url, match, count);
+}
+
+// Index every matching shape occurrence in one traversal. A repeated URL
+// cannot identify a unique surface, even if the authored node is shared.
+void findPowerSurfaces(const InstanceNode* node,
+                       QHash<QString, QPair<const InstanceNode*, int>>& matches)
+{
+    if (!node || !node->getNode())
+        return;
+    if (node->getNode()->getTypeId() == TShapeKit::getClassTypeId()) {
+        auto match = matches.find(node->getURL());
+        if (match != matches.end()) {
+            match.value().first = node;
+            ++match.value().second;
+        }
+    }
+    for (const InstanceNode* child : node->children())
+        findPowerSurfaces(child, matches);
 }
 
 bool resolveSun(TSceneKit* scene,
@@ -149,6 +170,31 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
     }
     if (!prepared.m_sceneBvh->isActive())
         return fail(errorMessage, "Scene BVH contains no traceable shape occurrences.");
+
+    if (!configuration.surfacePowerTargets.empty()) {
+        QHash<QString, QPair<const InstanceNode*, int>> matches;
+        for (const auto& target : configuration.surfacePowerTargets) {
+            if (target.surfaceUrl.isEmpty())
+                return fail(errorMessage, "Empty surface power URL.");
+            if (!matches.contains(target.surfaceUrl))
+                matches.insert(target.surfaceUrl, {nullptr, 0});
+        }
+        findPowerSurfaces(prepared.m_layoutRoot, matches);
+        std::size_t index = 0;
+        for (const auto& target : configuration.surfacePowerTargets) {
+            const auto match = matches.value(target.surfaceUrl);
+            if (match.second != 1)
+                return fail(errorMessage,
+                    QString("Selected power surface '%1' has %2 shape matches (expected 1).")
+                        .arg(target.surfaceUrl).arg(match.second));
+            auto& slot = prepared.m_surfacePowerSelection[match.first][target.isFront ? 1 : 0];
+            if (slot)
+                return fail(errorMessage,
+                    QString("Duplicate power surface '%1' (%2).")
+                        .arg(target.surfaceUrl, target.isFront ? QStringLiteral("front") : QStringLiteral("back")));
+            slot = index++;
+        }
+    }
 
     // Store the entire validated effective configuration once: propagation,
     // result normalization and diagnostics must agree on rays, seed and grid.

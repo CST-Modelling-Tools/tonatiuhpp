@@ -195,6 +195,7 @@ void GraphicRoot::setDocument(Document* document)
     TSceneKit* scene = document->getSceneKit();
     if (!scene) return;
     m_scene = scene;
+    m_selection->deselectAll();
     m_selection->removeAllChildren();
     m_selection->addChild(scene);
 
@@ -219,6 +220,7 @@ void GraphicRoot::removeScene()
 {
 //    m_grid->removeAllChildren();
     m_rays->removeAllChildren();
+    m_selection->deselectAll();
     m_selection->removeAllChildren();
 }
 
@@ -266,7 +268,14 @@ void GraphicRoot::setDrawStyle(bool materialOn, bool meshOn)
 
 void GraphicRoot::enableSelection(bool on)
 {
-    m_selection->policy = on ? SoSelection::SINGLE : SoSelection::DISABLE;
+    m_selectionEnabled = on;
+    m_selection->policy = on && !m_navigationActive ? SoSelection::SINGLE : SoSelection::DISABLE;
+}
+
+void GraphicRoot::setNavigationActive(bool on)
+{
+    m_navigationActive = on;
+    m_selection->policy = m_selectionEnabled && !on ? SoSelection::SINGLE : SoSelection::DISABLE;
 }
 
 void GraphicRoot::select(const SoPath* path)

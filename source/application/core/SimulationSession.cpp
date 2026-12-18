@@ -142,6 +142,21 @@ bool SimulationSession::waitForFinished(QString* error)
     if (!TracePreparation::finalizeResult(*context, false, m_result.elapsedSeconds,
                                           &m_result, &finalizeError))
         return fail(finalizeError, error);
+    const auto& targets = context->configuration().surfacePowerTargets;
+    if (m_execution->surfacePowerCounts.size() != targets.size())
+        return fail("Scientific integrity failure: incomplete surface power counts.", error);
+    std::vector<SurfacePowerResult> surfacePower;
+    surfacePower.reserve(targets.size());
+    // Internal integrity check only; no aggregate power result is exposed.
+    std::uint64_t selectedAbsorption = 0;
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+        const auto counts = m_execution->surfacePowerCounts[i];
+        selectedAbsorption += counts.absorbed;
+        surfacePower.push_back({targets[i].surfaceUrl, targets[i].isFront, counts});
+    }
+    if (selectedAbsorption > m_result.energyBudget.surfaceAbsorbed)
+        return fail("Scientific integrity failure: selected absorption exceeds system absorption.", error);
+    m_result.surfacePower = std::move(surfacePower);
     m_state = State::Completed;
     m_error.clear();
     if (error)

@@ -20,7 +20,7 @@ import tempfile
 import time
 import traceback
 
-MODES = ("interactive-file", "seeded-interception", "interactive-flux")
+MODES = ("interactive-file", "seeded-interception", "interactive-flux", "interactive-surface-power")
 
 
 def check(condition: bool, message: str) -> None:
@@ -250,7 +250,10 @@ def run_suite(args: argparse.Namespace) -> None:
                     "--installed-prefix", str(prefix),
                     "--output-root", str(output / "gui"),
                 ]
-                run_checked("installed-gui-" + mode, cmd, working, output, 195)
+                # Match the 240 s build-tree ISPA scenario budget plus
+                # 15 s for the outer installed-process wrapper.
+                timeout = 255 if mode == "interactive-surface-power" else 195
+                run_checked("installed-gui-" + mode, cmd, working, output, timeout)
                 report["checks"].append("installed-gui-" + mode)
                 save()
         report["status"] = "PASS"

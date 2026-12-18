@@ -1,0 +1,18 @@
+// Small actual mouse-picking fixture. The native driver separates the two
+// absorbers and positions the camera above them and their empty midpoint.
+var root = new NodeObject;
+root.setName('ISPAStress');
+var field = root.createNode('Field');
+for (var i = 0; i < 2; ++i) {
+    var heliostat = field.createNode('H' + i);
+    var shape = heliostat.createShape();
+    shape.setName('Shape');
+    shape.insertSurface('Planar');
+    var profile = shape.insertProfile('Box');
+    profile.setParameter('uSize', '1');
+    profile.setParameter('vSize', '1');
+    shape.insertMaterial('Absorber');
+}
+tn.Clear();
+tn.InsertScene(root);
+print('Small unsaved 3D picking fixture created');

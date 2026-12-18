@@ -213,7 +213,7 @@ void ScriptWindow::fileOpen(QString fileName)
 
     if (fileName.isEmpty())
     {
-        QSettings settings("Tonatiuh", "Cyprus");
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
         QString dirName = settings.value("dirProjects", "").toString();
 
         fileName = openFileWithDirectory(
@@ -264,7 +264,7 @@ bool ScriptWindow::fileSaveAs(QString fileName)
 {
     if (fileName.isEmpty())
     {
-        QSettings settings("Tonatiuh", "Cyprus");
+        QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
         QString dirName = settings.value("dirProjects", "").toString();
 
         fileName = saveFileWithDirectory(

@@ -119,7 +119,9 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
 #ifdef TONATIUHPP_NATIVE_GUI_TEST
     // The automated native-GUI harness must not write to a maintainer's
-    // real registry/preferences. This setting is inert in production builds.
+    // real registry/preferences. All Tonatiuh/Cyprus settings constructors
+    // explicitly use defaultFormat(); the two-argument overload ignores it.
+    // This setting is inert in production builds.
     const QString acceptanceSettings = qEnvironmentVariable("TONATIUHPP_NATIVE_GUI_SETTINGS_DIR");
     if (!acceptanceSettings.isEmpty()) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -169,7 +171,7 @@ int main(int argc, char** argv)
     parser.process(app);
 //    bool isTest = parser.isSet(optionTest);
 
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
     QString theme = settings.value("theme", "").toString();
 
     QString fileIcon;

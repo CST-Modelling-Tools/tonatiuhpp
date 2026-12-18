@@ -1,0 +1,68 @@
+// Native GUI ISPA acceptance: construct a new, unsaved planar absorber.
+// Exercise the shared scripting API without ever saving the scene.
+var root = new NodeObject;
+root.setName('ScriptISPA');
+var receiver = root.createNode('Receiver');
+var shape = receiver.createShape();
+shape.setName('Shape');
+shape.insertSurface('Planar');
+var profile = shape.insertProfile('Box');
+profile.setParameter('uSize', '8');
+profile.setParameter('vSize', '8');
+shape.insertMaterial('Absorber');
+
+tn.Clear();
+tn.InsertScene(root);
+tn.SetValue('//Node/ScriptISPA/Receiver', 'translation', '0 0 1');
+var sun = tn.getScene().getPart('world.sun.position');
+if (!sun) throw new Error('ISPA fixture sun not available');
+sun.setParameter('azimuth', '180');
+sun.setParameter('elevation', '90');
+sun.setParameter('irradiance', '1000');
+print('Unsaved ISPA scene created');
+
+// The native GUI dialog subsequently runs exactly these inputs on the same live
+// document. Headless CTest also executes this unchanged script.
+var url = '//Node/ScriptISPA/Receiver/Shape';
+var targets = [{surface_url: url, side: 'front'}, {surface_url: url, side: 'back'}];
+var options = {rays: 20001, seed: 123456789, updateTrackers: false, surfaces: targets};
+var result = tn.runSurfacePowerAnalysis(options);
+if (result.schema_version !== 2 || result.surfaces.length !== 2 || 'total' in result)
+    throw new Error('ISPA script oriented schema mismatch');
+var front = result.surfaces[0], back = result.surfaces[1];
+if (front.surface_url !== url || back.surface_url !== url ||
+    front.side !== 'front' || back.side !== 'back' ||
+    typeof front.incident_count !== 'string' || Number(front.incident_count) <= 0 ||
+    front.incident_count !== front.absorbed_count ||
+    front.reflected_count !== '0' || front.transmitted_count !== '0' ||
+    back.incident_count !== '0' || back.absorbed_count !== '0' ||
+    Math.abs(front.absorbed_w - 64000) > 12800)
+    throw new Error('ISPA script planar absorber scientific mismatch');
+var repeat = tn.runSurfacePowerAnalysis({rays: '20001', seed: '123456789',
+    surfaces: targets});
+if (JSON.stringify(result) !== JSON.stringify(repeat))
+    throw new Error('ISPA script fixed-seed repeat mismatch');
+var frontOnly = tn.runSurfacePowerAnalysis({rays: 20001, seed: 123456789, surfaces: [targets[0]]});
+if (JSON.stringify(frontOnly.surfaces[0]) !== JSON.stringify(front) ||
+    frontOnly.surfaces.length !== 1)
+    throw new Error('ISPA script selection changed random streams');
+
+function rejectSurfacePower(candidate) {
+    var rejected = false;
+    try { tn.runSurfacePowerAnalysis(candidate); }
+    catch (error) { rejected = true; }
+    if (!rejected) throw new Error('ISPA script accepted invalid options');
+}
+rejectSurfacePower({rays: 1, seed: 0, surfaces: []});
+rejectSurfacePower({rays: 1, seed: 0, surfaces: [{surface_url: url, side: 'both'}]});
+rejectSurfacePower({rays: 1, seed: 0, surfaces: [targets[0], targets[0]]});
+rejectSurfacePower({rays: 1, seed: 0, surfaces: [{surface_url: '//Node/Missing', side: 'front'}]});
+rejectSurfacePower({rays: 1.5, seed: 0, surfaces: targets});
+rejectSurfacePower({rays: 1, seed: 0, updateTrackers: 'false', surfaces: targets});
+// File output must preserve the exact in-memory result and refuse overwrite.
+var saved = tn.runSurfacePowerAnalysis({rays: 20001, seed: 123456789,
+    surfaces: targets, outputDir: 'script-ispa-result'});
+if (JSON.stringify(saved) !== JSON.stringify(result))
+    throw new Error('ISPA file output changed scientific results');
+rejectSurfacePower({rays: 1, seed: 0, surfaces: targets, outputDir: 'script-ispa-result'});
+print('ISPA SCRIPT PASS');

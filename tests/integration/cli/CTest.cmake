@@ -222,6 +222,18 @@
     )
 
     add_test(
+      NAME headless.integrated_surface_power
+      COMMAND "${CMAKE_COMMAND}"
+        "-DTEST_EXECUTABLE=${TONATIUHPP_TEST_EXE}"
+        "-DSCENE_FILE=${_tonatiuhpp_cylinder_scene}"
+        -P "${TONATIUHPP_TESTS_ROOT}/cmake/run_headless_surface_power.cmake"
+    )
+    tonatiuhpp_set_headless_test_properties(headless.integrated_surface_power)
+    set_tests_properties(headless.integrated_surface_power PROPERTIES
+      TIMEOUT 60
+    )
+
+    add_test(
       NAME headless.benchmark_cylinder_scene
       COMMAND "${CMAKE_COMMAND}"
         "-DTEST_EXECUTABLE=${TONATIUHPP_TEST_EXE}"

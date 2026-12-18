@@ -48,6 +48,8 @@ public:
     void setDrawStyle(bool materialOn, bool meshOn);
 
     void enableSelection(bool on);
+    void setNavigationActive(bool on);
+    bool isSelectionEnabled() const { return m_selectionEnabled; }
     void select(const SoPath* path);
     void deselectAll();
     void onSelectionChanged(SoSelection* selection);
@@ -69,6 +71,8 @@ private:
     OverlayNode* m_overlayNode;
 
     SoSelection* m_selection;
+    bool m_selectionEnabled = true;
+    bool m_navigationActive = false;
     SoSeparator* m_rays;
     SeparatorStyle* m_sepStyle;
     SoPolygonOffset* m_offset;

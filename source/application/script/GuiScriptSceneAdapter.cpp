@@ -42,6 +42,11 @@ struct GuiScriptCallbacks
         return gui ? gui->getSceneKit() : nullptr;
     }
 
+    InstanceNode* layoutProvider() const
+    {
+        return gui ? gui->surfacePowerSceneContext().layoutRoot : nullptr;
+    }
+
     SoNode* nodeCreator(ScriptSceneServices::FactoryKind kind,
         const QString& name) const
     {
@@ -231,6 +236,7 @@ void installGuiScriptSceneAdapter(ScriptHost* host, MainWindow* window)
     const QPointer<MainWindow> gui(window);
     const auto callbacks = std::make_shared<GuiScriptCallbacks>(gui, host);
     services->setSceneProvider(std::bind_front(&GuiScriptCallbacks::sceneProvider, callbacks));
+    services->setLayoutProvider(std::bind_front(&GuiScriptCallbacks::layoutProvider, callbacks));
     services->setNodeCreator(std::bind_front(&GuiScriptCallbacks::nodeCreator, callbacks));
     // Capture the GUI's current effective input policy for EACH script call;
     // intercepted power is computed by the shared, widget-free service.

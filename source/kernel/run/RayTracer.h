@@ -17,6 +17,7 @@
 #include "libraries/math/3D/Transform.h"
 #include "libraries/math/3D/vec3d.h"
 
+struct SurfacePowerTally;
 class InstanceNode;
 class SceneBvh;
 struct Photon;
@@ -84,7 +85,8 @@ public:
               std::atomic_bool* exportFailed = nullptr,
               HitCallback hitCallback = HitCallback(),
               HistoryCallback historyCallback = HistoryCallback(),
-              std::uint64_t firstRayIndex = 0);
+              std::uint64_t firstRayIndex = 0,
+              SurfacePowerTally* surfacePowerTally = nullptr);
 
     typedef void result_type;
 
@@ -92,7 +94,7 @@ public:
     RayEnergyBudget energyBudget() const { return m_energyBudget; }
 
 private:
-    template<bool CaptureHistory>
+    template<bool CaptureHistory, bool CaptureSurfacePower>
     void traceRays(ulong nRays);
 
     bool NewPrimitiveRay(Ray* ray, Random& rand);
@@ -114,4 +116,5 @@ private:
 
     const std::vector< QPair<int, int> >&  m_sunCells;
     RayEnergyBudget m_energyBudget;
+    SurfacePowerTally* m_surfacePowerTally;
 };

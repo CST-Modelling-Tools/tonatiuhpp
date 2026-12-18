@@ -7,6 +7,7 @@
 #include "random/RussianRoulette.h"
 #include "libraries/math/3D/Ray.h"
 #include "RayTracer.h"
+#include "kernel/run/SurfacePowerTally.h"
 #include "kernel/run/InstanceNode.h"
 #include "kernel/run/SceneBvh.h"
 #include "kernel/photons/PhotonsBuffer.h"
@@ -80,7 +81,8 @@ RayTracer::RayTracer(const SceneBvh& sceneBvh,
     std::atomic_bool* exportFailed,
     HitCallback hitCallback,
     HistoryCallback historyCallback,
-    std::uint64_t firstRayIndex
+    std::uint64_t firstRayIndex,
+    SurfacePowerTally* surfacePowerTally
 ):
     m_sceneBvh(sceneBvh),
     m_instanceSun(instanceSun),
@@ -96,7 +98,8 @@ RayTracer::RayTracer(const SceneBvh& sceneBvh,
     m_historyCallback(historyCallback),
     m_firstRayIndex(firstRayIndex),
     m_exportSurfaceList(exportSuraceList),
-    m_sunCells(sunAperture->getCells())
+    m_sunCells(sunAperture->getCells()),
+    m_surfacePowerTally(surfacePowerTally)
 {
 
 }
@@ -106,13 +109,19 @@ RayTracer::RayTracer(const SceneBvh& sceneBvh,
 void RayTracer::operator()(ulong nRays)
 {
     m_energyBudget = {};
-    if (m_historyCallback)
-        traceRays<true>(nRays);
-    else
-        traceRays<false>(nRays);
+    if (m_historyCallback) {
+        if (m_surfacePowerTally)
+            traceRays<true, true>(nRays);
+        else
+            traceRays<true, false>(nRays);
+    } else if (m_surfacePowerTally) {
+        traceRays<false, true>(nRays);
+    } else {
+        traceRays<false, false>(nRays);
+    }
 }
 
-template<bool CaptureHistory>
+template<bool CaptureHistory, bool CaptureSurfacePower>
 void RayTracer::traceRays(ulong nRays)
 {
     if (m_sunCells.empty()) return;
@@ -199,6 +208,8 @@ void RayTracer::traceRays(ulong nRays)
                 break;
             const MaterialInteraction event =
                 InstanceNode::sampleMaterial(ray, hit, rand, rayReflected);
+            if constexpr (CaptureSurfacePower)
+                m_surfacePowerTally->record(intersectedSurface, isFront, event);
             isReflected = event != MaterialInteraction::Absorbed;
             if (!isReflected)
                 break;

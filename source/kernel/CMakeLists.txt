@@ -20,6 +20,7 @@ set(HEADERS
     component/ComponentFactory.h
     material/MaterialAbsorber.h
     material/MaterialFresnelUnpolarized.h
+    material/MaterialInteraction.h
     material/MaterialRT.h
     material/MaterialRough.h
     material/MaterialTransparent.h
@@ -45,6 +46,7 @@ set(HEADERS
     random/StandardRandom.h
     run/InstanceNode.h
     run/RayEnergyBudget.h
+    run/SurfacePowerTally.h
     run/RayTracer.h
     run/SceneBvh.h
     scene/GridNode.h

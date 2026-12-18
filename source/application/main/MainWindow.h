@@ -3,6 +3,7 @@
 #include <QMainWindow>
 #include <QByteArray>
 #include <QMap>
+#include <QList>
 #include <memory>
 #include <QVariant>
 #include <QJSValue>
@@ -15,6 +16,7 @@ class QSplitter;
 class CustomSplashScreen;
 
 #include <Inventor/SbVec3f.h>
+#include <Inventor/SoPath.h>
 
 class Document;
 class GraphicRoot;
@@ -52,6 +54,7 @@ class SoBaseKit;
 class TNode;
 class QTreeWidgetItem;
 class TSceneKit;
+class SurfacePowerDialog;
 struct SimulationConfig;
 class SoNode;
 struct ScriptPhotonExportChange;
@@ -62,6 +65,16 @@ struct ScriptFluxAnalysisRequest;
 namespace Ui {
 class MainWindow;
 }
+
+// Short-lived view of the current GUI document; never retained while the
+// scene is editable. The caller must not keep these pointers across events.
+struct SurfacePowerSceneContext
+{
+    TSceneKit* scene = nullptr;
+    InstanceNode* layoutRoot = nullptr;
+    QString sceneFile;
+    bool modified = false;
+};
 
 class MainWindow;
 double findInterception(QString surface, uint rays, MainWindow* mw);
@@ -76,6 +89,8 @@ public:
 
     PluginManager* getPlugins() {return m_pluginManager;}
     TSceneKit* getSceneKit();
+    SurfacePowerSceneContext surfacePowerSceneContext() const;
+    QList<InstanceNode*> surfacePowerSelection() const;
     // Phase 3B2A adapter: update historical GUI exporter state only after a
     // validated domain option request. No exporter or trace is started here.
     bool scriptHasPhotonExportSettings() const { return m_photonsSettings != nullptr; }
@@ -194,8 +209,13 @@ private slots:
 
     void RunCompleteRayTracer();
     void RunFluxAnalysisDialog();
+    void RunSurfacePowerDialog();
 
     void SelectionFinish(SoSelection* selection);
+    void onScenePicked(const SoPath* path, bool toggle);
+    void refreshSceneSelection();
+    void onInteractiveFieldTextModified(SoNode* node, QString field, QString value);
+    void onInteractiveFieldNodeModified(SoNode* node, QString field, SoNode* value);
 
     void setFieldText(SoNode* node, QString field, QString value);
     void setFieldNode(SoNode* node, QString field, SoNode* value);
@@ -265,6 +285,8 @@ private:
     void SetupGraphicView();
     void SetupTreeView();
     void SetupTriggers();
+    QModelIndex singleSelectedIndex() const;
+    bool multipleSceneSelection() const;
 
     void readSettings();
     void writeSettings();
@@ -293,6 +315,8 @@ private:
     GraphicRoot* m_graphicsRoot;
     SceneTreeModel* m_modelScene;
     QItemSelectionModel* m_modelSelection;
+    SurfacePowerDialog* m_surfacePowerDialog = nullptr;
+    bool m_syncingSelection = false;
 
     QString m_lastExportFileName;
     QString m_lastExportSurfaceUrl;

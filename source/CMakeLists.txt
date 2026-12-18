@@ -132,7 +132,7 @@ if(DEFINED Qt6_DIR)
   get_filename_component(_qt_libcmake "${Qt6_DIR}" DIRECTORY)     # …/lib/cmake
   get_filename_component(_qt_lib     "${_qt_libcmake}" DIRECTORY) # …/lib
   get_filename_component(_qt_prefix  "${_qt_lib}" DIRECTORY)      # <QtPrefix>
-  foreach(_qtcomp Core Gui Widgets OpenGL OpenGLWidgets PrintSupport Qml Concurrent DBus Network)
+  foreach(_qtcomp Core Gui Widgets OpenGL OpenGLWidgets PrintSupport Qml Concurrent DBus Network Test)
     if(NOT DEFINED Qt6${_qtcomp}_DIR)
       set(_cand "${_qt_prefix}/lib/cmake/Qt6${_qtcomp}")
       if(EXISTS "${_cand}/Qt6${_qtcomp}Config.cmake")
@@ -163,6 +163,9 @@ endforeach()
 find_package(Coin  REQUIRED CONFIG)
 find_package(SoQt  REQUIRED CONFIG)
 find_package(Qt6   REQUIRED COMPONENTS Core Gui Widgets PrintSupport Qml Concurrent DBus Network)
+if(BUILD_TESTING)
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+endif()
 
 if(APPLE)
   find_library(TONATIUHPP_AGL_FRAMEWORK AGL)
@@ -540,7 +543,7 @@ if(WIN32)
   # Guarantee core Qt modules even if third-party imported Coin/SoQt targets
   # do not describe every dependent binary in their imported target metadata.
   foreach(_tonatiuhpp_p1_module IN ITEMS Core Gui Widgets Qml Concurrent
-                                           PrintSupport DBus Network)
+                                           PrintSupport DBus Network Test)
     if(TARGET Qt6::${_tonatiuhpp_p1_module})
       list(APPEND _tonatiuhpp_p1_runtime_dll_expressions
         "$<TARGET_FILE:Qt6::${_tonatiuhpp_p1_module}>")
@@ -820,6 +823,11 @@ if(WIN32)
          FILES \${_gui_qt_deps}
        )"
     )
+  endif()
+
+  # Native acceptance uses Qt Test only in testing-enabled builds.
+  if(BUILD_TESTING AND TONATIUHPP_BUNDLE_RUNTIME)
+    install(FILES "$<TARGET_FILE:Qt6::Test>" DESTINATION "${CMAKE_INSTALL_BINDIR}")
   endif()
 
   # Export a small PATH helper for local debugging

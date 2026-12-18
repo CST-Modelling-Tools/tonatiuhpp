@@ -10,7 +10,7 @@ GUI_TESTS = Path(__file__).resolve().parents[1] / "integration/gui"
 sys.path.insert(0, str(GUI_TESTS))
 from run_native_gui_acceptance import (  # noqa: E402
     AcceptanceError, IDEAL_PLANAR_POWER_W,
-    validate_interception, validate_interactive_flux, validate_native_report,
+    validate_interception, validate_interactive_flux, validate_native_report, validate_display_power,
 )
 
 
@@ -103,6 +103,37 @@ class NativeGuiAcceptanceToolTests(unittest.TestCase):
             changed[key] = value
             with self.subTest(key=key), self.assertRaises(AcceptanceError):
                 validate_native_report(changed, "interactive-flux")
+
+    def test_surface_power_display_precision(self):
+        for shown, value, decimals in (
+                ("4,241.26", 4241.2577219561272, 2),
+                ("218.08", 218.07885449774412, 2),
+                ("0.00", 0.0, 2),
+                ("2.5067", 2.5066534999740702, 4),
+                ("5.43e-06", 5.4321e-6, 2)):
+            with self.subTest(shown=shown):
+                validate_display_power(shown, repr(value), value, decimals)
+
+    def test_surface_power_display_rejects_bad_format_or_precision(self):
+        for shown, exact, value in (
+                ("4241.26", "4241.2577219561272", 4241.2577219561272),
+                ("4,241.25", "4241.2577219561272", 4241.2577219561272),
+                ("4,241.26", "4241.26", 4241.2577219561272),
+                ("0.00", "0.000005", 0.000005)):
+            with self.subTest(shown=shown), self.assertRaises(AcceptanceError):
+                validate_display_power(shown, exact, value)
+
+    def test_window_placement_requires_native_evidence(self):
+        report = dict(self.report, mode="window-placement",
+                      window_placement_verified=True, maximized=False,
+                      reopened_valid_position=False)
+        validate_native_report(report, "window-placement")
+        for field in ("window_placement_verified", "maximized",
+                      "reopened_valid_position"):
+            changed = dict(report)
+            del changed[field]
+            with self.subTest(field=field), self.assertRaises(AcceptanceError):
+                validate_native_report(changed, "window-placement")
 
     def test_native_gui_scene_undo_report_passes(self):
         self.report["mode"] = "scene-undo-redo"
