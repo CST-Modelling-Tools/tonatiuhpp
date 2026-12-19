@@ -9,6 +9,9 @@
 #include <Inventor/nodes/SoSeparator.h>
 #include <Inventor/Qt/viewers/SoQtExaminerViewer.h>
 #include <Inventor/actions/SoGetMatrixAction.h>
+#include <Inventor/actions/SoRayPickAction.h>
+#include <Inventor/SoPickedPoint.h>
+#include <Inventor/SoPath.h>
 #include <Inventor/nodes/SoSelection.h>
 #include <Inventor/sensors/SoNodeSensor.h>
 //#include <Inventor/Qt/viewers/SoQtConstrainedViewer.h>
@@ -121,9 +124,7 @@ GraphicView::GraphicView(QWidget* parent):
 //    m_viewer->getGLWidget()->setFocusPolicy(Qt::NoFocus);
 //    m_viewer->getGLWidget()->setEnabled(false);
 //m_viewer->getGLWidget()->setFocusPolicy(Qt::StrongFocus);
-QWindow * hw  = m_viewer->getGLWidget()->property("SoQtGLArea").value<QWindow*>();
-if (hw)
-    hw->installEventFilter(this);
+selectionInputTarget()->installEventFilter(this);
 setFocusPolicy(Qt::StrongFocus);
 
 m_viewer->getGLWidget()->setFocusPolicy(Qt::NoFocus);
@@ -229,34 +230,41 @@ void GraphicView::onViewerCameraChanged(void* data, SoSensor*)
 #include "tree/SceneTreeModel.h"
 #include "kernel/run/InstanceNode.h"
 #include "kernel/scene/TSeparatorKit.h"
-void GraphicView::currentChanged(const QModelIndex& current, const QModelIndex& /*previous*/)
+QObject* GraphicView::selectionInputTarget() const
 {
-    if (!m_graphicRoot) return;
-    m_graphicRoot->deselectAll();
+    QWidget* gl = m_viewer->getGLWidget();
+    QWindow* window = gl->property("SoQtGLArea").value<QWindow*>();
+    return window ? static_cast<QObject*>(window) : gl;
+}
 
-    QVariant variant = current.data(Qt::UserRole);
-    if (!variant.canConvert<SoPathVariant>()) return;
-    SoPath* path = variant.value<SoPathVariant>().getPath();
-    {
-        SceneTreeModel* model = (SceneTreeModel*) current.model();
-        if (!model) return;
-        InstanceNode* instance = model->getInstance(current);
-        if (!instance) return;
-        SoNode* node = instance->getNode();
-//        if (!node->getTypeId().isDerivedFrom(TSeparatorKit::getClassTypeId())) return;
-        if (!node->getTypeId().isDerivedFrom(SoBaseKit::getClassTypeId()))
-        {
-            path->unref();
-            return;
-        }
-        if (!m_viewer->isViewing())
-            m_graphicRoot->select(path);
-//        else
-//            m_graphicRoot->deselectAll();
-        path->unref();
-    }
+void GraphicView::setMultipleSceneSelection(bool multiple)
+{
+    m_multipleSceneSelection = multiple;
+    m_actionViewSelected->setEnabled(!multiple);
+}
 
-    //    m_sceneGraphRoot->touch();
+void GraphicView::pickScene(const QPointF& point, const QSize& viewport, bool toggle)
+{
+    if (!m_graphicRoot->isSelectionEnabled() || m_viewer->isViewing() ||
+        viewport.width() <= 0 || viewport.height() <= 0)
+        return;
+
+    // Use the viewer camera and the same scene selection subtree as Coin's
+    // normal picking. Normalized positions avoid logical/physical DPI mismatch.
+    SoCamera* camera = m_viewer->getCamera();
+    if (!camera) return;
+    auto* pickRoot = new SoSeparator;
+    pickRoot->ref();
+    pickRoot->addChild(camera);
+    pickRoot->addChild(m_graphicRoot->getSelection());
+    SoRayPickAction pick(m_viewer->getViewportRegion());
+    pick.setNormalizedPoint(SbVec2f(float(point.x() / viewport.width()),
+                                    float(1.0 - point.y() / viewport.height())));
+    pick.setRadius(2.0f);
+    pick.apply(pickRoot);
+    const SoPickedPoint* hit = pick.getPickedPoint();
+    emit scenePicked(hit ? hit->getPath() : nullptr, toggle);
+    pickRoot->unref();
 }
 
 #include <QMouseEvent>
@@ -415,7 +423,7 @@ void GraphicView::keyPressEvent(QKeyEvent* event)
         nc = "shiftA";
 
     if (!nc.isEmpty()) {
-        m_graphicRoot->enableSelection(false);
+        m_graphicRoot->setNavigationActive(true);
         QCursor& cursor = m_cursors[nc];
 //        setCursor(); // coin overrides?
 //        unsetCursor();
@@ -426,7 +434,7 @@ void GraphicView::keyPressEvent(QKeyEvent* event)
         m_graphicRoot->getOverlayNode()->showAim(true);
         m_viewer->render();
     } else {
-        m_graphicRoot->enableSelection(true);
+        m_graphicRoot->setNavigationActive(false);
         qApp->restoreOverrideCursor();
         m_graphicRoot->getOverlayNode()->showAim(false);
         m_viewer->render();
@@ -508,6 +516,10 @@ void GraphicView::focusOutEvent(QFocusEvent* /*event*/)
     update();
 
     qApp->restoreOverrideCursor();
+    m_manualSelectionGesture = false;
+    m_modifiersPressed = Qt::NoModifier;
+    if (m_graphicRoot)
+        m_graphicRoot->setNavigationActive(false);
 //  qDebug() << "foc out";
 //    qDebug() << "ena";
 //    if (m_window)
@@ -540,8 +552,47 @@ void GraphicView::resizeEvent(QResizeEvent* event)
     m_camera->setWindowSize(size);
 }
 
-bool GraphicView::eventFilter(QObject* /*obj*/, QEvent* event)
+bool GraphicView::eventFilter(QObject* obj, QEvent* event)
 {
+    // A Ctrl-click toggles an occurrence; a Ctrl-drag retains camera rotation.
+    // While multiple rows are selected, consume left gestures before Coin
+    // can start an existing single-object transform dragger.
+    if (m_graphicRoot && (event->type() == QEvent::MouseButtonPress ||
+                         event->type() == QEvent::MouseButtonDblClick)) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton &&
+            (m_multipleSceneSelection || mouse->modifiers() == Qt::ControlModifier)) {
+            m_manualSelectionGesture = true;
+            m_selectionDragged = false;
+            mousePressEvent(mouse);
+            return true;
+        }
+    }
+    if (m_manualSelectionGesture && event->type() == QEvent::MouseMove) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if ((mouse->pos() - m_mousePressed).manhattanLength() >= QApplication::startDragDistance())
+            m_selectionDragged = true;
+        if (m_selectionDragged)
+            mouseMoveEvent(mouse);
+        return true;
+    }
+    if (m_manualSelectionGesture && event->type() == QEvent::MouseButtonRelease) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            const bool click = !m_selectionDragged &&
+                (mouse->pos() - m_mousePressed).manhattanLength() < QApplication::startDragDistance();
+            const auto modifiers = m_modifiersPressed;
+            m_manualSelectionGesture = false;
+            mouseReleaseEvent(mouse);
+            if (click && (modifiers == Qt::NoModifier || modifiers == Qt::ControlModifier)) {
+                const auto* window = qobject_cast<QWindow*>(obj);
+                const auto* widget = qobject_cast<QWidget*>(obj);
+                const QSize viewport = window ? window->size() : (widget ? widget->size() : size());
+                pickScene(mouse->position(), viewport, modifiers == Qt::ControlModifier);
+            }
+            return true;
+        }
+    }
     if (event->type() == QEvent::MouseButtonPress ||
         event->type() == QEvent::MouseButtonRelease ||
         event->type() == QEvent::MouseMove ||
@@ -790,8 +841,9 @@ void GraphicView::onViewSelected()
 //    SoPath* path = actionSearch.getPath();
 
     int c = m_graphicRoot->getSelection()->getNumSelected();
-    if (c == 0) return;
-    SoPath* path = m_graphicRoot->getSelection()->getPath(0); // without nodekits
+    if (m_multipleSceneSelection || c != 1) return;
+    SoPath* path = m_graphicRoot->getSelection()->getPath(0)->copy(); // do not mutate the selected path
+    path->ref();
 
     SoFullPath* kp = (SoFullPath*) path; // includes nodekits
 
@@ -812,6 +864,7 @@ void GraphicView::onViewSelected()
     SbViewportRegion vpr;
     SoGetMatrixAction actionMatrix(vpr);
     actionMatrix.apply(path);
+    path->unref();
     SbMatrix matrix = actionMatrix.getMatrix().getValue();
 
     SbVec3f vL(0., 0., 0.);

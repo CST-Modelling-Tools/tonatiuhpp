@@ -1,6 +1,9 @@
 #include "ScriptSceneServices.h"
 
 #include <QJSEngine>
+#include <QJSValueIterator>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QFileInfo>
 
 #include <algorithm>
@@ -13,6 +16,9 @@
 
 #include "script/NodeObject.h"
 #include "core/SceneInstanceBuilder.h"
+#include "core/SimulationSession.h"
+#include "core/SurfacePowerFiles.h"
+#include "kernel/air/AirTransmission.h"
 #include "kernel/run/InstanceNode.h"
 
 #include <Inventor/fields/SoField.h>
@@ -84,6 +90,113 @@ QJSValue ScriptSceneServices::fail(const QString& message) const
     if (auto* engine = qjsEngine(this))
         engine->throwError(message);
     return QJSValue();
+}
+
+QJSValue ScriptSceneServices::runSurfacePowerAnalysis(const QJSValue& options)
+{
+    const QString prefix = QStringLiteral("tn.runSurfacePowerAnalysis: ");
+    if (!options.isObject() || options.isArray() || options.isCallable())
+        return fail(prefix + "Expected an options object.");
+    QJsonObject parameters;
+    QString outputDirectory;
+    QJSValueIterator fields(options);
+    while (fields.hasNext()) {
+        fields.next();
+        const QString name = fields.name();
+        const QJSValue value = fields.value();
+        if (name == "rays" || name == "seed") {
+            if (value.isNumber())
+                parameters.insert(name, value.toNumber());
+            else if (value.isString())
+                parameters.insert(name, value.toString());
+            else
+                return fail(prefix + name + " must be an integer or decimal string.");
+        } else if (name == "updateTrackers") {
+            if (!value.isBool())
+                return fail(prefix + "updateTrackers must be a boolean.");
+            parameters.insert("update_trackers", value.toBool());
+        } else if (name == "outputDir") {
+            auto* host = qobject_cast<ScriptHost*>(parent());
+            if (!host || !value.isString() || value.toString().trimmed().isEmpty())
+                return fail(prefix + "outputDir must be a non-empty path.");
+            outputDirectory = host->resolvePath(value.toString());
+        } else if (name == "surfaces") {
+            if (!value.isArray())
+                return fail(prefix + "surfaces must be an array.");
+            QJsonArray rows;
+            const quint32 count = value.property("length").toUInt();
+            for (quint32 i = 0; i < count; ++i) {
+                const QJSValue row = value.property(i);
+                if (!row.isObject() || row.isArray() || row.isCallable())
+                    return fail(prefix + "Each surface must be an object.");
+                QJsonObject target;
+                QJSValueIterator rowFields(row);
+                while (rowFields.hasNext()) {
+                    rowFields.next();
+                    const QString key = rowFields.name();
+                    if ((key != "surface_url" && key != "side") || !rowFields.value().isString())
+                        return fail(prefix + "Each surface requires only surface_url and side strings.");
+                    target.insert(key, rowFields.value().toString());
+                }
+                rows.append(target);
+            }
+            parameters.insert("surfaces", rows);
+        } else {
+            return fail(prefix + "Unknown option '" + name + "'.");
+        }
+    }
+
+    SimulationConfig configuration;
+    bool updateTrackers = false;
+    QString error;
+    if (!SurfacePowerFiles::parseAnalysisParameters(parameters, &configuration, &updateTrackers, &error))
+        return fail(prefix + error);
+    if (!outputDirectory.isEmpty() && !SurfacePowerFiles::validateNewResultDirectory(outputDirectory, &error))
+        return fail(prefix + error);
+    TSceneKit* activeScene = scene();
+    auto* engine = qjsEngine(this);
+    if (!activeScene || !engine)
+        return fail(prefix + "Active scene is unavailable.");
+
+    // A script call is synchronous; no event-loop reentry, scene snapshot,
+    // photon export, or modifications to the host's normal Run settings.
+    InstanceNode sunInstance(nullptr);
+    SimulationSession session;
+    if (m_layout) {
+        GuiTracePreparationInput input;
+        input.scene = activeScene;
+        input.layoutRoot = m_layout();
+        if (!input.layoutRoot)
+            return fail(prefix + "Active scene layout is unavailable.");
+        if (updateTrackers) {
+            activeScene->updateParents();
+            activeScene->updateTrackers();
+        }
+        input.sunInstance = &sunInstance;
+        input.configuration = configuration;
+        input.tracingAir = TracePreparation::effectiveTracingAir(static_cast<AirTransmission*>(
+            activeScene->getPart("world.air.transmission", false)));
+        if (!session.prepareGui(input, &error))
+            return fail(prefix + error);
+    } else {
+        HeadlessTracePreparationInput input;
+        input.scene = activeScene;
+        input.configuration = configuration;
+        input.updateTrackers = updateTrackers;
+        if (!session.prepareHeadless(input, &error))
+            return fail(prefix + error);
+    }
+    if (!session.start(&error) || !session.waitForFinished(&error) ||
+        session.state() != SimulationSession::State::Completed)
+        return fail(prefix + (error.isEmpty() ? QStringLiteral("Trace did not complete.") : error));
+
+    const auto& result = session.result();
+    if (!outputDirectory.isEmpty() &&
+        !SurfacePowerFiles::saveSurfacePowerResults(outputDirectory, QString(),
+            static_cast<ulong>(configuration.masterSeed), updateTrackers, false, result, &error,
+            true, true))
+        return fail(prefix + error);
+    return engine->toScriptValue(SurfacePowerFiles::integratedSurfacePowerJson(result).toVariantMap());
 }
 
 QJSValue ScriptSceneServices::getScene()

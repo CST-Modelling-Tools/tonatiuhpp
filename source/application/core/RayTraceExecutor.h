@@ -4,6 +4,7 @@
 #include <atomic>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include <QFuture>
 #include <QMutex>
@@ -12,6 +13,7 @@
 #include <qglobal.h>
 
 #include "kernel/run/RayEnergyBudget.h"
+#include "kernel/run/SurfacePowerTally.h"
 
 class InstanceNode;
 class PhotonsBuffer;
@@ -23,6 +25,21 @@ class RayTraceExecutor;
 class PreparedTraceContext;
 struct RayTracerHit;
 struct RayTraceWorkerState;
+
+struct IntegratedSurfacePower
+{
+    double incident = 0.;
+    double absorbed = 0.;
+    double reflected = 0.;
+    double transmitted = 0.;
+};
+
+struct SurfacePowerResult
+{
+    QString surfaceUrl;
+    bool isFront;
+    SurfacePowerCounts counts;
+};
 
 struct RayTraceExecutorResult
 {
@@ -37,6 +54,14 @@ struct RayTraceExecutorResult
     qulonglong chunkCount = 0;
     bool exportFailed = false;
     RayEnergyBudget energyBudget;
+    // Published only after successful completion of the whole session.
+    std::vector<SurfacePowerResult> surfacePower;
+    IntegratedSurfacePower powerWatts(const SurfacePowerCounts& counts) const
+    {
+        return {counts.incident() * powerPerRay, counts.absorbed * powerPerRay,
+                counts.reflected * powerPerRay, counts.transmitted * powerPerRay};
+    }
+    double inputPowerWatts() const { return sunApertureArea * irradiance; }
 };
 
 struct RayTraceExecution
@@ -58,6 +83,7 @@ public:
         fullyCompletedRays(other.fullyCompletedRays),
         fullyCompletedChunks(other.fullyCompletedChunks),
         energyBudget(other.energyBudget),
+        surfacePowerCounts(std::move(other.surfacePowerCounts)),
         owner(other.owner)
     {
         other.started = false;
@@ -72,6 +98,7 @@ public:
     qulonglong fullyCompletedRays = 0;
     qulonglong fullyCompletedChunks = 0;
     RayEnergyBudget energyBudget;
+    std::vector<SurfacePowerCounts> surfacePowerCounts;
     const PreparedTraceContext* context() const { return preparedContext.get(); }
 
 private:

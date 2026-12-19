@@ -10,6 +10,9 @@ The CLI commands below are direct commands. There is no `--headless` prefix or o
 tonatiuhpp-cli --help
 tonatiuhpp-cli validate-scene examples/benchmarks/cylinder.tnhpp
 tonatiuhpp-cli trace-scene examples/benchmarks/cylinder.tnhpp --rays 10000 --seed 123456789 --no-export
+tonatiuhpp-cli trace-scene --help
+tonatiuhpp-cli list-surfaces examples/benchmarks/cylinder.tnhpp --output surfaces.json
+tonatiuhpp-cli surface-power job.json
 tonatiuhpp-cli benchmark examples/benchmarks/benchmark_config_v2.example.json
 tonatiuhpp-cli run-script path/to/script.tnhpps
 ```
@@ -40,6 +43,18 @@ The `--update-trackers` option is explicit: it applies GUI-like tracker updates 
 
 For reproducibility, compare scientific hit/history signatures and canonical photon records, not file write order or parallel photon IDs.
 
+## Integrated Surface Power Analysis (local candidate)
+
+Prefer `list-surfaces SCENE --output FILE` for discovery, then `surface-power JOB.json` for a file-based job. It writes `job.json`, `surface-power.json` and `surface-power.csv` to a new result directory, with concise console status. See the [complete job schema, example and GUI workflow](integrated-surface-power.md). The GUI can save the same job format; use a fresh output directory for each CLI rerun. Command-specific `--help` is available for all three commands.
+
+For existing automation, repeat `--surface-power URL front|back` for each desired oriented shape occurrence, independently of photon export. For example:
+
+```text
+tonatiuhpp-cli trace-scene examples/benchmarks/cylinder.tnhpp --rays 20001 --seed 123456789 --no-export --surface-power //Node/Shape front
+```
+
+Without `--surface-power-output-dir DIR`, successful execution emits the unchanged versioned JSON object on the `surface_power: ` line. With that option, the same core data plus run metadata, a CSV view and the executed ISPA job definition are delivered to a new directory instead. It contains per-oriented-surface incident, absorbed, reflected and transmitted power in watts, exact decimal count strings, and aperture input power. Schema v2 requires an explicit `side` for every row and has no aggregate `total`. No photons or flux grid are required. See [Integrated Surface Power Analysis](integrated-surface-power.md) for semantics, constraints and performance validation.
+
 ## Headless scripts
 
 Use:
@@ -62,7 +77,7 @@ tn.traceScene({ scene: scenePath, rays: 2048, seed: 123456789, noExport: true })
 
 The graphical Script Editor additionally provides presentation-only capabilities; UI actions, dialogs and widgets cannot be assumed to work in a true-headless process. The source and tests under `tests/scripts/` define which advanced script operations have verified coverage. Do not assume that every bundled historical example is headless-compatible.
 
-For automation, prefer script-written JSON output via `tn.writeJson(...)`. Elapsed time and rays per second are useful measurements, not deterministic scientific results.
+For integrated surface power on the active script scene (including unsaved construction or edits), use `tn.runSurfacePowerAnalysis({ rays, seed, surfaces: [{ surface_url, side }], updateTrackers: false })`. It returns oriented schema v2 scientific results. An optional `outputDir` writes the standard job, JSON and CSV files in a new directory without saving the scene. See the [ISPA scripting contract and example](integrated-surface-power.md#scripting-gui-script-editor-and-true-headless-cli). For other automation, prefer script-written JSON output via `tn.writeJson(...)`. Elapsed time and rays per second are useful measurements, not deterministic scientific results.
 
 ## Flux benchmark configuration
 

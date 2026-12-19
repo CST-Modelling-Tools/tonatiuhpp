@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "scene_file": "cylinder.tnhpp",
+  "rays": 20001,
+  "seed": 123456789,
+  "update_trackers": false,
+  "surfaces": [
+    {"surface_url": "//Node/Shape", "side": "front"},
+    {"surface_url": "//Node/Shape", "side": "back"}
+  ],
+  "output_dir": "../../build/ispa-example-results"
+}

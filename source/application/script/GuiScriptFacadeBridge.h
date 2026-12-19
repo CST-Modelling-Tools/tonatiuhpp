@@ -31,6 +31,7 @@ inline QString guiScriptFacadeBootstrap()
   shared.SetRaysGrid = scene.SetRaysGrid;
   shared.SetRaysNumber = scene.SetRaysNumber;
   shared.Run = scene.Run; // Phase 3B2B1: never call legacyWindow.Run from JS.
+  shared.runSurfacePowerAnalysis = scene.runSurfacePowerAnalysis;
   shared.RunFluxAnalysis = scene.RunFluxAnalysis; // Phase 3B3A: no raw window domain call.
   // Phase 3B2A: all export-setting domain calls route through the same
   // ScriptSceneServices object in GUI and true-headless script hosts.

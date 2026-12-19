@@ -6,6 +6,7 @@
 
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
 #include <Inventor/actions/SoSearchAction.h>
+#include <Inventor/lists/SoPathList.h>
 #include <Inventor/nodekits/SoBaseKit.h>
 #include <Inventor/nodekits/SoNodeKitListPart.h>
 #include <Inventor/nodekits/SoSceneKit.h>
@@ -473,13 +474,28 @@ SoNodeKitPath* SceneTreeModel::pathFromIndex(const QModelIndex& index) const
         return pathFromIndex(parentIndex);
     }
 
-    // find first
+    // Shared Coin nodes can occur in several scene branches. Resolve the
+    // selected occurrence, not merely the first path to the node.
+    const auto occurrences = m_mapCoinQt.find(node);
+    const bool shared = occurrences != m_mapCoinQt.end() && occurrences->second.size() > 1;
     SoSearchAction action;
     action.setNode(node);
-    action.setInterest(SoSearchAction::FIRST);
+    action.setInterest(shared ? SoSearchAction::ALL : SoSearchAction::FIRST);
     action.apply(m_nodeRoot);
 
-    SoNodeKitPath* path = (SoNodeKitPath*) action.getPath();
+    SoNodeKitPath* path = nullptr;
+    if (shared) {
+        const SoPathList& paths = action.getPaths();
+        for (int i = 0; i < paths.getLength(); ++i) {
+            auto* candidate = static_cast<SoNodeKitPath*>(paths[i]);
+            if (indexFromPath(*candidate) == index) {
+                path = candidate;
+                break;
+            }
+        }
+    } else {
+        path = static_cast<SoNodeKitPath*>(action.getPath());
+    }
     if (!path) return 0;
     path->ref(); // otherwise destroyed with action
 

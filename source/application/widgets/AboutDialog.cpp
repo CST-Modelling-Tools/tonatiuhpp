@@ -36,7 +36,7 @@ AboutDialog::~AboutDialog()
 
 void AboutDialog::updateLabel()
 {
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
     QString theme = settings.value("theme", "").toString();
 
     QString fileIcon;
@@ -61,7 +61,7 @@ void AboutDialog::on_label_customContextMenuRequested(const QPoint& pos)
 {
     Q_UNUSED(pos)
 
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
     QString theme = settings.value("theme", "").toString();
 
     if (theme == "")

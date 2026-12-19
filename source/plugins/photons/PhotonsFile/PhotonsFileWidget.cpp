@@ -46,7 +46,7 @@ QString PhotonsFileWidget::getParameterValue(QString name) const
 
 void PhotonsFileWidget::selectDirectory()
 {
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
     QString dirName = settings.value("dirProjects", "").toString();
 
     dirName = QFileDialog::getExistingDirectory(this, "Save Directory", dirName);

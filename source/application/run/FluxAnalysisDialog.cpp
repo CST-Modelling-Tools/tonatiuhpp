@@ -287,7 +287,7 @@ void FluxAnalysisDialog::on_pushButton_clicked()
 {
     QString dirName;
     QString selectedFilter;
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
     if (m_path.isEmpty()) {
         dirName = settings.value("dirProjects", "").toString();
     } else {

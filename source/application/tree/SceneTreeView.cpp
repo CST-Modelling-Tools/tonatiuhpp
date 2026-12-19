@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDrag>
 #include <QLineEdit>
+#include <QItemSelectionModel>
 #include <QMimeData>
 #include <QMouseEvent>
 
@@ -21,6 +22,8 @@ SceneTreeView::SceneTreeView(QWidget* parent):
 //    header()->setFont(font()); // resolves Qt bug
 
     setEditTriggers(QAbstractItemView::DoubleClicked);
+    setSelectionMode(QAbstractItemView::ExtendedSelection);
+    setSelectionBehavior(QAbstractItemView::SelectRows);
 
     setItemDelegate(new SceneDelegate(this));
 
@@ -32,15 +35,19 @@ void SceneTreeView::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton)
         m_startPos = event->pos();
-    else if (event->button() == Qt::RightButton)
+    else if (event->button() == Qt::RightButton) {
         emit showMenu(indexAt(event->pos()));
+        event->accept();
+        return;
+    }
 
     QTreeView::mousePressEvent(event);
 }
 
 void SceneTreeView::mouseMoveEvent(QMouseEvent* event)
 {
-    if (event->buttons() & Qt::LeftButton) {
+    if (selectionModel() && selectionModel()->selectedRows(0).size() == 1 &&
+        (event->buttons() & Qt::LeftButton)) {
         int distance = (event->pos() - m_startPos).manhattanLength();
         if (distance >= QApplication::startDragDistance())
             startDrag(event);
@@ -62,6 +69,8 @@ void SceneTreeView::dragMoveEvent(QDragMoveEvent* event)
 
 void SceneTreeView::dropEvent(QDropEvent* event)
 {
+    if (!selectionModel() || selectionModel()->selectedRows(0).size() != 1 ||
+        event->source() != this || !event->mimeData()->hasFormat("text/objectID")) return;
     QModelIndex indexParent = indexAt(event->position().toPoint());
     if (!indexParent.isValid()) return;
     SceneTreeModel* modelScene = (SceneTreeModel*) model();
@@ -74,6 +83,7 @@ void SceneTreeView::dropEvent(QDropEvent* event)
     stream >> position;
     QModelIndex index = indexAt(position);
 
+    if (!index.isValid() || !selectionModel()->isSelected(index)) return;
     if (index == rootIndex()) return;
     if (index == indexParent) return;
     if (modelScene->parent(index) == indexParent) return;
@@ -98,17 +108,20 @@ void SceneTreeView::closeEditor(QWidget* editor, QAbstractItemDelegate::EndEditH
     if (!editor) return;
 
     QLineEdit* textEdit = qobject_cast<QLineEdit*>(editor);
-    QString name = textEdit->text();
-
-    emit nodeRenamed(currentIndex(), name);
+    if (textEdit && hint != QAbstractItemDelegate::RevertModelCache &&
+        selectionModel() && selectionModel()->selectedRows(0).size() == 1 &&
+        selectionModel()->isSelected(currentIndex()))
+        emit nodeRenamed(currentIndex(), textEdit->text());
     QTreeView::closeEditor(editor, hint);
 }
 
-void SceneTreeView::startDrag(QMouseEvent* event)
+void SceneTreeView::startDrag(QMouseEvent* /*event*/)
 {
-    QPoint position = event->pos();
+    QPoint position = m_startPos;
     QModelIndex index = indexAt(position);
-    if (index.parent() == rootIndex()) return;
+    if (!index.isValid() || !selectionModel() ||
+        selectionModel()->selectedRows(0).size() != 1 ||
+        !selectionModel()->isSelected(index) || index.parent() == rootIndex()) return;
     
     QByteArray data;
     QDataStream stream(&data, QIODevice::WriteOnly);

@@ -10,6 +10,7 @@
 
 #include "core/SceneInstanceBuilder.h"
 #include "core/SimulationConfig.h"
+#include "kernel/run/SurfacePowerTally.h"
 
 class AirTransmission;
 class InstanceNode;
@@ -98,6 +99,7 @@ private:
     SimulationConfig m_configuration;
     PhotonsBuffer* m_photonBuffer = nullptr;
     QVector<InstanceNode*> m_exportSurfaceList;
+    SurfacePowerSelection m_surfacePowerSelection;
     PreparedTraceHitCallback m_hitCallback;
     PreparedTraceHistoryCallback m_historyCallback;
 

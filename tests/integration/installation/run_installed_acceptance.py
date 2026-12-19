@@ -20,7 +20,7 @@ import tempfile
 import time
 import traceback
 
-MODES = ("interactive-file", "seeded-interception", "interactive-flux")
+MODES = ("interactive-file", "seeded-interception", "interactive-flux", "interactive-surface-power")
 
 
 def check(condition: bool, message: str) -> None:
@@ -250,7 +250,13 @@ def run_suite(args: argparse.Namespace) -> None:
                     "--installed-prefix", str(prefix),
                     "--output-root", str(output / "gui"),
                 ]
-                run_checked("installed-gui-" + mode, cmd, working, output, 195)
+                # Match the platform-specific build-tree scenario budget
+                # plus 15 s for the outer installed-process wrapper.
+                if mode == "interactive-surface-power":
+                    timeout = 735 if sys.platform == "darwin" else 255
+                else:
+                    timeout = 195
+                run_checked("installed-gui-" + mode, cmd, working, output, timeout)
                 report["checks"].append("installed-gui-" + mode)
                 save()
         report["status"] = "PASS"

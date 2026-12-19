@@ -124,7 +124,7 @@ cSunCoordinates SunCalculatorDialog::getPosition()
 
 void SunCalculatorDialog::readSettings()
 {
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
 
     // todo: take from project
     ui->latitudeSpin->setValue(settings.value("SunCalculator.latitude", 0.).toDouble());
@@ -140,7 +140,7 @@ void SunCalculatorDialog::readSettings()
 
 void SunCalculatorDialog::writeSettings()
 {
-    QSettings settings("Tonatiuh", "Cyprus");
+    QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
 
     settings.setValue("SunCalculator.latitude", ui->latitudeSpin->value());
     settings.setValue("SunCalculator.longitude", ui->longitudeSpin->value());

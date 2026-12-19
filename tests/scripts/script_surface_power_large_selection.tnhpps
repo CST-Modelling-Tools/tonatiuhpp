@@ -1,0 +1,30 @@
+// Selection-only stress fixture: 1024 uniquely named optical occurrences.
+// No trace is made. Use a 32 x 32 field with 3 m spacing between the
+// 1 m squares, rather than a pathological stack of 1024 coincident faces.
+// The real viewer remains active; selection identities,
+// group expansion and all 2048 oriented-side assertions are unchanged.
+var root = new NodeObject;
+root.setName('ISPAStress');
+var field = root.createNode('Field');
+for (var i = 0; i < 1024; ++i) {
+    var heliostat = field.createNode('H' + i);
+    var x = 3 * (i % 32);
+    var y = 3 * Math.floor(i / 32);
+    // Set transforms on the detached authored tree before its single
+    // insertion; avoid 1024 GUI field edits and repeated scene rebuilds.
+    heliostat.setParameter('translation', x + ' ' + y + ' 0');
+    var coordinates = heliostat.getParameter('translation').trim().split(/\s+/).map(Number);
+    if (coordinates.length !== 3 || coordinates[0] !== x ||
+        coordinates[1] !== y || coordinates[2] !== 0)
+        throw new Error('ISPA stress fixture placement failed for H' + i);
+    var shape = heliostat.createShape();
+    shape.setName('Shape');
+    shape.insertSurface('Planar');
+    var profile = shape.insertProfile('Box');
+    profile.setParameter('uSize', '1');
+    profile.setParameter('vSize', '1');
+    shape.insertMaterial('Absorber');
+}
+tn.Clear();
+tn.InsertScene(root);
+print('Large unsaved selection fixture created');

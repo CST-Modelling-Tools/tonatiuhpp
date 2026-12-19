@@ -414,8 +414,8 @@ jobs:
         if: ${{ steps.changes.outputs.docs_only != 'true' }}
         shell: bash
         run: |
-          expected=208
-          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=209; fi
+          expected=212
+          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=213; fi
           python scripts/ctest_inventory.py --build-dir build --config Release --expect-count "$expected" --require-sentinels --json-out build/ctest-inventory.json
           python -c "import json; from pathlib import Path; d=json.loads(Path('build/ctest-inventory.json').read_text(encoding='utf-8')); fast=[t for t in d['tests'] if 'fast' in t['labels']]; unit=[t for t in fast if 'unit' in t['labels']]; print('fast/unit:',len(fast),len(unit)); assert (len(fast),len(unit)) == (16,13)"
 
@@ -425,9 +425,9 @@ jobs:
         run: |
           ctest --test-dir build -C Release --output-on-failure --output-junit "${GITHUB_WORKSPACE}/build/ctest-results.xml"
 
-      # The standard inventory is 208 Linux/macOS or 209 Windows. Separately
-      # enable four real display-backed GUI CTests (3 scientific + Undo) on
-      # capable runners; the main inventory intentionally excludes these four.
+      # The standard inventory is 212 Linux/macOS or 213 Windows. Separately
+      # enable six real display-backed GUI CTests (4 scientific, Undo/Redo
+      # and window placement); the main inventory excludes these six.
       - name: Install native Linux GUI display dependencies
         if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Linux' }}
         shell: bash
@@ -447,7 +447,7 @@ jobs:
           cmake -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=ON -DTONATIUHPP_GUI_ACCEPTANCE_USE_XVFB=ON
           cmake --build build --config Release --parallel
           ctest --test-dir build -C Release -N -R '^gui[.]native_' | tee build/gui-native-inventory.txt
-          grep -Fq 'Total Tests: 4' build/gui-native-inventory.txt
+          grep -Fxq 'Total Tests: 6' build/gui-native-inventory.txt
           ctest --test-dir build -C Release --verbose -R '^gui[.]native_' --output-junit "${GITHUB_WORKSPACE}/build/gui-native-results.xml" 2>&1 | tee build/gui-native-pilot.log
 
       - name: Native macOS Cocoa GUI scientific acceptance
@@ -463,7 +463,7 @@ jobs:
           python scripts/scrub_macos_agl_generated_links.py --build-dir build
           cmake --build build --config Release --parallel
           ctest --test-dir build -C Release -N -R '^gui[.]native_' | tee build/gui-native-inventory.txt
-          grep -Fq 'Total Tests: 4' build/gui-native-inventory.txt
+          grep -Fxq 'Total Tests: 6' build/gui-native-inventory.txt
           ctest --test-dir build -C Release --verbose -R '^gui[.]native_' --output-junit "${GITHUB_WORKSPACE}/build/gui-native-results.xml" 2>&1 | tee build/gui-native-pilot.log
 
       # Windows hosted Actions may lack an interactive WGL desktop even though
@@ -490,7 +490,7 @@ jobs:
           cmake -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=ON
           cmake --build build --config Release --parallel
           ctest --test-dir build -C Release -N -R '^gui[.]native_' | tee build/gui-native-inventory.txt
-          grep -Fq 'Total Tests: 4' build/gui-native-inventory.txt
+          grep -Fxq 'Total Tests: 6' build/gui-native-inventory.txt
           ctest --test-dir build -C Release --verbose -R '^gui[.]native_' --output-junit "${GITHUB_WORKSPACE}/build/gui-native-results.xml" 2>&1 | tee build/gui-native-pilot.log
 
       - name: Remove CI-only Windows Mesa before artifact upload

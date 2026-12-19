@@ -1,22 +1,12 @@
 #pragma once
 
 #include "kernel/node/TNode.h"
+#include "kernel/material/MaterialInteraction.h"
 #include "libraries/math/3D/vec3d.h"
-
-#include <cstdint>
 
 struct DifferentialGeometry;
 class Random;
 class Ray;
-
-// All supported materials report probabilities; only the shared kernel makes
-// the categorical Russian-roulette decision. Invalid scattering is an error.
-enum class MaterialInteraction : std::uint8_t {
-    SpecularReflection,
-    DiffuseReflection,
-    Transmission,
-    Absorbed
-};
 
 struct MaterialProbabilities {
     double specular = 0.;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractItemView>
+#include <Inventor/SoPath.h>
 
 class GraphicRoot;
 class QModelIndex;
@@ -33,9 +34,13 @@ public:
     void showRays();
     void render();
     void syncSkyCamera();
+    void setMultipleSceneSelection(bool multiple);
+    QObject* selectionInputTarget() const;
+
+signals:
+    void scenePicked(const SoPath* path, bool toggle);
 
 public slots:
-    void currentChanged(const QModelIndex& current, const QModelIndex& previous);
     void showContextMenu(QPoint);
 
     void onViewHome();
@@ -84,12 +89,16 @@ protected:
 
 private:
     static void onViewerCameraChanged(void* data, SoSensor*);
+    void pickScene(const QPointF& point, const QSize& viewport, bool toggle);
 
     GraphicRoot* m_graphicRoot;
     SoQtExaminerViewer* m_viewer;
     SoNodeSensor* m_viewerCameraSensor;
 
     QPoint m_mousePressed;
+    bool m_multipleSceneSelection = false;
+    bool m_manualSelectionGesture = false;
+    bool m_selectionDragged = false;
     Qt::KeyboardModifiers m_modifiersPressed;
     Qt::KeyboardModifiers m_modifiersKeys;
     TPerspectiveCamera* m_camera;
