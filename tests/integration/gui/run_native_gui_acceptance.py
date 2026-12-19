@@ -653,13 +653,15 @@ def run_acceptance(args: argparse.Namespace) -> Path:
                              TONATIUHPP_NATIVE_GUI_REPORT=str(root / "large_report.json"),
                              TONATIUHPP_NATIVE_GUI_EXPORT_DIR=str(large_dir),
                              TONATIUHPP_NATIVE_GUI_SCRIPT=str(large_script))
-            # This one process builds 1024 optical occurrences, renders
-            # selection changes and round-trips 2048 oriented rows through
-            # actual dialogs. On the Windows real-display run it reached the
-            # reload phase after about 49 s of a 60 s total budget. Keep a
-            # finite scenario-specific budget and persist stage timings.
+            # Test correctness, not a graphics-throughput threshold. Cocoa
+            # CI run 50410405217 spent ~97 s on scene construction alone
+            # and was killed inside the first symbolic mouse press at 120 s.
+            # Retain all gestures, rows and checkpoints, with a bounded
+            # platform-specific budget; no other subprocess is relaxed.
+            large_timeout = 600 if sys.platform == "darwin" else 120
+            summary["large_selection_timeout_seconds"] = large_timeout
             run_process([str(gui), str(scene)], root, large_env, root / "large_stdout.txt",
-                        root / "large_stderr.txt", 120)
+                        root / "large_stderr.txt", large_timeout)
             large_report = json.loads((root / "large_report.json").read_text(encoding="utf-8"))
             require(large_report.get("schema") == "tonatiuhpp.native-gui-acceptance.v1"
                     and large_report.get("gui_backend") == "QApplication/MainWindow/actual Qt dialogs"

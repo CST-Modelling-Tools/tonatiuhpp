@@ -250,9 +250,12 @@ def run_suite(args: argparse.Namespace) -> None:
                     "--installed-prefix", str(prefix),
                     "--output-root", str(output / "gui"),
                 ]
-                # Match the 240 s build-tree ISPA scenario budget plus
-                # 15 s for the outer installed-process wrapper.
-                timeout = 255 if mode == "interactive-surface-power" else 195
+                # Match the platform-specific build-tree scenario budget
+                # plus 15 s for the outer installed-process wrapper.
+                if mode == "interactive-surface-power":
+                    timeout = 735 if sys.platform == "darwin" else 255
+                else:
+                    timeout = 195
                 run_checked("installed-gui-" + mode, cmd, working, output, timeout)
                 report["checks"].append("installed-gui-" + mode)
                 save()

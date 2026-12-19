@@ -84,7 +84,14 @@ public:
     {
         // Deliberately bounded; fail rather than leaving a modal test running
         // indefinitely. The caller can inspect the preserved report.
-        const int watchdogMs = m_mode == "surface-power-large-selection" ? 110000 : 120000;
+        int watchdogMs = m_mode == "surface-power-large-selection" ? 110000 : 120000;
+#ifdef Q_OS_MACOS
+        // Hosted Cocoa spent ~97 s just constructing the large scene.
+        // Keep this test bounded, but leave time for all native gestures.
+        if (m_mode == "surface-power-large-selection")
+            watchdogMs = 585000; // 15 s before the Python process deadline.
+#endif
+        m_data.insert("watchdog_ms", watchdogMs);
         QTimer::singleShot(watchdogMs, [this] {
             if (!m_finished) fail("Timed out while exercising real GUI widgets");
         });
@@ -392,6 +399,7 @@ private:
         if (!editor) { fail("Actual GUI Script Editor window not visible"); return; }
         QAction* run = editor->findChild<QAction*>("actionRunScript");
         if (!run) { fail("Actual GUI Script Editor Run action missing"); return; }
+        largeCheckpoint("executing actual Script Editor fixture");
         run->trigger(); // ScriptWindow::runScript(), not headless evaluation.
         if (m_finished) return;
         if (m_mode == "scene-undo-redo") {

@@ -33,8 +33,14 @@ foreach(_mode IN ITEMS interactive-file seeded-interception interactive-flux int
 endforeach()
 
 # ISPA includes several independent GUI processes and a 1024-object
-# scalability case with a 120-second sub-process budget.
-set_tests_properties(gui.native_interactive_surface_power PROPERTIES TIMEOUT 240)
+# scalability case. Cocoa CI spent ~97 s constructing the fixture alone.
+# Match the 600 s Cocoa or 120 s other-platform subprocess budget with
+# 120 s for the other scenarios; do not relax any other registered test.
+if(APPLE)
+  set_tests_properties(gui.native_interactive_surface_power PROPERTIES TIMEOUT 720)
+else()
+  set_tests_properties(gui.native_interactive_surface_power PROPERTIES TIMEOUT 240)
+endif()
 
 # UI editing and window placement are not scientific-numerical tests.
 set_tests_properties(gui.native_scene_undo_redo gui.native_window_placement PROPERTIES
