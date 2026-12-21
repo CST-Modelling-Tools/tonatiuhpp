@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <utility>
 
 #include <QAbstractButton>
@@ -489,6 +490,8 @@ private:
         if (m_finished) return;
         auto* power = required<QLabel>(dialog, "powerTotal");
         auto* maximum = required<QLabel>(dialog, "fluxMax");
+        auto* minimum = required<QLabel>(dialog, "fluxMin");
+        auto* average = required<QLabel>(dialog, "fluxAverage");
         auto* plot = required<QCustomPlot>(dialog, "plotFxy");
         if (m_finished) return;
         bool okPower = false, okMax = false;
@@ -513,6 +516,7 @@ private:
         }
         QJsonArray rows;
         double cellsSum = 0, cellsMax = 0;
+        double cellsMin = std::numeric_limits<double>::infinity();
         for (int y = 0; y < 8; ++y) {
             QJsonArray row;
             for (int x = 0; x < 8; ++x) {
@@ -524,6 +528,7 @@ private:
                 }
                 cellsSum += value;
                 cellsMax = std::max(cellsMax, value);
+                cellsMin = std::min(cellsMin, value);
                 row.append(value);
             }
             rows.append(row);
@@ -533,6 +538,23 @@ private:
             dialog->reject();
             return;
         }
+        bool okMin = false, okMean = false;
+        const double displayedMin = minimum->text().toDouble(&okMin);
+        const double displayedMean = average->text().toDouble(&okMean);
+        // This fixture is planar with equal-area cells. The printed labels
+        // use QString's six significant digits; compare within that rounding.
+        const auto labelMatches = [](double label, double exact) {
+            return std::isfinite(label) &&
+                   std::abs(label - exact) <= 5e-6 * std::max(1., std::abs(exact));
+        };
+        if (!okMin || !okMean || !labelMatches(displayedMin, cellsMin)
+            || !labelMatches(displayedMean, cellsSum / 64.) || !labelMatches(m, cellsMax)) {
+            fail("Interactive flux summary differs from its plotted planar cells");
+            dialog->reject();
+            return;
+        }
+        m_data.insert("displayed_minimum_flux", displayedMin);
+        m_data.insert("displayed_average_flux", displayedMean);
         m_data.insert("plot_cells_yx", rows);
         m_data.insert("plot_sum", cellsSum);
         m_data.insert("plot_max", cellsMax);

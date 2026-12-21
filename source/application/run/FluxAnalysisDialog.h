@@ -43,12 +43,10 @@ private:
     void ClearAnalysis();
 
     void UpdateStatistics(double powerTotal, double fluxMin, double fluxAverage, double fluxMax,
-                          double fluxMaxU, double fluxMaxV, double error, double uniformity, double gravityX, double gravityY);
+                          double fluxMaxU, double fluxMaxV);
     void UpdateFluxMapPlot(const Matrix2D<double>& photonCounts, const Box2D& box);
     void CreateSectorPlots(double xMin, double yMin, double xMax, double yMax);
     void UpdateSectorPlots(const Matrix2D<double>& flux, const Box2D& box);
-
-    double findAreaCell(double uStep, double vStep);
 
 private:
     Ui::FluxAnalysisDialog* ui;

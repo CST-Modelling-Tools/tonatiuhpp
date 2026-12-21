@@ -28,6 +28,7 @@ public:
     static void initClass(void);
     /// Constructor
     SunKit();
+    ~SunKit() override;
 
     void updateTransform();
     void setBox(Box3D box);
@@ -35,6 +36,7 @@ public:
     bool findTexture(int sizeX, int sizeY, InstanceNode* instanceRoot);
 
 public:
+    // Borrowed access only: SunKit holds one owning Coin reference each.
     SoMaterial* m_imageMaterial;
     SoTexture2* m_imageTexture;
     SoTransform* m_transform;

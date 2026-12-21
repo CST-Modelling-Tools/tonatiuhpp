@@ -52,6 +52,7 @@ TCameraKit::TCameraKit()
 
 TCameraKit::~TCameraKit()
 {
+    delete m_sensorPR;
     delete m_sensor;
 }
 
