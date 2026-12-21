@@ -282,10 +282,11 @@ void FluxAnalysisDialog::on_pushButton_clicked()
     }
 
     QFileInfo info(m_path);
-    if (info.suffix() == "txt")
-        m_fluxAnalysis->write(m_path, false);
-    else if (info.suffix() == "dat")
-        m_fluxAnalysis->write(m_path, true);
+    if (info.suffix() == "txt" || info.suffix() == "dat") {
+        QString error;
+        if (!m_fluxAnalysis->write(m_path, info.suffix() == "dat", &error))
+            QMessageBox::warning(this, tr("Flux Analysis"), error);
+    }
     else if (info.suffix() == "jpg")
         ui->plotFxy->saveJpg(m_path);
     else if (info.suffix() == "png")

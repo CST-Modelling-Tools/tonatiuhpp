@@ -34,6 +34,8 @@
 
 #include "core/CorePluginRegistry.h"
 #include "core/FluxGridComputation.h"
+#include "run/FluxAnalysisTsvWriter.h"
+#include "headless/HeadlessScriptFluxBackend.h"
 #include "kernel/profiles/ProfileBox.h"
 #include "kernel/shape/ShapeSphere.h"
 #include "core/NativeTraceSignature.h"
@@ -2768,6 +2770,136 @@ TEST(ScientificFluxStatistics, CurvedGridUsesCellAreaRatherThanPhotonPeak)
     EXPECT_EQ(result.binsPhotons(result.maximumFluxPos.x, result.maximumFluxPos.y), 2);
     EXPECT_DOUBLE_EQ(result.maximumFlux,
                      result.binsFlux(result.maximumFluxPos.x, result.maximumFluxPos.y));
+
+    // Export both layouts from exactly the same nonuniform-area grid.
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    const QString matrixPath = temp.filePath("sphere.txt");
+    const QString coordsPath = temp.filePath("sphere.dat");
+    ASSERT_TRUE(FluxAnalysisTsvWriter::write(matrixPath, result.binsFlux, result.box,
+                                            false, &error)) << error.toStdString();
+    ASSERT_TRUE(FluxAnalysisTsvWriter::write(coordsPath, result.binsFlux, result.box,
+                                            true, &error)) << error.toStdString();
+    QFile matrixFile(matrixPath), coordsFile(coordsPath);
+    ASSERT_TRUE(matrixFile.open(QIODevice::ReadOnly));
+    ASSERT_TRUE(coordsFile.open(QIODevice::ReadOnly));
+    const auto matrix = matrixFile.readAll().split('\n');
+    const auto coords = coordsFile.readAll().split('\n');
+    ASSERT_EQ(matrix.size(), 3);
+    ASSERT_EQ(coords.size(), 10);
+    EXPECT_EQ(coords.first(), QByteArray("x(m)\ty(m)\tFlux(W/m2)"));
+    double exportedPower = 0.;
+    for (int r = 0; r < 2; ++r) {
+        const auto cells = matrix[r].split('\t');
+        ASSERT_EQ(cells.size(), 5);
+        EXPECT_TRUE(cells.last().isEmpty());
+        for (int c = 0; c < 4; ++c) {
+            bool ok = false;
+            const double flux = cells[c].toDouble(&ok);
+            ASSERT_TRUE(ok);
+            EXPECT_DOUBLE_EQ(flux, result.binsFlux(r, c));
+            const auto fields = coords[1 + 4*r + c].split('\t');
+            ASSERT_EQ(fields.size(), 3);
+            EXPECT_NEAR(fields[0].toDouble(&ok), -0.5 + (r + 0.5)*du, 1e-14);
+            ASSERT_TRUE(ok);
+            EXPECT_NEAR(fields[1].toDouble(&ok), -1.4 + (c + 0.5)*dv, 1e-14);
+            ASSERT_TRUE(ok);
+            EXPECT_DOUBLE_EQ(fields[2].toDouble(&ok), flux);
+            ASSERT_TRUE(ok);
+            // Independent area again, rather than a constant cell area.
+            const double v0 = -1.4 + c*dv, v1 = v0 + dv;
+            const double area = (std::cos(v0) + std::cos(v1))*std::sin(du/2.)
+                * std::hypot(std::cos(du/2.)*(std::cos(v1)-std::cos(v0)),
+                             std::sin(v1)-std::sin(v0));
+            exportedPower += flux*area;
+        }
+    }
+    EXPECT_NEAR(exportedPower, 200., 1e-10);
+}
+
+TEST(ScientificFluxStatistics, CurvedScriptExportMatchesRecordedGrid)
+{
+    LoadedScene scriptScene, referenceScene;
+    QString error;
+    ASSERT_TRUE(SceneLoader::readFile(fixturePath(), &scriptScene, &error))
+        << error.toStdString();
+    ASSERT_TRUE(SceneLoader::readFile(fixturePath(), &referenceScene, &error))
+        << error.toStdString();
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    ScriptFluxAnalysisRequest request;
+    request.surfaceURL = "//Node/Shape";
+    request.surfaceSide = "front";
+    request.rays = 20001;
+    request.heightDivisions = 12;
+    request.widthDivisions = 4;
+    request.sunWidthDivisions = kSunGridDivisions;
+    request.sunHeightDivisions = kSunGridDivisions;
+    request.masterSeed = kMasterSeed;
+    request.saveCoordinates = false;
+    request.fileName = temp.filePath("cylinder.txt");
+    ASSERT_TRUE(HeadlessScriptFluxBackend::run(scriptScene.get(), request, &error))
+        << error.toStdString();
+
+    // Independent recording run with the identical effective scientific inputs.
+    SceneInstanceTree tree = SceneInstanceBuilder::build(referenceScene.get());
+    ASSERT_NE(tree.layoutRoot, nullptr);
+    InstanceNode* target = tree.layoutRoot->childAt(0);
+    ASSERT_NE(target, nullptr);
+    ASSERT_EQ(target->getURL(), request.surfaceURL);
+    PhotonsBuffer photons(0);
+    HeadlessTracePreparationInput input;
+    input.scene = referenceScene.get();
+    input.photonBuffer = &photons;
+    input.updateTrackers = true;
+    input.borrowedInstanceTree = &tree;
+    input.exportSurfaceUrls = {request.surfaceURL};
+    input.configuration.rays = request.rays;
+    input.configuration.masterSeed = kMasterSeed;
+    input.configuration.sunWidthDivisions = kSunGridDivisions;
+    input.configuration.sunHeightDivisions = kSunGridDivisions;
+    SimulationSession session;
+    ASSERT_TRUE(session.prepareHeadless(input, &error)) << error.toStdString();
+    ASSERT_TRUE(session.start(&error)) << error.toStdString();
+    ASSERT_TRUE(session.waitForFinished(&error)) << error.toStdString();
+    ASSERT_EQ(session.state(), SimulationSession::State::Completed);
+    ASSERT_EQ(session.result().raysTraced, request.rays);
+    FluxGridComputationResult grid;
+    ASSERT_TRUE(FluxGridComputation::calculate(photons.getPhotons(), target, "front",
+        request.heightDivisions, request.widthDivisions, session.result().powerPerRay,
+        &grid, &error)) << error.toStdString();
+    ASSERT_GT(grid.powerTotal, 0.);
+    // Independently integrate the numerical cylindrical facets using the
+    // world-space circumferential chord and axial step. Use the actual Coin
+    // transform rather than assuming exact decimal scale/rotation inputs.
+    const double du = grid.box.size().x / request.heightDivisions;
+    const double dv = grid.box.size().y / request.widthDivisions;
+    const vec3d axis = target->getTransform().transformVector(vec3d(0., 0., dv));
+
+    QFile file(request.fileName);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto rows = file.readAll().split('\n');
+    ASSERT_EQ(rows.size(), request.heightDivisions + 1);
+    double integratedPower = 0., totalArea = 0.;
+    for (int r = 0; r < request.heightDivisions; ++r) {
+        const double u0 = grid.box.min().x + r*du, u1 = u0 + du;
+        const vec3d chord = target->getTransform().transformVector(
+            vec3d(std::cos(u1)-std::cos(u0), std::sin(u1)-std::sin(u0), 0.));
+        const double area = std::hypot(chord.y*axis.z - chord.z*axis.y,
+            chord.z*axis.x - chord.x*axis.z, chord.x*axis.y - chord.y*axis.x);
+        totalArea += area*request.widthDivisions;
+        const auto cells = rows[r].split('\t');
+        ASSERT_EQ(cells.size(), request.widthDivisions + 1);
+        for (int c = 0; c < request.widthDivisions; ++c) {
+            bool ok = false;
+            const double flux = cells[c].toDouble(&ok);
+            ASSERT_TRUE(ok);
+            EXPECT_DOUBLE_EQ(flux, grid.binsFlux(r, c));
+            integratedPower += flux*area;
+        }
+    }
+    EXPECT_NEAR(totalArea, grid.gridArea, 1e-12);
+    EXPECT_NEAR(integratedPower, grid.powerTotal, 1e-10*grid.powerTotal);
 }
 
 int main(int argc, char** argv)

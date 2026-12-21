@@ -253,38 +253,14 @@ bool FluxAnalysis::setBins(int rows, int cols)
 bool FluxAnalysis::write(QString fileName, bool withCoords, QString* error)
 {
     if (error) error->clear();
-    if (!m_photons || m_grid.binsPhotons.rows() <= 0 || m_grid.binsPhotons.cols() <= 0) {
-        if (error) *error = "Flux analysis has no completed photon grid.";
+    if (!m_photons || m_grid.binsFlux.isEmpty()) {
+        if (error) *error = "Flux analysis has no completed flux grid.";
         return false;
     }
-    const QModelIndex nodeIndex = m_sceneModel->indexFromUrl(m_surfaceURL);
-    InstanceNode* instanceNode = m_sceneModel->getInstance(nodeIndex);
-    if (!instanceNode) {
-        if (error) *error = "Flux analysis target surface is unavailable.";
-        return false;
-    }
-    vec3d sJ = instanceNode->getTransform().getScales();
-    TShapeKit* kit = (TShapeKit*) instanceNode->getNode();
-    ShapeRT* shape = kit ? (ShapeRT*) kit->shapeRT.getValue() : nullptr;
-    if (!shape) {
-        if (error) *error = "Flux analysis target shape is unavailable.";
-        return false;
-    }
-
-    // Preserve the legacy flux export normalizer exactly, including its
-    // projected-derivative area expression. Scientific formula review is
-    // separate from this fail-closed I/O increment.
-    const double uStep = m_grid.box.size().x / m_grid.binsPhotons.rows();
-    const double vStep = m_grid.box.size().y / m_grid.binsPhotons.cols();
-    double areaCell = dot(sJ, shape->getDerivativeU(0., 0.)) * uStep;
-    areaCell *= dot(sJ, shape->getDerivativeV(0., 0.)) * vStep;
-    if (!std::isfinite(areaCell) || areaCell == 0.) {
-        if (error) *error = "Flux analysis cell area is zero or non-finite.";
-        return false;
-    }
-    const double coeff = m_powerPhoton / areaCell;
-    return FluxAnalysisTsvWriter::write(fileName, m_grid.binsPhotons, m_grid.box,
-                                        coeff, withCoords, error);
+    // Serialize the same completed grid shown by the dialog. Do not query
+    // mutable scene geometry or reconstruct a different cell normalization.
+    return FluxAnalysisTsvWriter::write(fileName, m_grid.binsFlux, m_grid.box,
+                                        withCoords, error);
 }
 
 /*
@@ -330,7 +306,7 @@ bool FluxAnalysis::fillBins(int rows, int cols)
     }
 
     // Publish the bins and their matching statistics together, only after
-    // successful computation. The legacy TSV path still uses photon counts.
+    // successful computation. TSV export uses this same completed grid.
     m_grid = std::move(result);
     return true;
 }

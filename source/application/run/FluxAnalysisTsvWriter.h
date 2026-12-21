@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cmath>
+#include <limits>
+#include <QLocale>
 
 #include "libraries/TonatiuhLibraries.h"
 #include <QFile>
@@ -12,9 +14,9 @@
 #include "libraries/math/2D/Box2D.h"
 #include "libraries/math/2D/Matrix2D.h"
 
-// Widget-free legacy FluxAnalysis TSV formatting and atomic I/O reporting.
-// The calculation of photon counts, power and projected cell area stays in
-// FluxAnalysis; this helper must not change the accepted data layout.
+// Widget-free serialization of the completed numerical flux grid.
+// No optical calculation or normalization belongs in this writer.
+// Keep the legacy TSV layout, row order and UV-coordinate header.
 namespace FluxAnalysisTsvWriter
 {
 inline bool fail(QString* error, const QString& message)
@@ -24,8 +26,8 @@ inline bool fail(QString* error, const QString& message)
     return false;
 }
 
-inline bool write(const QString& fileName, const Matrix2D<int>& bins,
-                  const Box2D& box, double coefficient, bool withCoords,
+inline bool write(const QString& fileName, const Matrix2D<double>& bins,
+                  const Box2D& box, bool withCoords,
                   QString* error = nullptr)
 {
     if (error)
@@ -33,8 +35,12 @@ inline bool write(const QString& fileName, const Matrix2D<int>& bins,
     if (fileName.trimmed().isEmpty())
         return fail(error, "Flux analysis output path is empty.");
     if (bins.rows() <= 0 || bins.cols() <= 0 || bins.isEmpty() || !box.isValid()
-        || !std::isfinite(coefficient))
-        return fail(error, "Flux analysis output has invalid cells or normalization.");
+        || !std::isfinite(box.size().x) || !std::isfinite(box.size().y)
+        || box.size().x <= 0. || box.size().y <= 0.)
+        return fail(error, "Flux analysis output has invalid cells or bounds.");
+    for (double flux : bins.data())
+        if (!std::isfinite(flux) || flux < 0.)
+            return fail(error, "Flux analysis output has invalid cells: non-finite or negative flux.");
 
     const double uStep = box.size().x / bins.rows();
     const double vStep = box.size().y / bins.cols();
@@ -50,18 +56,21 @@ inline bool write(const QString& fileName, const Matrix2D<int>& bins,
                           .arg(fileName, file.errorString()));
 
     QTextStream out(&file);
+    out.setLocale(QLocale::c());
+    out.setRealNumberNotation(QTextStream::SmartNotation);
+    out.setRealNumberPrecision(std::numeric_limits<double>::max_digits10);
     if (withCoords) {
         out << "x(m)\ty(m)\tFlux(W/m2)\n";
         for (int r = 0; r < bins.rows(); ++r) {
             for (int c = 0; c < bins.cols(); ++c)
                 out << box.min().x + uStep * (r + 0.5) << "\t"
                     << box.min().y + vStep * (c + 0.5) << "\t"
-                    << bins(r, c) * coefficient << "\n";
+                    << bins(r, c) << "\n";
         }
     } else {
         for (int r = 0; r < bins.rows(); ++r) {
             for (int c = 0; c < bins.cols(); ++c)
-                out << bins(r, c) * coefficient << "\t";
+                out << bins(r, c) << "\t";
             out << "\n";
         }
     }

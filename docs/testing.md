@@ -4,9 +4,26 @@
 
 Three new scientific CTests verify repeated preparation of one live scene (32 iterations, exact ordered aperture cells, area and power per ray), scaled planar full/partial/zero grids with independent front/back records, and a spherical grid with independently derived chordal-trapezoid cell areas. The curved-grid test demonstrates that the maximum photon-count bin need not be the maximum-flux bin and verifies total power from summed per-cell flux times area. The existing native interactive Flux Analysis acceptance now compares the displayed minimum, maximum and equal-area planar mean to the actual color-map data, allowing only the existing displayed rounding. The aperture test checks scientific repeatability, not directly memory lifetime; a leak-sanitized build may use the same test to verify the removed allocations, with pre-existing Coin/Qt lifetime reports distinguished from this fix.
 
-The initial candidate passed all 222 Windows Release CTests and the production lambda audit (maintainer-reported). A 10,000-repeat test (320,000 aperture preparations plus 10,000 scene loads) grew from 8.60 MiB private memory at 1.06 s to 93.46 MiB at 48.02 s, so memory stability was not established. The follow-up candidate fixes the detached Coin node ownership in SunKit and adds a reference-lifetime regression. For diagnostic isolation, run the aperture test once with TONATIUHPP_APERTURE_STRESS_ITERATIONS=320000 (one scene load) and separately repeat the default 32-iteration test 10,000 times (scene reload per test). Keep those measurements separate. The expected follow-up count is 217 Windows / 216 Linux and macOS without native GUI, or 223 / 222 with the six display-backed tests. The production-lambda audit, full suite, and fresh exact canonical 500M release gate remain required. Do not regenerate the frozen reference. The legacy TSV normalization and output format are preserved pending an explicit scientific compatibility decision. On the curved numerical grid the displayed average is total recorded power divided by summed faceted cell areas over the profile UV bounding rectangle (not an exact analytic or clipped surface-area integral).
+### Memory validation evidence (2026-12-21)
 
-Maintainer-reported follow-up focused suite: 6/6 PASS. The single-scene stress test (320,000 preparations) stayed at 7.17 MiB private memory for its last ten samples. The repeated-scene test (10,000 loads, 320,000 preparations) decreased from 93.46 MiB maximum to 11.21 MiB after the SunKit correction, but still grew by 3.88 MiB after roughly 1 s. The independent scene-lifecycle test (50,000 loads/releases, no ray preparation) reproduced growth from 6.84 MiB at 1.02 s to 26.14 MiB at 166.58 s with all repetitions successful. Inspection found that TCameraKit allocated two SoNodeSensor objects but released only one. The follow-up releases both; repeat the identical scene-lifecycle stress test and verify memory stability, then run all 223 Windows CTests. Process memory sampling is empirical evidence, not a proof of absence of all leaks.
+The aperture image and unused matrix correction was followed by explicit Coin ownership of three detached SunKit objects and release of the second TCameraKit sensor. Maintainer-reported Windows Release regression: **223/223 CTests PASS (293.37 s)** after all three patches. The earlier 222-test candidate and six focused follow-up tests also passed.
+
+The following process memory measurements use the cylinder fixture in one process per experiment, with private memory as the principal indicator and working set reported separately. Aperture A and B use `ScientificSunSizing.RepeatedPreparationPreservesOrderedApertureCells`; C uses `ScientificSunSizing.SceneReleaseDropsOwnedSunNodeReferences`.
+
+| Experiment / revision | Scene loads | Aperture preparations | Max private (MiB) | Max working set (MiB) | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| A, after SunKit fix | 1 | 320,000 | 7.17 | 23.38 | Stable at 7.17 during final ten samples |
+| B, before SunKit fix | 10,000 | 320,000 | 93.46 | 107.64 | Continuing growth |
+| B, after SunKit fix | 10,000 | 320,000 | 11.21 | 27.49 | Residual growth |
+| C, before camera sensor fix | 50,000 | 0 | 26.14 | 41.36 | Continuing growth |
+| C, after camera sensor fix | 50,000 | 0 | 7.31 | 22.95 | Stable around 7.24–7.25, 50,000/50,000 PASS, exit 0 |
+| B, after camera sensor fix | 10,000 | 320,000 | 7.39 | 23.64 | Stable around 7.36–7.39, 10,000/10,000 PASS, exit 0 |
+
+Experiment B originally retained approximately 84.86 MiB after the first second, then 3.88 MiB after the SunKit fix. Experiment C reproduced the residual growth without aperture preparation (19.30 MiB / 50,000 loads); the camera sensor correction removed the observable continuing growth in both C and B. These are empirical observations on the tested fixture and platform, not a comprehensive leak-sanitizer result. Timings are not controlled performance benchmarks.
+
+Replay A with `TONATIUHPP_APERTURE_STRESS_ITERATIONS=320000` and Google Test repeat 1; replay B with the default 32 iterations and `--gtest_repeat=10000`; replay C with its scene-lifetime test filter and `--gtest_repeat=50000`. Collect private memory and working set periodically in the same process, retain the exit code and test repetition count, and preserve the CSV and test logs. Keep each experiment in a separate process.
+
+The expected inventory is 217 Windows / 216 Linux and macOS without native GUI, or 223 / 222 with the six display-backed tests. The final production-lambda audit and whitespace check, hosted validation, and fresh exact canonical 500M release gate remain required; do not regenerate the frozen reference. At the first increment, legacy TSV normalization and output format were preserved; the subsequent candidate below changes normalization while preserving the layout. The displayed average is recorded power divided by summed faceted cell areas over the profile UV bounding rectangle (not an exact analytic or clipped surface-area integral).
 
 Focused Windows Release commands:
 
@@ -16,6 +33,20 @@ ctest --test-dir build -C Release --output-on-failure
 python scripts/audit_production_lambdas.py --root .
 ```
 
+
+## Unified Flux Analysis TSV normalization (candidate)
+
+The interactive GUI, GUI scripts and headless CLI scripts all export the computed per-cell flux grid. The former constant projected-derivative normalization is removed from both export paths. The legacy matrix layout, row-major UV center coordinate layout (including its legacy header), seven/eight-argument scripting API, and atomic write/no-overwrite policies are retained. The corrected values may differ on curved or distorted cells; output uses C locale and enough digits to recover the original double. The historical coordinate labels x(m)/y(m) are UV parameter values, not global Cartesian coordinates or necessarily lengths. Power conservation uses each cell's existing numerical faceted area; the arithmetic mean of exported cells is not an area-weighted average unless areas are equal.
+
+The existing spherical grid test independently checks both TSV layouts, round-trip precision and power integration on nonuniform areas. A new `ScientificFluxStatistics.CurvedScriptExportMatchesRecordedGrid` test traces the real scaled cylinder through the shared script backend, independently records an identical fixed-seed run and compares each exported cell to the computed grid, integrating with independent transformed chord/axis areas. The existing TSV writer tests retain layout and replacement guarantees and add nonfinite/negative-cell rejection without overwriting an accepted artifact. Native GUI Flux Analysis and existing script/CLI equivalence coverage remain required. Expected full inventory: 224 Windows / 223 Linux and macOS with native GUI; 218 / 217 without. This change does not modify ray physics, seed scheduling or the reference benchmark.
+
+Focused commands:
+
+```powershell
+ctest --test-dir build -C Release -R 'ScientificFluxStatistics|ScientificFluxAnalysisOutput|ScientificFluxGridComputation|ScientificSharedFluxBackend|ScientificSharedFluxScript|ScientificScriptFluxAnalysisDispatch|gui[.]native_interactive_flux|headless.*flux' --output-on-failure
+```
+
+**Local validation (maintainer-reported, 2026-12-21):** Windows Release focused regressions 17/17 PASS (15.86 s); complete suite **224/224 PASS (270.27 s)**, including 184 scientific-labeled tests, six native GUI tests, eight equivalence-labeled tests and 38 headless-labeled tests (labels overlap). Production lambda audit: zero findings across 453 C/C++ files; git diff --check reported no errors. Cross-platform CI, final exact canonical 500M grid validation and controlled performance validation remain pending. The local suite is not a substitute for these release checks.
 
 ## Startup window placement (merged)
 
