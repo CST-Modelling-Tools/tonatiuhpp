@@ -46,6 +46,10 @@
 #include <QTimer>
 #include <QtTest/QTest>
 #include <QTableWidget>
+#include <QTableView>
+#include <QStringList>
+#include <QMetaType>
+#include "run/SurfacePowerResultsModel.h"
 #include <QTreeView>
 #include <QItemSelectionModel>
 #include <QSet>
@@ -1167,7 +1171,7 @@ private:
         }
 
         auto* surfaces = required<QTableWidget>(dialog, "surfacePowerSurfaces");
-        auto* results = required<QTableWidget>(dialog, "surfacePowerResults");
+        auto* results = required<QTableView>(dialog, "surfacePowerResults");
         auto* rays = required<QLineEdit>(dialog, "surfacePowerRays");
         auto* seed = required<QLineEdit>(dialog, "surfacePowerSeed");
         auto* trackers = required<QCheckBox>(dialog, "surfacePowerTrackers");
@@ -1183,6 +1187,8 @@ private:
         auto* removeAll = required<QPushButton>(dialog, "surfacePowerRemoveAll");
         auto* openResults = required<QPushButton>(dialog, "surfacePowerOpenResults");
         auto* resultSummary = required<QLabel>(dialog, "surfacePowerResultSummary");
+        auto* resultFilter = required<QLineEdit>(dialog, "surfacePowerResultFilter");
+        auto* resultCount = required<QLabel>(dialog, "surfacePowerResultCount");
         auto* selectionCount = required<QLabel>(dialog, "surfacePowerSelectionCount");
         if (m_finished) { dialog->reject(); return; }
 
@@ -1356,18 +1362,19 @@ private:
         run->click();
         if (m_finished) { dialog->reject(); return; }
         const QString resultPath = newResultDirectory({});
-        if (results->rowCount() != 2 || resultPath.isEmpty() || !openResults->isEnabled()) {
+        if (results->model()->rowCount() != 2 || resultPath.isEmpty() || !openResults->isEnabled()) {
             fail("GUI did not deliver separate results and job: " + status->text()); dialog->reject(); return;
         }
         QJsonArray rows, exactRows;
-        for (int row = 0; row < results->rowCount(); ++row) {
+        for (int row = 0; row < results->model()->rowCount(); ++row) {
             QJsonArray cells, exactCells;
             for (int col = 0; col < 6; ++col) {
-                if (!results->item(row, col)) {
+                const QModelIndex cell = results->model()->index(row, col);
+                if (!cell.isValid() || !cell.data(Qt::DisplayRole).isValid()) {
                     fail("GUI result table is incomplete"); dialog->reject(); return;
                 }
-                cells.append(results->item(row, col)->text());
-                exactCells.append(results->item(row, col)->toolTip());
+                cells.append(cell.data(Qt::DisplayRole).toString());
+                exactCells.append(cell.data(Qt::ToolTipRole).toString());
             }
             rows.append(cells);
             exactRows.append(exactCells);
@@ -1380,12 +1387,109 @@ private:
         }
         const auto before = authoritative.readAll();
         authoritative.close();
+
+        // The real table must expose typed powers, while filtering affects
+        // only presentation and leaves the completed experiment intact.
+        const QJsonArray savedRows = QJsonDocument::fromJson(before).object()
+            .value("surfaces").toArray();
+        const QStringList fields{"incident_w", "absorbed_w", "reflected_w", "transmitted_w"};
+        if (savedRows.size() != 2 || resultCount->text() != "2 of 2 sides") {
+            fail("Missing ISPA result count"); dialog->reject(); return;
+        }
+        for (int row = 0; row < 2; ++row) {
+            for (int col = 0; col < fields.size(); ++col) {
+                const QVariant value = results->model()->index(row, col + 2)
+                    .data(SurfacePowerResultsModel::SortRole);
+                if (value.metaType().id() != QMetaType::Double || value.toDouble() != savedRows.at(row).toObject()
+                    .value(fields.at(col)).toDouble()) {
+                    fail("ISPA view does not retain exact numeric powers"); dialog->reject(); return;
+                }
+            }
+        }
+        resultFilter->setText("BACK");
+        if (results->model()->rowCount() != 1 || resultCount->text() != "1 of 2 sides" ||
+            results->model()->index(0, 1).data().toString() != "back" ||
+            surfaces->rowCount() != 2) {
+            fail("ISPA filter changed selection or did not match the back side"); dialog->reject(); return;
+        }
+        resultFilter->setText("no such surface");
+        if (results->model()->rowCount() != 0 || resultCount->text() != "0 of 2 sides") {
+            fail("ISPA no-match filter did not report zero rows"); dialog->reject(); return;
+        }
+        resultFilter->clear();
+        results->sortByColumn(SurfacePowerResultsModel::Absorbed, Qt::AscendingOrder);
+        const double low = results->model()->index(0, SurfacePowerResultsModel::Absorbed)
+            .data(SurfacePowerResultsModel::SortRole).toDouble();
+        const double high = results->model()->index(1, SurfacePowerResultsModel::Absorbed)
+            .data(SurfacePowerResultsModel::SortRole).toDouble();
+        if (low > high || resultCount->text() != "2 of 2 sides" ||
+            !authoritative.open(QIODevice::ReadOnly) || authoritative.readAll() != before) {
+            fail("ISPA sort/filter changed the archived result or row count"); dialog->reject(); return;
+        }
+        authoritative.close();
+
+        if (m_mode == "interactive-surface-power") {
+            // Exercise the same presentation model at scale without tracing
+            // another scene. Values deliberately include rounded ties and
+            // differing digit counts to catch formatted-string sorting.
+            QJsonArray fixture;
+            for (int i = 0; i < 2048; ++i) {
+                const double watts = i == 0 ? 2.0 : i == 1 ? 10.0 :
+                    i == 2 ? 10.001 : i == 3 ? 10.002 : 1000.0 + i;
+                fixture.append(QJsonObject{
+                    {"surface_url", i == 0 ? QString("//Node/Test/[H0]") :
+                     QString("//Node/Test/H%1").arg(i)}, {"side", i % 2 ? "back" : "front"},
+                    {"incident_w", watts}, {"absorbed_w", watts},
+                    {"reflected_w", watts}, {"transmitted_w", watts}});
+            }
+            SurfacePowerResultsModel model;
+            SurfacePowerResultsProxy proxy;
+            proxy.setSourceModel(&model);
+            model.setResults(fixture);
+            for (int col = SurfacePowerResultsModel::Incident;
+                 col < SurfacePowerResultsModel::ColumnCount; ++col) {
+                proxy.sort(col, Qt::AscendingOrder);
+                if (proxy.rowCount() != 2048 ||
+                    proxy.index(0, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 2.0 ||
+                    proxy.index(1, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 10.0 ||
+                    proxy.index(2, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 10.001 ||
+                    proxy.index(3, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 10.002 ||
+                    proxy.index(2, col).data().toString() != proxy.index(3, col).data().toString()) {
+                    fail("ISPA numeric sort failed across 2048 presentation rows"); dialog->reject(); return;
+                }
+                proxy.sort(col, Qt::DescendingOrder);
+                if (proxy.index(0, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 3047.0) {
+                    fail("ISPA descending numeric sort failed"); dialog->reject(); return;
+                }
+            }
+            proxy.setFilterFixedString("[h0]");
+            if (proxy.rowCount() != 1 || proxy.index(0, 0).data().toString() != "//Node/Test/[H0]") {
+                fail("ISPA filter did not treat the URL as literal text"); dialog->reject(); return;
+            }
+            proxy.setFilterFixedString("BACK");
+            if (proxy.rowCount() != 1024 || model.rowCount() != 2048 ||
+                model.index(0, 0).data().toString() != "//Node/Test/[H0]") {
+                fail("ISPA presentation filter changed scientific source rows"); dialog->reject(); return;
+            }
+            proxy.setFilterFixedString("");
+            proxy.sort(-1);
+            if (proxy.rowCount() != 2048 || proxy.index(0, 0).data().toString() != "//Node/Test/[H0]" ||
+                proxy.index(2047, 0).data().toString() != "//Node/Test/H2047") {
+                fail("ISPA source order could not be restored"); dialog->reject(); return;
+            }
+            m_data.insert("typed_result_model_2048_rows", true);
+        }
+        m_data.insert("result_filter_and_numeric_sort", true);
+        // Keep a filter active to verify a successful rerun resets the view.
+        resultFilter->setText("back");
         // Re-run the same experiment without entering a different folder.
         auto previous = resultDirectories();
         run->click();
         if (m_finished) { dialog->reject(); return; }
         const QString repeatPath = newResultDirectory(previous);
-        if (repeatPath.isEmpty() || repeatPath == resultPath || results->rowCount() != 2) {
+        if (repeatPath.isEmpty() || repeatPath == resultPath || results->model()->rowCount() != 2 ||
+            !resultFilter->text().isEmpty() || resultCount->text() != "2 of 2 sides" ||
+            results->model()->index(0, 1).data().toString() != "front") {
             fail("Repeated analysis did not create an independent results folder"); dialog->reject(); return;
         }
 
@@ -1413,15 +1517,16 @@ private:
         run->click();
         if (m_finished) { dialog->reject(); return; }
         const QString frontPath = newResultDirectory(previous);
-        if (results->rowCount() != 1 || frontPath.isEmpty()) {
+        if (results->model()->rowCount() != 1 || frontPath.isEmpty()) {
             fail("Changed selection did not produce a new one-sided result: " + status->text()); dialog->reject(); return;
         }
         const QJsonArray firstFront = rows.at(0).toArray();
         const QJsonArray firstFrontExact = exactRows.at(0).toArray();
         for (int col = 0; col < 6; ++col) {
-            if (!results->item(0, col) ||
-                results->item(0, col)->text() != firstFront.at(col).toString() ||
-                results->item(0, col)->toolTip() != firstFrontExact.at(col).toString()) {
+            const QModelIndex cell = results->model()->index(0, col);
+            if (!cell.isValid() ||
+                cell.data(Qt::DisplayRole).toString() != firstFront.at(col).toString() ||
+                cell.data(Qt::ToolTipRole).toString() != firstFrontExact.at(col).toString()) {
                 fail("Front-only rerun differs from first front result"); dialog->reject(); return;
             }
         }
@@ -1433,7 +1538,7 @@ private:
         }
         previous = resultDirectories();
         run->click();
-        if (resultDirectories() != previous || results->rowCount() != 1 ||
+        if (resultDirectories() != previous || results->model()->rowCount() != 1 ||
             !authoritative.open(QIODevice::ReadOnly) || authoritative.readAll() != before) {
             fail("Empty or changed selection damaged previous results"); dialog->reject(); return;
         }

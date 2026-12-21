@@ -12,6 +12,9 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QTableWidget;
+class QTableView;
+class SurfacePowerResultsModel;
+class SurfacePowerResultsProxy;
 class QTabWidget;
 
 class SurfacePowerDialog final : public QDialog
@@ -40,6 +43,7 @@ private:
     void runAnalysis();
     void showResults(const SurfacePowerFiles::Job& job, const RayTraceExecutorResult& result);
     void openResultsFolder();
+    void updateResultFilter();
 
     // Only the owning window survives across user events. Current scene and
     // tree pointers are obtained immediately before a synchronous operation.
@@ -61,7 +65,11 @@ private:
     QString m_lastJobPath;
     QPushButton* m_openResults;
     QTabWidget* m_tabs;
-    QTableWidget* m_results;
+    QTableView* m_results;
+    SurfacePowerResultsModel* m_resultModel;
+    SurfacePowerResultsProxy* m_resultProxy;
+    QLineEdit* m_resultFilter;
+    QLabel* m_resultCount;
     QLabel* m_resultSummary;
     QLabel* m_status;
 };

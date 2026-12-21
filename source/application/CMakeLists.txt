@@ -56,6 +56,7 @@ set(HEADERS
     run/RayTracingDialog.h
     run/SelectSurfaceDialog.h
     run/SurfacePowerDialog.h
+    run/SurfacePowerResultsModel.h
     script/AboutScriptDialog.h
     script/CodeEditor.h
     script/GuiScriptSceneAdapter.h
