@@ -1257,7 +1257,9 @@ void MainWindow::refreshSceneSelection()
             path->unref();
         }
     }
-    m_graphicView[0]->render();
+    // Selection and editing state are already synchronized. Do not block
+    // this input event on an expensive full-scene OpenGL traversal.
+    m_graphicView[0]->requestSelectionRedraw();
 }
 
 void MainWindow::SelectionFinish(SoSelection* selection)

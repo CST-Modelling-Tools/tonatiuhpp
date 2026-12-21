@@ -54,6 +54,10 @@
 #include <QItemSelectionModel>
 #include <QSet>
 #include <Inventor/actions/SoSearchAction.h>
+#include <Inventor/actions/SoGLRenderAction.h>
+#include <Inventor/elements/SoCacheElement.h>
+#include <Inventor/nodes/SoCallback.h>
+#include <Inventor/nodes/SoSeparator.h>
 #include <Inventor/nodes/SoSelection.h>
 #include <Inventor/SoPath.h>
 #include <Inventor/nodes/SoCamera.h>
@@ -68,6 +72,50 @@
 #include "libraries/QCustomPlot/qcustomplot.h"
 
 namespace {
+
+// Test-only observation of real GL traversal. Attach to the presentation
+// root, not the authored layout or the selectable subtree.
+class SelectionRenderProbe final
+{
+public:
+    explicit SelectionRenderProbe(GraphicRoot* graphics)
+        : m_root(graphics->getRoot()), m_selection(graphics->getSelection()),
+          m_callback(new SoCallback)
+    {
+        m_root->ref();
+        m_callback->setCallback(observe, this);
+        m_root->addChild(m_callback);
+    }
+
+    ~SelectionRenderProbe()
+    {
+        m_root->removeChild(m_callback);
+        m_root->unref();
+    }
+
+    SelectionRenderProbe(const SelectionRenderProbe&) = delete;
+    SelectionRenderProbe& operator=(const SelectionRenderProbe&) = delete;
+
+    int traversals = 0;
+    int lastHighlightCount = -1;
+
+private:
+    static void observe(void* data, SoAction* action)
+    {
+        if (!action->isOfType(SoGLRenderAction::getClassTypeId()))
+            return;
+        // A cached traversal can bypass the callback. Invalidate only the
+        // cache containing this test probe; leave the production renderer alone.
+        SoCacheElement::invalidate(action->getState());
+        auto* probe = static_cast<SelectionRenderProbe*>(data);
+        ++probe->traversals;
+        probe->lastHighlightCount = probe->m_selection->getNumSelected();
+    }
+
+    SoSeparator* m_root;
+    SoSelection* m_selection;
+    SoCallback* m_callback;
+};
 
 class InteractiveAcceptance final
 {
@@ -916,6 +964,94 @@ private:
         return true;
     }
 
+    bool verifyDeferredSelectionRedraw(QTreeView* tree, const QString& fieldUrl)
+    {
+        auto* view = m_main->findChild<GraphicView*>("widgetView3D");
+        auto* model = qobject_cast<SceneTreeModel*>(tree->model());
+        auto* selection = tree->selectionModel();
+        auto* graphics = m_main->getSceneKit()->m_graphicRoot;
+        auto* deleteAction = m_main->findChild<QAction*>("actionEditDelete");
+        if (!view || !model || !selection || !graphics || !deleteAction) {
+            fail("Selection redraw test controls missing"); return false;
+        }
+        const QModelIndex first = model->indexFromUrl(fieldUrl + "/H0");
+        const QModelIndex second = model->indexFromUrl(fieldUrl + "/H1");
+        if (!first.isValid() || !second.isValid()) {
+            fail("Selection redraw fixture rows missing"); return false;
+        }
+
+        SelectionRenderProbe probe(graphics);
+        // Positive control: the probe must actually see a render, and the
+        // explicit API must not be made asynchronous by this change.
+        view->render();
+        if (probe.traversals == 0) {
+            fail("Explicit render did not reach the GL traversal probe"); return false;
+        }
+        const int before = probe.traversals;
+        QElapsedTimer burst;
+        burst.start();
+        // Eight real model updates without pumping Qt events. All selection
+        // and guard changes must be committed before any deferred redraw.
+        for (int i = 0; i < 3; ++i) {
+            selection->select(first, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            if (selection->selectedRows(0).size() != 1 ||
+                graphics->getSelection()->getNumSelected() != 1 ||
+                !deleteAction->isEnabled()) {
+                fail("Single selection or edit guard was deferred with redraw"); return false;
+            }
+            selection->select(second, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            if (selection->selectedRows(0).size() != 2 ||
+                graphics->getSelection()->getNumSelected() != 2 ||
+                deleteAction->isEnabled()) {
+                fail("Multiple selection or edit guard was deferred with redraw"); return false;
+            }
+            if (i != 2) {
+                selection->clearSelection();
+                if (!selection->selectedRows(0).isEmpty() ||
+                    graphics->getSelection()->getNumSelected() != 0 ||
+                    deleteAction->isEnabled()) {
+                    fail("Deselection or edit guard was deferred with redraw"); return false;
+                }
+            }
+        }
+        const double burstMs = double(burst.nsecsElapsed()) / 1000000.0;
+        const int synchronousTraversals = probe.traversals - before;
+        m_data.insert("selection_burst_updates", 8);
+        m_data.insert("selection_burst_ms", burstMs);
+        m_data.insert("selection_burst_synchronous_gl_traversals", synchronousTraversals);
+        if (synchronousTraversals != 0) {
+            fail("Selection burst forced synchronous GL traversals"); return false;
+        }
+
+        // Let the real SoQt/Qt event loop deliver the redraw. Do not equate
+        // a GL traversal count with frame count: render passes can vary.
+        QElapsedTimer wait;
+        wait.start();
+        while (probe.traversals == before && wait.elapsed() < 10000 && !m_finished)
+            QTest::qWait(20);
+        if (m_finished) return false;
+        if (probe.traversals == before || probe.lastHighlightCount != 2) {
+            fail("Deferred redraw did not render the final highlighted selection"); return false;
+        }
+        m_data.insert("selection_deferred_gl_traversals", probe.traversals - before);
+        m_data.insert("selection_deferred_redraw_wait_ms", double(wait.elapsed()));
+
+        // With a redraw still requested after deselection, explicit render
+        // must immediately show the cleared selection (screenshot contract).
+        const int beforeClear = probe.traversals;
+        selection->clearSelection();
+        if (probe.traversals != beforeClear ||
+            graphics->getSelection()->getNumSelected() != 0) {
+            fail("Clearing selection forced synchronous render or left stale highlights"); return false;
+        }
+        view->render();
+        if (probe.traversals == beforeClear || probe.lastHighlightCount != 0) {
+            fail("Explicit render did not synchronously reflect deselection"); return false;
+        }
+        m_data.insert("selection_deferred_redraw_verified", true);
+        return true;
+    }
+
     bool verifyMultipleSelection(QTreeView* tree, QTableWidget* surfaces,
                                  QPushButton* addFront, QPushButton* addBack, QPushButton* removeAll)
     {
@@ -1233,8 +1369,12 @@ private:
             if (!verify3DControlClick("//Node/ISPAStress/Field")) {
                 dialog->reject(); return;
             }
+            largeCheckpoint("checking deferred selection redraw");
+            if (!verifyDeferredSelectionRedraw(symbolicTree, "//Node/ISPAStress/Field")) {
+                dialog->reject(); return;
+            }
             dialog->reject();
-            pass("Actual 3D selection, deselection and background mouse gestures");
+            pass("Actual 3D selection, deselection, background gestures and deferred redraw");
             return;
         }
         if (large) {
