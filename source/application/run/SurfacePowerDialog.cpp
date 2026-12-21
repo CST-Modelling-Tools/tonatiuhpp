@@ -1,7 +1,9 @@
 #include "SurfacePowerDialog.h"
 #include "SurfacePowerResultsModel.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -244,6 +246,8 @@ SurfacePowerDialog::SurfacePowerDialog(MainWindow* window):
     connect(m_resultFilter, &QLineEdit::textChanged, this, &SurfacePowerDialog::updateResultFilter);
     updateResultFilter();
     m_results->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_results->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_results->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_results->setWordWrap(false);
     m_results->setTextElideMode(Qt::ElideMiddle);
     // Keep a useful URL column even at compact dialog widths. Full URLs
@@ -261,6 +265,21 @@ SurfacePowerDialog::SurfacePowerDialog(MainWindow* window):
     m_openResults->setObjectName("surfacePowerOpenResults");
     m_openResults->setEnabled(false);
     resultActions->addWidget(m_openResults);
+    m_copyResults = new QPushButton(tr("Copy selected rows"), results);
+    m_copyResults->setObjectName("surfacePowerCopyResults");
+    m_copyResults->setToolTip(tr("Copy selected result rows and column headings as tab-separated text at full precision."));
+    resultActions->addWidget(m_copyResults);
+    auto* resetView = new QPushButton(tr("Reset view"), results);
+    resetView->setObjectName("surfacePowerResetResults");
+    resetView->setToolTip(tr("Clear the filter and restore the original result order."));
+    resultActions->addWidget(resetView);
+    connect(m_copyResults, &QPushButton::clicked, this, &SurfacePowerDialog::copySelectedResults);
+    connect(resetView, &QPushButton::clicked, this, &SurfacePowerDialog::resetResultView);
+    connect(m_results->selectionModel(), &QItemSelectionModel::selectionChanged,
+        this, &SurfacePowerDialog::updateCopyAvailability);
+    connect(m_resultProxy, &QAbstractItemModel::modelReset,
+        this, &SurfacePowerDialog::updateCopyAvailability);
+    updateCopyAvailability();
     resultActions->addStretch();
     resultLayout->addLayout(resultActions);
     connect(editSelection, &QPushButton::clicked, this, &SurfacePowerDialog::editSelection);
@@ -652,8 +671,7 @@ void SurfacePowerDialog::showResults(const SurfacePowerFiles::Job& job, const Ra
     const auto json = SurfacePowerFiles::integratedSurfacePowerJson(result);
     // A successful new result starts in original result order with every row visible.
     // The filter and sorting are purely presentation state.
-    m_resultFilter->clear();
-    m_results->sortByColumn(-1, Qt::AscendingOrder);
+    resetResultView();
     m_resultModel->setResults(json.value("surfaces").toArray());
     updateResultFilter();
     m_resultSummary->setText(tr("Input power: %1 W; power per ray: %2 W")
@@ -674,6 +692,28 @@ void SurfacePowerDialog::updateResultFilter()
     m_resultCount->setText(tr("%1 of %2 sides")
         .arg(displayLocale().toString(m_resultProxy->rowCount()))
         .arg(displayLocale().toString(m_resultModel->rowCount())));
+    updateCopyAvailability();
+}
+
+void SurfacePowerDialog::resetResultView()
+{
+    m_results->clearSelection();
+    m_resultFilter->clear();
+    m_results->sortByColumn(-1, Qt::AscendingOrder);
+    updateCopyAvailability();
+}
+
+void SurfacePowerDialog::updateCopyAvailability()
+{
+    if (m_copyResults)
+        m_copyResults->setEnabled(m_results->selectionModel()->hasSelection());
+}
+
+void SurfacePowerDialog::copySelectedResults()
+{
+    const QString text = SurfacePowerPresentation::selectedRowsTsv(*m_results->selectionModel());
+    if (!text.isEmpty())
+        QApplication::clipboard()->setText(text);
 }
 
 void SurfacePowerDialog::openResultsFolder()

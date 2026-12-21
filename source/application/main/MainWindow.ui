@@ -582,6 +582,7 @@ border:none;
    </attribute>
    <addaction name="actionRun"/>
    <addaction name="actionRunFlux"/>
+   <addaction name="actionRunSurfacePower"/>
    <addaction name="actionRunScript"/>
   </widget>
   <action name="actionFileNew">
@@ -811,18 +812,22 @@ border:none;
     <string>&amp;Flux Analysis...</string>
    </property>
    <property name="toolTip">
-    <string>Run Flux Analysis</string>
+    <string>Flux Analysis — spatial flux distribution on a selected surface</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+Alt+R</string>
    </property>
   </action>
   <action name="actionRunSurfacePower">
+   <property name="icon">
+    <iconset resource="../resources.qrc">
+     <normaloff>:/images/run/runSurfacePower.png</normaloff>:/images/run/runSurfacePower.png</iconset>
+   </property>
    <property name="text">
     <string>Integrated Surface Power Analysis...</string>
    </property>
    <property name="toolTip">
-    <string>Analyze power on selected oriented surfaces</string>
+    <string>Integrated Surface Power Analysis — incident, absorbed, reflected and transmitted power by selected side</string>
    </property>
   </action>
   <action name="actionHelpAbout">

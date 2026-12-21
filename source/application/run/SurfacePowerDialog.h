@@ -44,6 +44,9 @@ private:
     void showResults(const SurfacePowerFiles::Job& job, const RayTraceExecutorResult& result);
     void openResultsFolder();
     void updateResultFilter();
+    void resetResultView();
+    void updateCopyAvailability();
+    void copySelectedResults();
 
     // Only the owning window survives across user events. Current scene and
     // tree pointers are obtained immediately before a synchronous operation.
@@ -64,6 +67,7 @@ private:
     QString m_lastResultDirectory;
     QString m_lastJobPath;
     QPushButton* m_openResults;
+    QPushButton* m_copyResults = nullptr;
     QTabWidget* m_tabs;
     QTableView* m_results;
     SurfacePowerResultsModel* m_resultModel;

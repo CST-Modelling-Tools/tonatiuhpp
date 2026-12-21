@@ -32,6 +32,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QMessageBox>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QWindow>
@@ -44,6 +45,8 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
 #include <QtTest/QTest>
 #include <QTableWidget>
 #include <QTableView>
@@ -629,9 +632,22 @@ private:
         // acceptance driver can select paths without OS-specific automation.
         QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
         auto* action = m_main->findChild<QAction*>("actionRunSurfacePower");
-        if (!action) { fail("Real GUI Integrated Surface Power Analysis action missing"); return; }
+        auto* menu = m_main->findChild<QMenu*>("menuRun");
+        auto* toolbar = m_main->findChild<QToolBar*>("runToolBar");
+        auto* button = action && toolbar ? qobject_cast<QToolButton*>(toolbar->widgetForAction(action)) : nullptr;
+        if (!action || !menu || !menu->actions().contains(action) || !toolbar ||
+            !toolbar->actions().contains(action) || !button || button->defaultAction() != action ||
+            action->icon().isNull() || action->icon().pixmap(QSize(24, 24)).isNull() ||
+            action->toolTip().isEmpty()) {
+            fail("ISPA Run menu and toolbar do not expose the same illustrated action"); return;
+        }
+        m_data.insert("ispa_menu_toolbar_action_verified", true);
         largeCheckpoint("opening modeless ISPA dialog");
-        action->trigger(); // The modeless ISPA configuration returns immediately.
+        // Exercise both entry points across the existing native scenarios.
+        if (m_mode == "surface-power-reopen")
+            action->trigger();
+        else
+            button->click(); // Modeless configuration returns immediately.
         QTimer::singleShot(100, [this] { configureSurfacePowerDialog(0); });
     }
 
@@ -1322,6 +1338,8 @@ private:
         auto* remove = required<QPushButton>(dialog, "surfacePowerRemoveSelected");
         auto* removeAll = required<QPushButton>(dialog, "surfacePowerRemoveAll");
         auto* openResults = required<QPushButton>(dialog, "surfacePowerOpenResults");
+        auto* copyResults = required<QPushButton>(dialog, "surfacePowerCopyResults");
+        auto* resetView = required<QPushButton>(dialog, "surfacePowerResetResults");
         auto* resultSummary = required<QLabel>(dialog, "surfacePowerResultSummary");
         auto* resultFilter = required<QLineEdit>(dialog, "surfacePowerResultFilter");
         auto* resultCount = required<QLabel>(dialog, "surfacePowerResultCount");
@@ -1546,14 +1564,34 @@ private:
                 }
             }
         }
+        if (copyResults->isEnabled() ||
+            !SurfacePowerPresentation::selectedRowsTsv(*results->selectionModel()).isEmpty()) {
+            fail("ISPA allows copying without selected result rows"); dialog->reject(); return;
+        }
+        QStringList headings;
+        for (int col = 0; col < results->model()->columnCount(); ++col)
+            headings.append(results->model()->headerData(col, Qt::Horizontal, Qt::DisplayRole).toString());
+        QStringList exactFront, exactBack;
+        for (const auto& cell : exactRows.at(0).toArray()) exactFront.append(cell.toString());
+        for (const auto& cell : exactRows.at(1).toArray()) exactBack.append(cell.toString());
+        const QString tsvHeader = headings.join('\t') + '\n';
+
         resultFilter->setText("BACK");
         if (results->model()->rowCount() != 1 || resultCount->text() != "1 of 2 sides" ||
             results->model()->index(0, 1).data().toString() != "back" ||
             surfaces->rowCount() != 2) {
             fail("ISPA filter changed selection or did not match the back side"); dialog->reject(); return;
         }
+        results->selectRow(0);
+        if (!copyResults->isEnabled() ||
+            SurfacePowerPresentation::selectedRowsTsv(*results->selectionModel()) !=
+                tsvHeader + exactBack.join('\t')) {
+            fail("ISPA filtered-row copy did not preserve the exact selected side"); dialog->reject(); return;
+        }
         resultFilter->setText("no such surface");
-        if (results->model()->rowCount() != 0 || resultCount->text() != "0 of 2 sides") {
+        if (results->model()->rowCount() != 0 || resultCount->text() != "0 of 2 sides" ||
+            copyResults->isEnabled() ||
+            !SurfacePowerPresentation::selectedRowsTsv(*results->selectionModel()).isEmpty()) {
             fail("ISPA no-match filter did not report zero rows"); dialog->reject(); return;
         }
         resultFilter->clear();
@@ -1567,6 +1605,33 @@ private:
             fail("ISPA sort/filter changed the archived result or row count"); dialog->reject(); return;
         }
         authoritative.close();
+
+        // Copy multiple rows in visible order, independent of selection order.
+        // Test the production serializer without overwriting the user's clipboard.
+        results->sortByColumn(SurfacePowerResultsModel::Side, Qt::AscendingOrder);
+        results->selectionModel()->select(results->model()->index(1, 0),
+            QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        results->selectionModel()->select(results->model()->index(0, 0),
+            QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        if (!copyResults->isEnabled() ||
+            SurfacePowerPresentation::selectedRowsTsv(*results->selectionModel()) !=
+                tsvHeader + exactBack.join('\t') + '\n' + exactFront.join('\t') ||
+            SurfacePowerPresentation::tsvCell(QStringLiteral("a\tb\"c")) !=
+                QStringLiteral("\"a\tb\"\"c\"")) {
+            fail("ISPA multi-row TSV copy lost view order or precision"); dialog->reject(); return;
+        }
+        resultFilter->setText("back");
+        resetView->click();
+        if (!resultFilter->text().isEmpty() || resultCount->text() != "2 of 2 sides" ||
+            results->model()->index(0, 1).data().toString() != "front" ||
+            copyResults->isEnabled() || results->selectionModel()->hasSelection() ||
+            surfaces->rowCount() != 2 ||
+            !authoritative.open(QIODevice::ReadOnly) || authoritative.readAll() != before) {
+            fail("ISPA Reset view changed experiment state or did not restore original order");
+            dialog->reject(); return;
+        }
+        authoritative.close();
+        m_data.insert("result_copy_and_reset_view_verified", true);
 
         if (m_mode == "interactive-surface-power") {
             // Exercise the same presentation model at scale without tracing

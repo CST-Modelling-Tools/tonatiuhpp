@@ -1,10 +1,14 @@
 #pragma once
 
 #include <QAbstractTableModel>
+#include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLocale>
 #include <QSortFilterProxyModel>
+#include <QStringList>
+
+#include <algorithm>
 
 #include <array>
 #include <cstddef>
@@ -28,6 +32,44 @@ inline QString displayPower(double watts, int decimals = 2)
     if (watts > 0.0 && watts < threshold)
         return QString::number(watts, 'e', 2);
     return displayLocale().toString(watts, 'f', decimals);
+}
+
+// Escape text cells that contain TSV delimiters so a copied URL remains intact.
+inline QString tsvCell(QString value)
+{
+    if (value.contains('\t') || value.contains('\n') ||
+        value.contains('\r') || value.contains('"')) {
+        value.replace("\"", "\"\"");
+        return QStringLiteral("\"") + value + QStringLiteral("\"");
+    }
+    return value;
+}
+
+// Use the current proxy order and the full-precision text role, not the
+// rounded localized display. Copying is independent of the experiment files.
+inline QString selectedRowsTsv(const QItemSelectionModel& selection)
+{
+    const auto* model = selection.model();
+    if (!model) return {};
+    std::vector<int> rows;
+    const auto indexes = selection.selectedRows(0);
+    rows.reserve(indexes.size());
+    for (const auto& index : indexes)
+        rows.push_back(index.row());
+    if (rows.empty()) return {};
+    std::sort(rows.begin(), rows.end());
+
+    QStringList lines, cells;
+    for (int col = 0; col < model->columnCount(); ++col)
+        cells.append(tsvCell(model->headerData(col, Qt::Horizontal, Qt::DisplayRole).toString()));
+    lines.append(cells.join('\t'));
+    for (int row : rows) {
+        cells.clear();
+        for (int col = 0; col < model->columnCount(); ++col)
+            cells.append(tsvCell(model->index(row, col).data(Qt::ToolTipRole).toString()));
+        lines.append(cells.join('\t'));
+    }
+    return lines.join('\n');
 }
 }
 
