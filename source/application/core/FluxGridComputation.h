@@ -1,4 +1,5 @@
 #pragma once
+#include "core/PhaseTiming.h"
 
 #include <cmath>
 #include <limits>
@@ -57,6 +58,7 @@ inline bool calculate(const std::vector<Photon>& photons,
                       FluxGridComputationResult* output,
                       QString* error = nullptr)
 {
+    TONATIUHPP_PHASE_SCOPE(phaseTiming, "flux_grid_compute");
     if (error)
         error->clear();
     if (!output || !surface)

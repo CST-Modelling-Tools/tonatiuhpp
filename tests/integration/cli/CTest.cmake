@@ -221,11 +221,16 @@
       TIMEOUT 60
     )
 
+    set(_phase_timing_expected "${TONATIUHPP_ENABLE_PHASE_TIMING}")
+    if(TONATIUHPP_TEST_EXECUTABLE)
+      set(_phase_timing_expected "SKIP")
+    endif()
     add_test(
       NAME headless.integrated_surface_power
       COMMAND "${CMAKE_COMMAND}"
         "-DTEST_EXECUTABLE=${TONATIUHPP_TEST_EXE}"
         "-DSCENE_FILE=${_tonatiuhpp_cylinder_scene}"
+        "-DEXPECT_PHASE_TIMING=${_phase_timing_expected}"
         -P "${TONATIUHPP_TESTS_ROOT}/cmake/run_headless_surface_power.cmake"
     )
     tonatiuhpp_set_headless_test_properties(headless.integrated_surface_power)
@@ -241,6 +246,7 @@
         "-DSCENE_FILE=${_tonatiuhpp_cylinder_scene}"
         "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/headless_benchmark_cylinder"
       "-DTEST_BUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+        "-DEXPECT_PHASE_TIMING=${_phase_timing_expected}"
         -P "${TONATIUHPP_TESTS_ROOT}/cmake/run_headless_benchmark_smoke.cmake"
     )
     tonatiuhpp_set_headless_test_properties(headless.benchmark_cylinder_scene)

@@ -4,6 +4,37 @@ Tonatiuh++ supports nonvisual operation through the permanent standalone `tonati
 
 The CLI commands below are direct commands. There is no `--headless` prefix or old executable alias.
 
+## Optional phase timing
+
+Normal builds have `TONATIUHPP_ENABLE_PHASE_TIMING=OFF` (the default): the additional phase timers are removed at preprocessing time. For investigative profiling, configure a separate build directory with the same Release compiler, dependency and generator settings, adding `-DTONATIUHPP_ENABLE_PHASE_TIMING=ON`. Do not distribute that build or use it for release performance acceptance.
+
+Run an ordinary bounded CLI command and redirect stderr independently of stdout, for example on PowerShell:
+
+```powershell
+.\build-profile\bin\Release\tonatiuhpp-cli.exe trace-scene .\examples\benchmarks\cylinder.tnhpp --rays 1000000 --seed 123456789 --no-export 2> phase-timing.txt
+```
+
+The diagnostic lines are `phase_timing: <phase> elapsed_ns=<integer>`. Convert nanoseconds to seconds by dividing by 1,000,000,000. Separate stderr files by process and workload; diagnostics are phase records, not a session database. Run metadata remains in the existing command output or result files. Shared instrumentation also covers interactive and scripted paths where those services are invoked; the GUI may not have an attached stderr stream, particularly on Windows. CLI profiling is the supported collection workflow.
+
+| Phase | Boundary |
+| --- | --- |
+| scene_load | SceneLoader file read and scene validation (not process startup or script creation) |
+| prepare_headless / prepare_gui | Entire session preparation, including the nested phases below |
+| tracker_update / gui_scene_sync | Optional headless tracker update or GUI synchronization callback |
+| instance_tree_build | Newly built headless instance tree; absent on borrowed trees |
+| instance_transforms | Shared instance world-transform/bounds update |
+| sun_aperture | Aperture sizing, sampling and sun transform |
+| bvh_build | Spatial acceleration index construction |
+| surface_power_selection | Optional oriented target resolution |
+| worker_setup | Executor setup and task creation before submission |
+| trace_worker_window | First submission through the last worker completing, including scheduling, callbacks and in-loop photon export |
+| worker_result_reduction | Execution result/worker-slot reduction after the future has finished |
+| session_finalize | Session integrity checks and final scientific result assembly |
+| benchmark_grid_reduce / flux_grid_compute | Benchmark grid reduction or shared Flux Analysis binning/area calculation |
+| benchmark_csv_write / benchmark_binary_write / benchmark_json_write / surface_power_write / flux_tsv_write | Invoked result serializers and writes |
+
+Not all phases occur on all paths. The prepare totals overlap their nested phases and must not be added to them. These are elapsed wall times, not summed CPU times. In-loop photon writing is included in the worker interval; final photon-buffer flushing, process startup, GUI drawing, reference comparison and uninstrumented work are not separately measured. Timing records may be emitted for failed or cancelled operations; verify the process status and scientific results before interpreting them. Diagnostic output can itself affect timings in a profiling build. Use the existing normal-build timing and acceptance harness for formal comparisons.
+
 ## Commands
 
 ```text

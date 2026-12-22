@@ -11,6 +11,10 @@ The permanent application entry points are:
 
 Both reuse the same physical scientific kernel, compiled services, and official plugins. The retired public executable names have no compatibility aliases.
 
+### Diagnostic phase timing
+
+`TONATIUHPP_ENABLE_PHASE_TIMING` is a CMake option, OFF by default. In a separate profiling build, the shared application services use a monotonic steady clock at phase boundaries and report integer nanoseconds to stderr. The worker interval starts immediately before the first task submission and ends once, in the last worker or partial-start cleanup, before the future is finished; reduction is measured only after the join. This avoids conflating the worker interval with a late GUI wait. The option propagates from `TonatiuhSimulation` to consumers of the shared inline helpers; OFF builds contain neither timing state nor diagnostic clock calls. No scientific kernel, per-ray/per-chunk path, scheduling policy, random stream, result schema or existing elapsed-time definition is replaced. See [profiling usage and scope](headless-benchmark.md#optional-phase-timing).
+
 ## Build targets and dependencies
 
 | Target | Current responsibility |

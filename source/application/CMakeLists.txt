@@ -213,12 +213,19 @@ set(TONATIUHPP_SIMULATION_HEADERS
     core/ScientificFactoryCatalog.h
     core/SimulationSession.h
     core/TracePreparation.h
+    core/PhaseTiming.h
     core/SurfacePowerFiles.h
 )
 add_library(TonatiuhSimulation STATIC
     ${TONATIUHPP_SIMULATION_SOURCES}
     ${TONATIUHPP_SIMULATION_HEADERS}
 )
+# PUBLIC so the shared inline flux helpers have one consistent definition
+# in all consumers (CLI, GUI, script services and scientific tests).
+if(TONATIUHPP_ENABLE_PHASE_TIMING)
+    target_compile_definitions(TonatiuhSimulation PUBLIC TONATIUHPP_PHASE_TIMING=1)
+    message(STATUS "Diagnostic phase timing enabled (not a release/performance build)")
+endif()
 target_include_directories(TonatiuhSimulation PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..

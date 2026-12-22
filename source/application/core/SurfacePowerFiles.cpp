@@ -1,4 +1,5 @@
 #include "SurfacePowerFiles.h"
+#include "core/PhaseTiming.h"
 
 #include <cmath>
 #include <limits>
@@ -282,6 +283,7 @@ bool saveSurfacePowerResults(const QString& directory, const QString& scenePath,
                              const RayTraceExecutorResult& result, QString* error,
                              bool liveScene, bool inMemoryScene, const QString& sourceSceneFile)
 {
+    TONATIUHPP_PHASE_SCOPE(phaseTiming, "surface_power_write");
     if (!validateNewResultDirectory(directory, error))
         return false;
     if (!QDir().mkdir(directory))

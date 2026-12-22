@@ -1,5 +1,7 @@
 # Require explicit side selection and distinct JSON rows even when the URL
 # is the same. Never expose a combined front/back power result.
+include("${CMAKE_CURRENT_LIST_DIR}/CheckPhaseTiming.cmake")
+
 function(run_surface_power output_json)
   execute_process(
     COMMAND "${TEST_EXECUTABLE}" trace-scene "${SCENE_FILE}"
@@ -9,6 +11,10 @@ function(run_surface_power output_json)
   if(NOT status EQUAL 0)
     message(FATAL_ERROR "Integrated surface power trace failed: ${status}\n${output}\n${errors}")
   endif()
+  tonatiuhpp_check_phase_timing("${output}" "${errors}"
+    scene_load instance_tree_build instance_transforms sun_aperture bvh_build
+    surface_power_selection prepare_headless worker_setup trace_worker_window
+    worker_result_reduction session_finalize)
   string(REGEX MATCH "surface_power: ([{][^\r\n]*[}])" match "${output}")
   if(NOT match)
     message(FATAL_ERROR "Missing surface_power JSON: ${output}")
@@ -161,6 +167,8 @@ set(job "${work}/surface job.json")
 set(job_json "{\"schema_version\":1,\"scene_file\":\"${scene_relative}\",\"rays\":1024,\"seed\":\"123456789\",\"update_trackers\":false,\"output_dir\":\"job results\",\"surfaces\":[{\"surface_url\":\"//Node/Shape\",\"side\":\"front\"},{\"surface_url\":\"//Node/Shape\",\"side\":\"back\"}]}")
 file(WRITE "${job}" "${job_json}")
 run_cli(0 output surface-power "${job}")
+tonatiuhpp_check_phase_timing("${output}" "${output_errors}"
+  scene_load prepare_headless trace_worker_window surface_power_write)
 if(NOT output MATCHES "Surface power results:" OR output MATCHES "surface_power:|Preparing scene|rays_traced:")
   message(FATAL_ERROR "File mode must not print verbose results: ${output}")
 endif()
