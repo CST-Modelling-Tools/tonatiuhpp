@@ -1,5 +1,9 @@
 # Tonatiuh++ testing architecture
 
+## Current v0.1.8.30 candidate validation
+
+The latest version-preparation Windows Release candidate passed 224/224 CTests (265.53 s; engineering run 272.02 s), including 184 scientific-labeled and six native GUI tests, and zero production lambda findings across 455 files. Expected inventory: **224 Windows / 223 Linux and macOS with native GUI; 218 / 217 without**. The fresh manual 500M run matched v0.1.8.29 exactly (independent 30/30 artifact checks). Controlled performance was inconclusive; the maintainer accepted the unresolved limitation on 2026-12-22. See the [candidate acceptance record](release-acceptance-v0.1.8.30.md). Version-preparation tooling ran 61 tests (58 passed, three expected Windows symlink-privilege skips, no failures) in 5.439 s; frozen reference verifier PASS. Version metadata/whitespace and final branch review, hosted CI and packaging remain pending; earlier counts and milestone-specific evidence below are historical.
+
 ## Aperture lifetime and flux summary candidate
 
 Three new scientific CTests verify repeated preparation of one live scene (32 iterations, exact ordered aperture cells, area and power per ray), scaled planar full/partial/zero grids with independent front/back records, and a spherical grid with independently derived chordal-trapezoid cell areas. The curved-grid test demonstrates that the maximum photon-count bin need not be the maximum-flux bin and verifies total power from summed per-cell flux times area. The existing native interactive Flux Analysis acceptance now compares the displayed minimum, maximum and equal-area planar mean to the actual color-map data, allowing only the existing displayed rounding. The aperture test checks scientific repeatability, not directly memory lifetime; a leak-sanitized build may use the same test to verify the removed allocations, with pre-existing Coin/Qt lifetime reports distinguished from this fix.
@@ -82,7 +86,7 @@ The existing `headless.integrated_surface_power` and `headless.benchmark_cylinde
 
 Validate both Release configurations in separate build directories with the same dependencies and toolchain. Run the complete suite and production-lambda audit in the OFF build; run the two focused CTests in the ON build. Compare a bounded fixed-seed ISPA trace and benchmark grid across the two executables, excluding elapsed/rate metadata and output paths; require exact scientific values and binary grid hash parity. Do not use the historical 500M benchmark as a routine test or use the ON build in formal performance acceptance. See [phase definitions and usage](headless-benchmark.md#optional-phase-timing). **Local Windows Release validation (maintainer-reported, 2026-12-22):** OFF focused 13/13 PASS (19.41 s) and complete 224/224 PASS (272.02 s), including 184 scientific-labeled tests and six native GUI tests; ON focused 2/2 PASS (19.47 s). Production audit: zero findings across 455 files; git diff --check clean.
 
-An independent cross-build comparison used 200,001 rays on the cylinder (both oriented sides) and 5,000,000 rays on the canonical heliostat field (seed 123456789 for both, no photon export). All ISPA and benchmark scientific values matched exactly; the entire 10,000-cell binary grid matched byte-for-byte, with SHA-256 `660c9e7727fc824025b54487d931d505ef4892fd11a2bab1782e79c9ffd18d8c`. Both output hashes independently agreed with their result metadata. The 5M profiling run measured scene loading 871.283 ms, session preparation 64.606 ms (including aperture 42.924 ms and BVH construction 2.219 ms), worker window 703.107 ms, and benchmark result writing 18.888 ms. These are descriptive phase measurements, not controlled performance acceptance. Earlier phase totals are nested; do not sum preparation and its subphases. Uninstrumented operations are excluded. The frozen historical reference is unchanged. Hosted CI and the final normal-build controlled performance and 500M release validation remain pending.
+An independent cross-build comparison used 200,001 rays on the cylinder (both oriented sides) and 5,000,000 rays on the canonical heliostat field (seed 123456789 for both, no photon export). All ISPA and benchmark scientific values matched exactly; the entire 10,000-cell binary grid matched byte-for-byte, with SHA-256 `660c9e7727fc824025b54487d931d505ef4892fd11a2bab1782e79c9ffd18d8c`. Both output hashes independently agreed with their result metadata. The 5M profiling run measured scene loading 871.283 ms, session preparation 64.606 ms (including aperture 42.924 ms and BVH construction 2.219 ms), worker window 703.107 ms, and benchmark result writing 18.888 ms. These are descriptive phase measurements, not controlled performance acceptance. Earlier phase totals are nested; do not sum preparation and its subphases. Uninstrumented operations are excluded. The frozen historical reference is unchanged. The final normal-build controlled performance and 500M evidence are in the [v0.1.8.30 candidate acceptance record](release-acceptance-v0.1.8.30.md); hosted engineering/versioned CI remains pending.
 
 ## Startup window placement (merged)
 
@@ -274,8 +278,8 @@ python -m unittest discover -s tests/tooling -p "test_*.py" -v
 ```
 
 For current builds without native GUI acceptance, turn that CMake option
-OFF and use the BVH candidate's standard inventory above (209 Windows,
-208 Linux/macOS). Run native GUI acceptance separately on a display-capable runner.
+OFF and use the current candidate's standard inventory (218 Windows,
+217 Linux/macOS). Run native GUI acceptance separately on a display-capable runner.
 
 ## Purpose and evidence
 

@@ -8,7 +8,8 @@ This folder documents **the current codebase**, not the sequence of changes used
 - [Build and test](developer-setup.md): development setup, native testing, and safe local build practices.
 - [Headless commands and benchmark](headless-benchmark.md): CLI usage, script interface, photon File export, and benchmark file formats.
 - [External Python automation](python-automation.md): optional subprocess adapter to the compiled CLI, bounded tests, and scope limits.
-- [Scientific validation](scientific-validation.md): reproducibility checks, immutable benchmark inputs, and optional full-scale verification.
+- [Scientific validation](scientific-validation.md): reproducibility checks, immutable benchmark inputs, and the mandatory manual full-scale release verification.
+- [Integrated Surface Power Analysis](integrated-surface-power.md): GUI, file-first CLI and scripting usage.
 - [Testing architecture and commands](testing.md)
 - [Test-name migration](test-naming-migration.md)
 - [Continuous integration](change-aware-ci.md): which checks run for documentation-only and code changes.
@@ -17,7 +18,8 @@ This folder documents **the current codebase**, not the sequence of changes used
 
 ## Other maintained files
 
-- `release-notes-v0.1.8.28.md` documents the currently published stable release; `release-notes-v0.1.8.29.md` and `release-acceptance-v0.1.8.29.md` record the proposed release and remaining acceptance gates.
+- [v0.1.8.29 release notes](release-notes-v0.1.8.29.md) and [acceptance record](release-acceptance-v0.1.8.29.md) document the currently published stable release.
+- [v0.1.8.30 proposed release notes](release-notes-v0.1.8.30.md) and [candidate acceptance record](release-acceptance-v0.1.8.30.md) document the current candidate and outstanding release gates.
 - `../PROJECT_STATUS.md` holds a concise snapshot of the current project state and outstanding work.
 - `../AGENT.md` contains persistent engineering and review rules.
 - The application help sources in `../help/` are separate from this developer documentation.
