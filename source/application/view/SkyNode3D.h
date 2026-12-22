@@ -1,31 +1,31 @@
 #pragma once
 
-#include <Inventor/nodes/SoSeparator.h>
+#include <Inventor/nodes/SoSubNode.h>
 
-class SoTransform;
+class SoCamera;
 class SoPerspectiveCamera;
+class SoSeparator;
+class SoGLRenderAction;
 
-// Background sky node: big sphere + cardinal labels.
-class SkyNode3D : public SoSeparator
+// Render-only background, excluded from layout bounds and picking.
+class SkyNode3D : public SoNode
 {
     SO_NODE_HEADER(SkyNode3D);
 
 public:
     static void initClass();
     SkyNode3D();
-
-    // Old API compatibility: some code used getRoot()
-    SoSeparator* getRoot() { return this; }
-
-    // Currently a no-op. Kept for compatibility.
-    void updateSkyCamera(SoPerspectiveCamera* camera);
+    SoSeparator* getRoot() { return m_root; }
+    const SoPerspectiveCamera* skyCamera() const { return m_camera; }
+    void updateSkyCamera(SoCamera* camera, double angleDegrees);
+    void GLRender(SoGLRenderAction* action) override;
 
 protected:
     ~SkyNode3D() override;
 
+private:
     SoSeparator* makeSky();
     SoSeparator* makeLabels();
-
-    // Root-level transform; currently unused but kept for future use.
-    SoTransform* m_skyTransform = nullptr;
+    SoSeparator* m_root = nullptr;
+    SoPerspectiveCamera* m_camera = nullptr;
 };

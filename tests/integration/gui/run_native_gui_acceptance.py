@@ -17,6 +17,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import struct
 import sys
 import tempfile
 import time
@@ -39,6 +40,26 @@ class AcceptanceError(RuntimeError):
 def require(condition: bool, detail: str) -> None:
     if not condition:
         raise AcceptanceError(detail)
+
+
+def windows_pe_subsystem(executable: Path) -> int:
+    # PE32 and PE32+ share the same offset for the Subsystem field.
+    # Inspect the actual linked executables, not a CMake property.
+    with executable.open("rb") as stream:
+        dos_header = stream.read(64)
+        require(len(dos_header) == 64 and dos_header[:2] == b"MZ",
+                f"Invalid DOS header: {executable}")
+        pe_offset, = struct.unpack_from("<I", dos_header, 60)
+        stream.seek(pe_offset)
+        pe_header = stream.read(24)
+        require(len(pe_header) == 24 and pe_header[:4] == b"PE\0\0",
+                f"Invalid PE header: {executable}")
+        optional_size, = struct.unpack_from("<H", pe_header, 20)
+        require(optional_size >= 70, f"Missing PE subsystem: {executable}")
+        optional = stream.read(70)
+        require(len(optional) == 70 and struct.unpack_from("<H", optional)[0] in (0x10b, 0x20b),
+                f"Invalid PE optional header: {executable}")
+        return struct.unpack_from("<H", optional, 68)[0]
 
 
 def numeric(value: object, name: str, *, allow_zero: bool = False) -> float:
@@ -80,6 +101,9 @@ def validate_native_report(report: dict, mode: str) -> None:
     if mode == "window-placement":
         require(report.get("window_placement_verified") is True,
                 "Actual window placement evidence missing")
+        for key in ("camera_direct_north_verified", "sky_camera_verified",
+                    "camera_projection_verified", "camera_invalid_parameters_verified"):
+            require(report.get(key) is True, f"Missing camera evidence: {key}")
         require(type(report.get("maximized")) is bool and
                 type(report.get("reopened_valid_position")) is bool,
                 "Window state evidence missing")
@@ -507,6 +531,12 @@ def run_acceptance(args: argparse.Namespace) -> Path:
         summary["startup_scene"] = str(scene)
         save()
         if args.mode == "window-placement":
+            if os.name == "nt":
+                gui_subsystem = windows_pe_subsystem(gui)
+                cli_subsystem = windows_pe_subsystem(cli)
+                summary["windows_pe_subsystems"] = {"gui": gui_subsystem, "cli": cli_subsystem}
+                require(gui_subsystem == 2 and cli_subsystem == 3,
+                        "Windows GUI must use GUI subsystem and CLI must use console subsystem")
             # QSettings uses its isolated INI backend in native test builds.
             # Seed the original format without touching real user preferences.
             ini = settings_dir / "Tonatiuh" / "Cyprus.ini"

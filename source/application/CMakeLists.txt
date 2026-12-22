@@ -456,6 +456,10 @@ endforeach()
 # ----------------------------
 if(APPLE)
     add_executable(${ProjectName} MACOSX_BUNDLE ${SOURCES} ${HEADERS} ${FORMS} ${RESOURCES})
+elseif(WIN32)
+    # The desktop app must not allocate a console on Explorer launch.
+    # tonatiuhpp-cli remains a console executable.
+    add_executable(${ProjectName} WIN32 ${SOURCES} ${HEADERS} ${FORMS} ${RESOURCES})
 else()
     add_executable(${ProjectName} ${SOURCES} ${HEADERS} ${FORMS} ${RESOURCES})
 endif()

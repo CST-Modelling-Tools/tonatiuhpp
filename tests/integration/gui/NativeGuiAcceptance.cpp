@@ -34,6 +34,7 @@
 #include <QMessageBox>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QResizeEvent>
 #include <QKeyEvent>
 #include <QWindow>
 #include <QUndoStack>
@@ -64,6 +65,10 @@
 #include <Inventor/nodes/SoSelection.h>
 #include <Inventor/SoPath.h>
 #include <Inventor/nodes/SoCamera.h>
+#include <Inventor/nodes/SoPerspectiveCamera.h>
+#include <Inventor/nodes/SoOrthographicCamera.h>
+#include "kernel/scene/TCameraKit.h"
+#include "view/SkyNode3D.h"
 #include "tree/SceneTreeModel.h"
 #include "kernel/run/InstanceNode.h"
 #include "kernel/scene/TSceneKit.h"
@@ -201,6 +206,98 @@ public:
     }
 
 private:
+    bool verifyCameraContract()
+    {
+        auto* graphics = m_main->getSceneKit()->m_graphicRoot;
+        auto* view = m_main->findChild<GraphicView*>();
+        auto* kit = graphics ? graphics->getCameraKit() : nullptr;
+        if (!view || !kit || !view->getCamera()) return false;
+        const SbVec3f savedPosition = kit->position.getValue();
+        const SbVec2f savedRotation = kit->rotation.getValue();
+        const double savedAngle = kit->angle.getValue();
+        const double savedHeight = kit->orthographicHeight.getValue();
+        const bool savedPerspective = kit->perspective.getValue();
+        const double radians = std::acos(-1.)/180.;
+        const auto skyMatches = [graphics, view, radians](double angle) {
+            const auto* sky = graphics->getSkyNode()->skyCamera();
+            const auto* camera = view->getCamera();
+            if (!sky || !camera) return false;
+            SbVec3f skyForward, sceneForward;
+            sky->orientation.getValue().multVec(SbVec3f(0, 0, -1), skyForward);
+            camera->orientation.getValue().multVec(SbVec3f(0, 0, -1), sceneForward);
+            return (skyForward - sceneForward).length() < 1.e-5f &&
+                sky->position.getValue() == SbVec3f(0, 0, 0) &&
+                sky->nearDistance.getValue() > 0.f &&
+                sky->farDistance.getValue() > 500.f &&
+                std::abs(sky->heightAngle.getValue() - angle*radians) < 1.e-5;
+        };
+        // Direct authored edits, without navigating through an intermediate
+        // camera location or waiting for the ordinary viewer sensor queue.
+        kit->perspective = TRUE;
+        kit->angle = 42.;
+        kit->position.setValue(0., -1800., 0.);
+        kit->rotation.setValue(0., 0.);
+        auto* perspectiveCamera = dynamic_cast<SoPerspectiveCamera*>(view->getCamera());
+        SbVec3f forward(0, 0, 0);
+        if (perspectiveCamera)
+            perspectiveCamera->orientation.getValue().multVec(SbVec3f(0, 0, -1), forward);
+        const bool north = perspectiveCamera &&
+            perspectiveCamera->position.getValue() == SbVec3f(0, -1800, 0) &&
+            (forward - SbVec3f(0, 1, 0)).length() < 1.e-5f &&
+            std::abs(perspectiveCamera->heightAngle.getValue() - 42.*radians) < 1.e-5 &&
+            skyMatches(42.);
+        view->render();
+        // Exercise the resize handler without altering main-window geometry
+        // used by the independent window-placement test.
+        const QSize originalSize = view->size();
+        const QSize changedSize = originalSize + QSize(40, 30);
+        QResizeEvent enlarged(changedSize, originalSize);
+        QCoreApplication::sendEvent(view, &enlarged);
+        const bool resized = perspectiveCamera &&
+            std::abs(perspectiveCamera->heightAngle.getValue() - 42.*radians) < 1.e-5 &&
+            skyMatches(42.);
+        QResizeEvent restored(originalSize, changedSize);
+        QCoreApplication::sendEvent(view, &restored);
+        kit->position.setValue(100., -1800., 50.);
+        kit->rotation.setValue(35., -12.);
+        const bool moved = skyMatches(42.);
+        kit->position.setValue(0., -1800., 0.);
+        kit->rotation.setValue(0., 0.);
+        const bool returned = skyMatches(42.);
+        kit->orthographicHeight = 4000.;
+        kit->perspective = FALSE;
+        auto* orthographicCamera = dynamic_cast<SoOrthographicCamera*>(view->getCamera());
+        const bool parallel = orthographicCamera &&
+            orthographicCamera->position.getValue() == SbVec3f(0, -1800, 0) &&
+            std::abs(orthographicCamera->height.getValue() - 4000.) < 1.e-5 &&
+            skyMatches(42.);
+        view->render();
+        kit->orthographicHeight = -1.;
+        kit->angle = 0.;
+        const bool invalidNormalized = orthographicCamera &&
+            kit->orthographicHeight.getValue() == 1000. &&
+            kit->angle.getValue() == 30. &&
+            orthographicCamera->height.getValue() == 1000.f && skyMatches(30.);
+        kit->angle = 42.;
+        kit->perspective = TRUE;
+        perspectiveCamera = dynamic_cast<SoPerspectiveCamera*>(view->getCamera());
+        const bool back = perspectiveCamera &&
+            perspectiveCamera->position.getValue() == SbVec3f(0, -1800, 0) &&
+            std::abs(perspectiveCamera->heightAngle.getValue() - 42.*radians) < 1.e-5 &&
+            skyMatches(42.);
+        // Restore scene camera fields before exercising normal close.
+        kit->position = savedPosition;
+        kit->rotation = savedRotation;
+        kit->angle = savedAngle;
+        kit->orthographicHeight = savedHeight;
+        kit->perspective = savedPerspective;
+        m_data.insert("camera_direct_north_verified", north);
+        m_data.insert("sky_camera_verified", north && moved && returned);
+        m_data.insert("camera_projection_verified", parallel && back && resized);
+        m_data.insert("camera_invalid_parameters_verified", invalidNormalized);
+        return north && moved && returned && parallel && back && resized && invalidNormalized;
+    }
+
     void verifyWindowPlacement()
     {
         QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
@@ -249,6 +346,10 @@ private:
         }
         if (reopen && normal.topLeft() != input.topLeft()) {
             fail("A valid saved window position was not preserved on reopening");
+            return;
+        }
+        if (!verifyCameraContract()) {
+            fail("Camera contract: heading, sky alignment or projection parameters failed");
             return;
         }
         // Exercise the real close path, including settings persistence.

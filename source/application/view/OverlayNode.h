@@ -17,7 +17,7 @@ public:
 
     SoSeparator* getRoot() {return m_root;}
     void GLRender(SoGLRenderAction* action);
-    void updateSkyCamera(SoPerspectiveCamera* camera);
+    void updateSkyCamera(double angleDegrees);
 
     void showAim(bool on);
 

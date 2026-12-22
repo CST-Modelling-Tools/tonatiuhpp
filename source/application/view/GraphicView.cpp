@@ -110,6 +110,7 @@ GraphicView::GraphicView(QWidget* parent):
 //    m_viewer->setAutoClippingStrategy(SoQtViewer::CONSTANT_NEAR_PLANE, 0.1, functionClip);
 
     m_camera = new TPerspectiveCamera;
+    m_camera->setPresentationBridge(this, changeProjection, cameraPresentationChanged);
 
     // hud menu
 //    QGLWidget* gw = () m_viewer->getGLWidget();
@@ -162,17 +163,26 @@ GraphicView::~GraphicView()
 }
 
 #include <Inventor/nodes/SoPerspectiveCamera.h>
+#include <Inventor/nodes/SoOrthographicCamera.h>
 #include <Inventor/nodekits/SoCameraKit.h>
 #include "kernel/scene/TCameraKit.h"
 void GraphicView::setSceneGraph(GraphicRoot* sceneGraphRoot)
 {
 //    m_viewer = new ExaminerViewer2(this);
+    if (m_viewerCameraSensor && m_viewerCameraSensor->getAttachedNode())
+        m_viewerCameraSensor->detach();
     m_graphicRoot = sceneGraphRoot;
     m_viewer->setSceneGraph(m_graphicRoot->getRoot());
-    SoPerspectiveCamera* camera = (SoPerspectiveCamera*) m_viewer->getCamera();
-
+    SoCamera* camera = m_viewer->getCamera();
     m_camera->setCamera(camera);
+    attachViewerCameraSensor(camera);
+    TCameraKit* cameraKit = (TCameraKit*) m_graphicRoot->getScene()->getPart("world.camera", true);
+    if (cameraKit) cameraKit->setCamera(m_camera);
+    syncSkyCamera();
+}
 
+void GraphicView::attachViewerCameraSensor(SoCamera* camera)
+{
     if (!m_viewerCameraSensor)
         m_viewerCameraSensor = new SoNodeSensor(onViewerCameraChanged, this);
     if (m_viewerCameraSensor->getAttachedNode() != camera) {
@@ -181,11 +191,25 @@ void GraphicView::setSceneGraph(GraphicRoot* sceneGraphRoot)
         if (camera)
             m_viewerCameraSensor->attach(camera);
     }
-    syncSkyCamera();
+}
 
-    TCameraKit* cameraKit = (TCameraKit*) m_graphicRoot->getScene()->getPart("world.camera", true);
-    cameraKit->setCamera(m_camera);
-//    m_cameraKit = m_graphicRoot->getCameraKit();
+SoCamera* GraphicView::changeProjection(void* data, bool perspective)
+{
+    auto* view = static_cast<GraphicView*>(data);
+    if (view->m_viewerCameraSensor && view->m_viewerCameraSensor->getAttachedNode())
+        view->m_viewerCameraSensor->detach();
+    view->m_viewer->setCameraType(perspective
+        ? SoPerspectiveCamera::getClassTypeId() : SoOrthographicCamera::getClassTypeId());
+    SoCamera* camera = view->m_viewer->getCamera();
+    view->attachViewerCameraSensor(camera);
+    return camera;
+}
+
+void GraphicView::cameraPresentationChanged(void* data)
+{
+    auto* view = static_cast<GraphicView*>(data);
+    view->syncSkyCamera();
+    view->m_viewer->scheduleRedraw();
 }
 
 SbViewportRegion GraphicView::getViewportRegion() const
@@ -207,6 +231,7 @@ void GraphicView::showRays()
 
 void GraphicView::render()
 {
+    syncSkyCamera();
     m_viewer->render();
 }
 
@@ -224,7 +249,7 @@ void GraphicView::syncSkyCamera()
     if (!m_graphicRoot || !m_camera || !m_camera->camera())
         return;
 
-    m_graphicRoot->updateSkyCamera(m_camera->camera());
+    m_graphicRoot->updateSkyCamera(m_camera->camera(), m_camera->angleDegrees());
 }
 
 void GraphicView::onViewerCameraChanged(void* data, SoSensor*)
@@ -353,7 +378,7 @@ void GraphicView::mouseMoveEvent(QMouseEvent* event)
 //    qDebug() << "move " << diff;
     if (m_modifiersPressed & Qt::AltModifier)
     {
-        if (m_modifiersPressed & Qt::ShiftModifier) {
+        if ((m_modifiersPressed & Qt::ShiftModifier) && m_camera->isPerspective()) {
              m_camera->moveOrbitAnchor(m_viewer, event->pos());
         } else {
             QPoint diff = event->pos() - m_mousePressed;
@@ -365,7 +390,7 @@ void GraphicView::mouseMoveEvent(QMouseEvent* event)
     }
     else if (m_modifiersPressed & Qt::ControlModifier)
     {
-        if (m_modifiersPressed & Qt::ShiftModifier) {
+        if ((m_modifiersPressed & Qt::ShiftModifier) && m_camera->isPerspective()) {
             m_camera->moveRotationAnchor(m_viewer, event->pos());
         } else {
             QPoint diff = event->pos() - m_mousePressed;
@@ -396,6 +421,14 @@ void GraphicView::mouseMoveEvent(QMouseEvent* event)
 
 void GraphicView::wheelEvent(QWheelEvent* event)
 {
+    if (!m_camera->isPerspective()) {
+        const double steps = event->angleDelta().y()/120.;
+        const QPointF point = (event->modifiers() & Qt::ControlModifier)
+            ? QPointF(width()/2., height()/2.) : event->position();
+        m_camera->zoomOrthographic(point, steps);
+        event->accept();
+        return;
+    }
     if (!event->modifiers()) {
         double z = event->angleDelta().y()/120.; // 15 degrees * 8 units
         m_camera->saveTransform();
@@ -551,14 +584,8 @@ void GraphicView::focusOutEvent(QFocusEvent* /*event*/)
 void GraphicView::resizeEvent(QResizeEvent* event)
 {
     QFrame::resizeEvent(event);
-    int hMax = qApp->screens()[0]->geometry().height();
-//    SbVec2s vs = m_viewer->getViewportRegion().getViewportSizePixels();
-//    int h = std::min(vs[0], vs[1]);
-    QSize size = event->size();
-    int h = std::min(size.width(), size.height());
-    m_camera->camera()->heightAngle = 30*gcf::degree*h/hMax;
+    m_camera->setWindowSize(event->size());
     syncSkyCamera();
-    m_camera->setWindowSize(size);
 }
 
 bool GraphicView::eventFilter(QObject* obj, QEvent* event)

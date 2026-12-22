@@ -90,6 +90,9 @@ protected:
 
 private:
     static void onViewerCameraChanged(void* data, SoSensor*);
+    static SoCamera* changeProjection(void* data, bool perspective);
+    static void cameraPresentationChanged(void* data);
+    void attachViewerCameraSensor(SoCamera* camera);
     void pickScene(const QPointF& point, const QSize& viewport, bool toggle);
 
     GraphicRoot* m_graphicRoot;

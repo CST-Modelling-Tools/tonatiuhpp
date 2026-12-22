@@ -1,4 +1,5 @@
 #include "OverlayNode.h"
+#include <cmath>
 
 #include <Inventor/system/gl.h>
 #include <Inventor/nodes/SoPerspectiveCamera.h>
@@ -135,9 +136,9 @@ void OverlayNode::GLRender(SoGLRenderAction* action)
   state->pop();
 }
 
-void OverlayNode::updateSkyCamera(SoPerspectiveCamera* camera)
+void OverlayNode::updateSkyCamera(double angleDegrees)
 {
-    m_camera->heightAngle = camera->heightAngle.getValue();
+    m_camera->heightAngle = angleDegrees*(std::acos(-1.)/180.);
 }
 
 void OverlayNode::showAim(bool on)

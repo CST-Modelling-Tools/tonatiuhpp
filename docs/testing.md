@@ -1,6 +1,10 @@
 # Tonatiuh++ testing architecture
 
-## Current v0.1.8.30 candidate validation
+## v0.1.8.31 camera and Windows GUI candidate
+
+The existing `gui.native_window_placement` acceptance now also checks real viewer cameras following direct world-field edits, verifies north alignment at (0, -1800, 0), checks the origin-centred sky and its independent clipping, exercises perspective/orthographic switching and invalid-parameter defaults, and on Windows inspects the actual PE subsystem of both executables (GUI = 2; CLI = 3). The native helper invokes rendering in both projection modes. The checks are structural camera/render checks, not pixel-golden tests; visually verify the sky, compass and camera navigation with a large plant scene as well. Test inventory is unchanged. Local Windows Release: 224/224 CTests passed (275.56 s), including six GUI and 184 scientific-labeled tests. The production lambda audit reported zero findings in 455 files; whitespace validation passed. The maintainer confirmed the manual camera, sky/compass, projection/navigation and Windows console checks. The focused Python acceptance-tool unit suite passed 20/20 in the patch-preparation environment; local Python rerun has not been reported. Hosted cross-platform validation remains pending.
+
+## Historical v0.1.8.30 candidate validation
 
 The latest version-preparation Windows Release candidate passed 224/224 CTests (265.53 s; engineering run 272.02 s), including 184 scientific-labeled and six native GUI tests, and zero production lambda findings across 455 files. Expected inventory: **224 Windows / 223 Linux and macOS with native GUI; 218 / 217 without**. The fresh manual 500M run matched v0.1.8.29 exactly (independent 30/30 artifact checks). Controlled performance was inconclusive; the maintainer accepted the unresolved limitation on 2026-12-22. See the [candidate acceptance record](release-acceptance-v0.1.8.30.md). Version-preparation tooling ran 61 tests (58 passed, three expected Windows symlink-privilege skips, no failures) in 5.439 s; frozen reference verifier PASS. Version metadata/whitespace and final branch review, hosted CI and packaging remain pending; earlier counts and milestone-specific evidence below are historical.
 

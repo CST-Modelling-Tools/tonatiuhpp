@@ -1,7 +1,9 @@
 #pragma once
 #include "kernel/TonatiuhKernel.h"
 
+#include <Inventor/nodes/SoCamera.h>
 #include <Inventor/nodes/SoPerspectiveCamera.h>
+#include <QPointF>
 #include "libraries/math/3D/vec3d.h"
 #include <QPoint>
 #include <QSize>
@@ -21,8 +23,19 @@ class TONATIUH_KERNEL TPerspectiveCamera
 public:
     TPerspectiveCamera();
 
-    SoPerspectiveCamera* camera() const {return m_camera;}
-    void setCamera(SoPerspectiveCamera* camera);
+    SoCamera* camera() const {return m_camera;}
+    void setCamera(SoCamera* camera);
+    // Per-view GUI adapters; the kernel never depends on SoQt.
+    using ProjectionChanger = SoCamera* (*)(void*, bool);
+    using PresentationChanged = void (*)(void*);
+    void setPresentationBridge(void* context, ProjectionChanger projection,
+                               PresentationChanged changed);
+    void applyProjection(bool perspective, double angleDegrees, double orthoHeight);
+    bool isPerspective() const;
+    double angleDegrees() const { return m_angleDegrees; }
+    double orthographicHeight() const;
+    bool zoomOrthographic(QPointF pos, double zoom);
+    vec3d orthographicRayOffset(QPointF pos) const;
 
     vec3d m_position;
     vec3d m_rotation; // {azimuth, elevation, 0}
@@ -59,19 +72,24 @@ public:
     void setWindowSize(QSize s) {m_size = s;}
 
 protected:
-    SoPerspectiveCamera* m_camera;
+    SoCamera* m_camera = nullptr;
+    void* m_presentationContext = nullptr;
+    ProjectionChanger m_projectionChanger = nullptr;
+    PresentationChanged m_presentationChanged = nullptr;
+    double m_angleDegrees = 30.;
+    double m_orthographicHeight = 1000.;
 
     QSize m_size;
     vec3d m_position0;
     vec3d m_rotation0;
 
     vec3d m_anchor;
-    bool m_isAnchored;
+    bool m_isAnchored = false;
 
     vec3d m_rotationAnchor; // direction
 
     vec3d m_orbitAnchor;
-    bool m_isOrbitAnchored;
-    bool m_useNear;
+    bool m_isOrbitAnchored = false;
+    bool m_useNear = false;
 };
 

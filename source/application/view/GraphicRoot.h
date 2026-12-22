@@ -55,7 +55,8 @@ public:
     void onSelectionChanged(SoSelection* selection);
     SoSelection* getSelection() {return m_selection;}
 
-    void updateSkyCamera(SoPerspectiveCamera* camera);
+    void updateSkyCamera(SoCamera* camera, double angleDegrees);
+    SkyNode3D* getSkyNode() const { return m_sky; }
 
     OverlayNode* getOverlayNode() const {return m_overlayNode;}
 
