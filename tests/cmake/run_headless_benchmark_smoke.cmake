@@ -17,6 +17,8 @@ string(RANDOM LENGTH 8 ALPHABET "0123456789abcdef" _run_id)
 file(TO_CMAKE_PATH "${SCENE_FILE}" _scene_file)
 file(TO_CMAKE_PATH "${OUTPUT_DIR}/benchmark_result_${_run_id}.json" _output_file)
 file(TO_CMAKE_PATH "${OUTPUT_DIR}/benchmark_config.json" _config_file)
+file(TO_CMAKE_PATH "${OUTPUT_DIR}/grid_${_run_id}.csv" _csv_file)
+file(TO_CMAKE_PATH "${OUTPUT_DIR}/grid_${_run_id}.bin" _binary_file)
 
 file(WRITE "${_config_file}" "{
   \"benchmark\": \"benchmark_v1\",
@@ -35,7 +37,9 @@ file(WRITE "${_config_file}" "{
     \"height\": 4
   },
   \"photon_export\": false,
-  \"output_file\": \"${_output_file}\"
+  \"output_file\": \"${_output_file}\",
+  \"flux_grid_output_file\": \"${_csv_file}\",
+  \"flux_grid_binary_output_file\": \"${_binary_file}\"
 }
 ")
 
@@ -58,6 +62,20 @@ if(NOT "${_exit_code}" STREQUAL "0")
   message(STATUS "stdout:\n${_stdout}")
   message(STATUS "stderr:\n${_stderr}")
   message(FATAL_ERROR "Expected benchmark smoke test to exit 0, got ${_exit_code}.")
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/CheckPhaseTiming.cmake")
+tonatiuhpp_check_phase_timing("${_stdout}" "${_stderr}"
+  scene_load instance_tree_build instance_transforms sun_aperture bvh_build
+  prepare_headless worker_setup trace_worker_window worker_result_reduction
+  session_finalize benchmark_grid_reduce benchmark_csv_write
+  benchmark_binary_write benchmark_json_write)
+if(NOT EXISTS "${_csv_file}" OR NOT EXISTS "${_binary_file}")
+  message(FATAL_ERROR "Benchmark smoke test did not deliver both flux grids.")
+endif()
+file(SIZE "${_binary_file}" _binary_size)
+if(NOT _binary_size EQUAL 128)
+  message(FATAL_ERROR "Expected 16 float64 grid cells; got ${_binary_size} bytes.")
 endif()
 
 foreach(_pattern

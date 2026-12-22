@@ -149,76 +149,38 @@ void FluxAnalysisDialog::SideChanged()
  */
 void FluxAnalysisDialog::UpdateAnalysis()
 {
-//	int pos = 0;
-//    QString withValue = ui->spinCellsX->text();
-//    QValidator::State widthState = m_pGridWidthVal->validate(withValue, pos);
-
-//    QString heightValue = ui->surfaceYSpin->text();
-//    QValidator::State heightSate = m_pGridHeightVal->validate(heightValue, pos);
-
-//    if ( (widthState != QValidator::Acceptable) || (heightSate != QValidator::Acceptable) )
-//	{
-//        QMessageBox::warning(this, "Tonatiuh",
-//                             tr("The gird divisions size must be greater than 2.") );
-//		return;
-//	}
-
     if (m_fluxAnalysis->getBinsPhotons().isEmpty())
         return;
 
-    vec2i divs(ui->surfaceXSpin->value(), ui->surfaceYSpin->value());
-    m_fluxAnalysis->setBins(divs.x, divs.y);
-
-//    const Matrix2D<int>& photonCounts = m_fluxAnalysis->getBinsPhotons();
-    const Matrix2D<double>& fluxCounts = m_fluxAnalysis->getBinsFlux();
-
-    ClearAnalysis();
-
-    Box2D box = m_fluxAnalysis->box();
-    double uMin = box.min().x;
-    double vMin = box.min().y;
-    double uMax = box.max().x;
-    double vMax = box.max().y;
-    double powerPhoton = m_fluxAnalysis->powerPhoton();
-    double powerTotal = m_fluxAnalysis->powerTotal();
-
-    double uStep = box.size().x/divs.x;
-    double vStep = box.size().y/divs.y;
-    double areaCell = findAreaCell(uStep, vStep);
-
-    double fluxMin = 0.;
-    double fluxAverage = powerTotal/(areaCell*divs.x*divs.y); // wrong
-    double fluxMax = m_fluxAnalysis->photonsMax()*powerPhoton/areaCell;
-    double fluxMaxU = uMin + (m_fluxAnalysis->getPhotonMaxPos().x + 0.5)*uStep;
-    double fluxMaxV = vMin + (m_fluxAnalysis->getPhotonMaxPos().y + 0.5)*vStep;
-
-    double areaE = box.size().x/(divs.x - 1)*box.size().y/(divs.y - 1);
-    double maximumFluxError = m_fluxAnalysis->photonsError()*powerPhoton/areaE;
-    double error = fabs(fluxMax - maximumFluxError)/fluxMax;
-    double fluxMeanU = 0.;
-    double fluxMeanV = 0.;
-    double E = 0;
-
-    for (int r = 0; r < divs.x; ++r)
-    {
-        for (int c = 0; c < divs.y; ++c)
-        {
-            double fluxCell = fluxCounts(r, c);
-            if (fluxMin > fluxCell) fluxMin = fluxCell;
-
-            fluxMeanU += fluxCell*(uMin + (r + 0.5)*uStep);
-            fluxMeanV += fluxCell*(vMin + (c + 0.5)*vStep);
-            E += gcf::pow2(fluxCell - fluxAverage);
-        }
+    const vec2i divs(ui->surfaceXSpin->value(), ui->surfaceYSpin->value());
+    const auto& currentGrid = m_fluxAnalysis->grid();
+    // A successful run has already calculated this grid; only rebin on
+    // a resolution change. Do not display stale cells after a failed rebin.
+    if ((currentGrid.binsFlux.rows() != divs.x || currentGrid.binsFlux.cols() != divs.y)
+        && !m_fluxAnalysis->setBins(divs.x, divs.y)) {
+        ui->raysAppendCheck->setChecked(false);
+        ui->raysAppendCheck->setEnabled(false);
+        ClearAnalysis();
+        QMessageBox::warning(this, tr("Flux Analysis"), tr("Unable to calculate the requested flux grid."));
+        return;
     }
 
-    double standardDeviation = sqrt(E/(divs.x*divs.y));
-    double uniformity = standardDeviation/fluxAverage;
-    double fluxNorm = powerTotal/areaCell;
-    fluxMeanU /= fluxNorm;
-    fluxMeanV /= fluxNorm;
+    const auto& grid = m_fluxAnalysis->grid();
+    const auto& fluxCounts = grid.binsFlux;
+    ClearAnalysis();
 
-    UpdateStatistics(powerTotal, fluxMin, fluxAverage, fluxMax, fluxMaxU, fluxMaxV, error, uniformity, fluxMeanU, fluxMeanV);
+    const Box2D& box = grid.box;
+    const double uMin = box.min().x;
+    const double vMin = box.min().y;
+    const double uMax = box.max().x;
+    const double vMax = box.max().y;
+    const double uStep = box.size().x / divs.x;
+    const double vStep = box.size().y / divs.y;
+    const double fluxMaxU = uMin + (grid.maximumFluxPos.x + 0.5) * uStep;
+    const double fluxMaxV = vMin + (grid.maximumFluxPos.y + 0.5) * vStep;
+
+    UpdateStatistics(grid.powerTotal, grid.minimumFlux, grid.averageFlux,
+                     grid.maximumFlux, fluxMaxU, fluxMaxV);
     UpdateFluxMapPlot(fluxCounts, box);
     CreateSectorPlots(uMin, vMin, uMax, vMax);
     UpdateSectorPlots(fluxCounts, box);
@@ -320,10 +282,11 @@ void FluxAnalysisDialog::on_pushButton_clicked()
     }
 
     QFileInfo info(m_path);
-    if (info.suffix() == "txt")
-        m_fluxAnalysis->write(m_path, false);
-    else if (info.suffix() == "dat")
-        m_fluxAnalysis->write(m_path, true);
+    if (info.suffix() == "txt" || info.suffix() == "dat") {
+        QString error;
+        if (!m_fluxAnalysis->write(m_path, info.suffix() == "dat", &error))
+            QMessageBox::warning(this, tr("Flux Analysis"), error);
+    }
     else if (info.suffix() == "jpg")
         ui->plotFxy->saveJpg(m_path);
     else if (info.suffix() == "png")
@@ -336,7 +299,7 @@ void FluxAnalysisDialog::on_pushButton_clicked()
 void FluxAnalysisDialog::UpdateSectorPlotSlot()
 {
     const Matrix2D<double>& flux = m_fluxAnalysis->getBinsFlux();
-//    if (!photonCounts || photonCounts == 0) return;
+    if (flux.isEmpty()) return;
     Box2D box = m_fluxAnalysis->box();
     UpdateSectorPlots(flux, box);
 }
@@ -387,16 +350,13 @@ void FluxAnalysisDialog::ClearAnalysis()
  * Updates the statistics
  */
 void FluxAnalysisDialog::UpdateStatistics(double powerTotal, double fluxMin, double fluxAverage, double fluxMax,
-                                          double fluxMaxU, double fluxMaxV, double /*error*/, double /*uniformity*/, double /*gravityX*/, double /*gravityY*/)
+                                          double fluxMaxU, double fluxMaxV)
 {
     ui->powerTotal->setText(QString::number(powerTotal));
     ui->fluxMin->setText(QString::number(fluxMin));
     ui->fluxAverage->setText(QString::number(fluxAverage));
     ui->fluxMax->setText(QString::number(fluxMax));
     ui->fluxMaxUV->setText(QString("%1 ; %2").arg(QString::number(fluxMaxU), QString::number(fluxMaxV)));
-//    ui->errorValue->setText(QString::number(error) );
-//    ui->uniformityValue->setText(QString::number(uniformity) );
-//    ui->centroidValue->setText(QString("%1 ; %2").arg(QString::number(gravityX), QString::number(gravityY)));
 }
 
 /*
@@ -533,18 +493,4 @@ void FluxAnalysisDialog::UpdateSectorPlots(const Matrix2D<double>& flux, const B
     ui->plotFx->xAxis->setRange(box.min().x, box.max().x);
     ui->plotFx->yAxis->setRange(0, 1.2*fMax);
     ui->plotFx->replot();
-}
-
-double FluxAnalysisDialog::findAreaCell(double uStep, double vStep)
-{
-    QModelIndex nodeIndex = m_sceneModel->indexFromUrl(m_fluxSurfaceURL);
-    InstanceNode* instanceNode = m_sceneModel->getInstance(nodeIndex);
-    vec3d sJ = instanceNode->getTransform().getScales();
-    TShapeKit* kit = (TShapeKit*) instanceNode->getNode();
-    ShapeRT* shape = (ShapeRT*) kit->shapeRT.getValue();
-    // works for cylinder, not sphere
-    double areaCell = dot(sJ, shape->getDerivativeU(0., 0.))*uStep;
-    areaCell *= dot(sJ, shape->getDerivativeV(0., 0.))*vStep;
-
-    return areaCell;
 }

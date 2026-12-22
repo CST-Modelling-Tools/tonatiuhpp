@@ -255,7 +255,10 @@
          <item row="3" column="0">
           <widget class="QLabel" name="fluxAverageLabel">
            <property name="text">
-            <string>Average Flux: </string>
+            <string>Grid-average Flux:</string>
+           </property>
+           <property name="toolTip">
+            <string>Total recorded power divided by the sum of the calculated grid-cell areas. The grid covers the profile bounding rectangle.</string>
            </property>
           </widget>
          </item>

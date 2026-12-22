@@ -1,4 +1,5 @@
 #include "RayTraceExecutor.h"
+#include "core/PhaseTiming.h"
 
 #include <exception>
 #include <limits>
@@ -42,6 +43,11 @@ struct RayTraceWorkerState
     std::atomic<qulonglong> airAbsorbed{0};
     std::atomic<qulonglong> escaped{0};
     std::atomic<int> remainingWorkers{0};
+#ifdef TONATIUHPP_PHASE_TIMING
+    // Written before any task is submitted; only the final worker (or
+    // failed-start path accounting for all remaining workers) finishes it.
+    TonatiuhPhaseTiming::Timer workerWindow;
+#endif
     std::atomic_bool failed{false};
     QMutex errorMutex;
     QMutex progressMutex;
@@ -122,8 +128,12 @@ struct RayTraceWorkerState
             recordFailure("Ray tracing worker failed with an unknown exception.");
         }
 
-        if (remainingWorkers.fetch_sub(1) == 1)
+        if (remainingWorkers.fetch_sub(1) == 1) {
+#ifdef TONATIUHPP_PHASE_TIMING
+            workerWindow.finish();
+#endif
             promise->finish();
+        }
     }
 };
 
@@ -149,8 +159,12 @@ void RayTraceExecutor::abortPartialStart(int submittedWorkers, int plannedWorker
     pending.cancel();
     const int unsubmitted = plannedWorkers - submittedWorkers;
     if (unsubmitted > 0
-        && m_workerState->remainingWorkers.fetch_sub(unsubmitted) == unsubmitted)
+        && m_workerState->remainingWorkers.fetch_sub(unsubmitted) == unsubmitted) {
+#ifdef TONATIUHPP_PHASE_TIMING
+        m_workerState->workerWindow.finish();
+#endif
         m_workerState->promise->finish();
+    }
     pending.waitForFinished();
 }
 
@@ -210,6 +224,7 @@ RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
     int plannedWorkers = 0;
     int submittedWorkers = 0;
     try {
+        TONATIUHPP_PHASE_SCOPE(setup, "worker_setup");
         m_activeContext = std::make_shared<PreparedTraceContext>(std::move(context));
         execution.preparedContext = m_activeContext;
         PreparedTraceContext& prepared = *m_activeContext;
@@ -293,6 +308,10 @@ RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
             workerTasks.emplace_back(
                 QRunnable::create(RayTraceWorkerTask{workerState, worker}));
         }
+        TONATIUHPP_PHASE_END(setup);
+#ifdef TONATIUHPP_PHASE_TIMING
+        m_workerState->workerWindow.begin("trace_worker_window");
+#endif
         for (std::unique_ptr<QRunnable>& workerTask : workerTasks) {
             QThreadPool::globalInstance()->start(workerTask.get());
             workerTask.release();
@@ -340,6 +359,7 @@ bool RayTraceExecutor::waitForFinished(RayTraceExecution* execution, QString* er
 
     try {
         execution->future.waitForFinished();
+        TONATIUHPP_PHASE_SCOPE(reduce, "worker_result_reduction");
         if (m_workerState) {
             execution->fullyCompletedRays = m_workerState->completedRays.load();
             execution->fullyCompletedChunks = m_workerState->completedChunks.load();

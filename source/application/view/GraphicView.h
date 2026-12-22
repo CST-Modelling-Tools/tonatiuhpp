@@ -33,6 +33,7 @@ public:
     SoCamera* getCamera() const;
     void showRays();
     void render();
+    void requestSelectionRedraw();
     void syncSkyCamera();
     void setMultipleSceneSelection(bool multiple);
     QObject* selectionInputTarget() const;

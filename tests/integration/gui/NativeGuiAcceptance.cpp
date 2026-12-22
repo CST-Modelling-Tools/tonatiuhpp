@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <utility>
 
 #include <QAbstractButton>
@@ -31,6 +32,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QMessageBox>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QWindow>
@@ -43,12 +45,22 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
 #include <QtTest/QTest>
 #include <QTableWidget>
+#include <QTableView>
+#include <QStringList>
+#include <QMetaType>
+#include "run/SurfacePowerResultsModel.h"
 #include <QTreeView>
 #include <QItemSelectionModel>
 #include <QSet>
 #include <Inventor/actions/SoSearchAction.h>
+#include <Inventor/actions/SoGLRenderAction.h>
+#include <Inventor/elements/SoCacheElement.h>
+#include <Inventor/nodes/SoCallback.h>
+#include <Inventor/nodes/SoSeparator.h>
 #include <Inventor/nodes/SoSelection.h>
 #include <Inventor/SoPath.h>
 #include <Inventor/nodes/SoCamera.h>
@@ -63,6 +75,50 @@
 #include "libraries/QCustomPlot/qcustomplot.h"
 
 namespace {
+
+// Test-only observation of real GL traversal. Attach to the presentation
+// root, not the authored layout or the selectable subtree.
+class SelectionRenderProbe final
+{
+public:
+    explicit SelectionRenderProbe(GraphicRoot* graphics)
+        : m_root(graphics->getRoot()), m_selection(graphics->getSelection()),
+          m_callback(new SoCallback)
+    {
+        m_root->ref();
+        m_callback->setCallback(observe, this);
+        m_root->addChild(m_callback);
+    }
+
+    ~SelectionRenderProbe()
+    {
+        m_root->removeChild(m_callback);
+        m_root->unref();
+    }
+
+    SelectionRenderProbe(const SelectionRenderProbe&) = delete;
+    SelectionRenderProbe& operator=(const SelectionRenderProbe&) = delete;
+
+    int traversals = 0;
+    int lastHighlightCount = -1;
+
+private:
+    static void observe(void* data, SoAction* action)
+    {
+        if (!action->isOfType(SoGLRenderAction::getClassTypeId()))
+            return;
+        // A cached traversal can bypass the callback. Invalidate only the
+        // cache containing this test probe; leave the production renderer alone.
+        SoCacheElement::invalidate(action->getState());
+        auto* probe = static_cast<SelectionRenderProbe*>(data);
+        ++probe->traversals;
+        probe->lastHighlightCount = probe->m_selection->getNumSelected();
+    }
+
+    SoSeparator* m_root;
+    SoSelection* m_selection;
+    SoCallback* m_callback;
+};
 
 class InteractiveAcceptance final
 {
@@ -489,6 +545,8 @@ private:
         if (m_finished) return;
         auto* power = required<QLabel>(dialog, "powerTotal");
         auto* maximum = required<QLabel>(dialog, "fluxMax");
+        auto* minimum = required<QLabel>(dialog, "fluxMin");
+        auto* average = required<QLabel>(dialog, "fluxAverage");
         auto* plot = required<QCustomPlot>(dialog, "plotFxy");
         if (m_finished) return;
         bool okPower = false, okMax = false;
@@ -513,6 +571,7 @@ private:
         }
         QJsonArray rows;
         double cellsSum = 0, cellsMax = 0;
+        double cellsMin = std::numeric_limits<double>::infinity();
         for (int y = 0; y < 8; ++y) {
             QJsonArray row;
             for (int x = 0; x < 8; ++x) {
@@ -524,6 +583,7 @@ private:
                 }
                 cellsSum += value;
                 cellsMax = std::max(cellsMax, value);
+                cellsMin = std::min(cellsMin, value);
                 row.append(value);
             }
             rows.append(row);
@@ -533,6 +593,23 @@ private:
             dialog->reject();
             return;
         }
+        bool okMin = false, okMean = false;
+        const double displayedMin = minimum->text().toDouble(&okMin);
+        const double displayedMean = average->text().toDouble(&okMean);
+        // This fixture is planar with equal-area cells. The printed labels
+        // use QString's six significant digits; compare within that rounding.
+        const auto labelMatches = [](double label, double exact) {
+            return std::isfinite(label) &&
+                   std::abs(label - exact) <= 5e-6 * std::max(1., std::abs(exact));
+        };
+        if (!okMin || !okMean || !labelMatches(displayedMin, cellsMin)
+            || !labelMatches(displayedMean, cellsSum / 64.) || !labelMatches(m, cellsMax)) {
+            fail("Interactive flux summary differs from its plotted planar cells");
+            dialog->reject();
+            return;
+        }
+        m_data.insert("displayed_minimum_flux", displayedMin);
+        m_data.insert("displayed_average_flux", displayedMean);
         m_data.insert("plot_cells_yx", rows);
         m_data.insert("plot_sum", cellsSum);
         m_data.insert("plot_max", cellsMax);
@@ -555,9 +632,22 @@ private:
         // acceptance driver can select paths without OS-specific automation.
         QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
         auto* action = m_main->findChild<QAction*>("actionRunSurfacePower");
-        if (!action) { fail("Real GUI Integrated Surface Power Analysis action missing"); return; }
+        auto* menu = m_main->findChild<QMenu*>("menuRun");
+        auto* toolbar = m_main->findChild<QToolBar*>("runToolBar");
+        auto* button = action && toolbar ? qobject_cast<QToolButton*>(toolbar->widgetForAction(action)) : nullptr;
+        if (!action || !menu || !menu->actions().contains(action) || !toolbar ||
+            !toolbar->actions().contains(action) || !button || button->defaultAction() != action ||
+            action->icon().isNull() || action->icon().pixmap(QSize(24, 24)).isNull() ||
+            action->toolTip().isEmpty()) {
+            fail("ISPA Run menu and toolbar do not expose the same illustrated action"); return;
+        }
+        m_data.insert("ispa_menu_toolbar_action_verified", true);
         largeCheckpoint("opening modeless ISPA dialog");
-        action->trigger(); // The modeless ISPA configuration returns immediately.
+        // Exercise both entry points across the existing native scenarios.
+        if (m_mode == "surface-power-reopen")
+            action->trigger();
+        else
+            button->click(); // Modeless configuration returns immediately.
         QTimer::singleShot(100, [this] { configureSurfacePowerDialog(0); });
     }
 
@@ -890,6 +980,94 @@ private:
         return true;
     }
 
+    bool verifyDeferredSelectionRedraw(QTreeView* tree, const QString& fieldUrl)
+    {
+        auto* view = m_main->findChild<GraphicView*>("widgetView3D");
+        auto* model = qobject_cast<SceneTreeModel*>(tree->model());
+        auto* selection = tree->selectionModel();
+        auto* graphics = m_main->getSceneKit()->m_graphicRoot;
+        auto* deleteAction = m_main->findChild<QAction*>("actionEditDelete");
+        if (!view || !model || !selection || !graphics || !deleteAction) {
+            fail("Selection redraw test controls missing"); return false;
+        }
+        const QModelIndex first = model->indexFromUrl(fieldUrl + "/H0");
+        const QModelIndex second = model->indexFromUrl(fieldUrl + "/H1");
+        if (!first.isValid() || !second.isValid()) {
+            fail("Selection redraw fixture rows missing"); return false;
+        }
+
+        SelectionRenderProbe probe(graphics);
+        // Positive control: the probe must actually see a render, and the
+        // explicit API must not be made asynchronous by this change.
+        view->render();
+        if (probe.traversals == 0) {
+            fail("Explicit render did not reach the GL traversal probe"); return false;
+        }
+        const int before = probe.traversals;
+        QElapsedTimer burst;
+        burst.start();
+        // Eight real model updates without pumping Qt events. All selection
+        // and guard changes must be committed before any deferred redraw.
+        for (int i = 0; i < 3; ++i) {
+            selection->select(first, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            if (selection->selectedRows(0).size() != 1 ||
+                graphics->getSelection()->getNumSelected() != 1 ||
+                !deleteAction->isEnabled()) {
+                fail("Single selection or edit guard was deferred with redraw"); return false;
+            }
+            selection->select(second, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            if (selection->selectedRows(0).size() != 2 ||
+                graphics->getSelection()->getNumSelected() != 2 ||
+                deleteAction->isEnabled()) {
+                fail("Multiple selection or edit guard was deferred with redraw"); return false;
+            }
+            if (i != 2) {
+                selection->clearSelection();
+                if (!selection->selectedRows(0).isEmpty() ||
+                    graphics->getSelection()->getNumSelected() != 0 ||
+                    deleteAction->isEnabled()) {
+                    fail("Deselection or edit guard was deferred with redraw"); return false;
+                }
+            }
+        }
+        const double burstMs = double(burst.nsecsElapsed()) / 1000000.0;
+        const int synchronousTraversals = probe.traversals - before;
+        m_data.insert("selection_burst_updates", 8);
+        m_data.insert("selection_burst_ms", burstMs);
+        m_data.insert("selection_burst_synchronous_gl_traversals", synchronousTraversals);
+        if (synchronousTraversals != 0) {
+            fail("Selection burst forced synchronous GL traversals"); return false;
+        }
+
+        // Let the real SoQt/Qt event loop deliver the redraw. Do not equate
+        // a GL traversal count with frame count: render passes can vary.
+        QElapsedTimer wait;
+        wait.start();
+        while (probe.traversals == before && wait.elapsed() < 10000 && !m_finished)
+            QTest::qWait(20);
+        if (m_finished) return false;
+        if (probe.traversals == before || probe.lastHighlightCount != 2) {
+            fail("Deferred redraw did not render the final highlighted selection"); return false;
+        }
+        m_data.insert("selection_deferred_gl_traversals", probe.traversals - before);
+        m_data.insert("selection_deferred_redraw_wait_ms", double(wait.elapsed()));
+
+        // With a redraw still requested after deselection, explicit render
+        // must immediately show the cleared selection (screenshot contract).
+        const int beforeClear = probe.traversals;
+        selection->clearSelection();
+        if (probe.traversals != beforeClear ||
+            graphics->getSelection()->getNumSelected() != 0) {
+            fail("Clearing selection forced synchronous render or left stale highlights"); return false;
+        }
+        view->render();
+        if (probe.traversals == beforeClear || probe.lastHighlightCount != 0) {
+            fail("Explicit render did not synchronously reflect deselection"); return false;
+        }
+        m_data.insert("selection_deferred_redraw_verified", true);
+        return true;
+    }
+
     bool verifyMultipleSelection(QTreeView* tree, QTableWidget* surfaces,
                                  QPushButton* addFront, QPushButton* addBack, QPushButton* removeAll)
     {
@@ -1145,7 +1323,7 @@ private:
         }
 
         auto* surfaces = required<QTableWidget>(dialog, "surfacePowerSurfaces");
-        auto* results = required<QTableWidget>(dialog, "surfacePowerResults");
+        auto* results = required<QTableView>(dialog, "surfacePowerResults");
         auto* rays = required<QLineEdit>(dialog, "surfacePowerRays");
         auto* seed = required<QLineEdit>(dialog, "surfacePowerSeed");
         auto* trackers = required<QCheckBox>(dialog, "surfacePowerTrackers");
@@ -1160,7 +1338,11 @@ private:
         auto* remove = required<QPushButton>(dialog, "surfacePowerRemoveSelected");
         auto* removeAll = required<QPushButton>(dialog, "surfacePowerRemoveAll");
         auto* openResults = required<QPushButton>(dialog, "surfacePowerOpenResults");
+        auto* copyResults = required<QPushButton>(dialog, "surfacePowerCopyResults");
+        auto* resetView = required<QPushButton>(dialog, "surfacePowerResetResults");
         auto* resultSummary = required<QLabel>(dialog, "surfacePowerResultSummary");
+        auto* resultFilter = required<QLineEdit>(dialog, "surfacePowerResultFilter");
+        auto* resultCount = required<QLabel>(dialog, "surfacePowerResultCount");
         auto* selectionCount = required<QLabel>(dialog, "surfacePowerSelectionCount");
         if (m_finished) { dialog->reject(); return; }
 
@@ -1205,8 +1387,12 @@ private:
             if (!verify3DControlClick("//Node/ISPAStress/Field")) {
                 dialog->reject(); return;
             }
+            largeCheckpoint("checking deferred selection redraw");
+            if (!verifyDeferredSelectionRedraw(symbolicTree, "//Node/ISPAStress/Field")) {
+                dialog->reject(); return;
+            }
             dialog->reject();
-            pass("Actual 3D selection, deselection and background mouse gestures");
+            pass("Actual 3D selection, deselection, background gestures and deferred redraw");
             return;
         }
         if (large) {
@@ -1334,18 +1520,19 @@ private:
         run->click();
         if (m_finished) { dialog->reject(); return; }
         const QString resultPath = newResultDirectory({});
-        if (results->rowCount() != 2 || resultPath.isEmpty() || !openResults->isEnabled()) {
+        if (results->model()->rowCount() != 2 || resultPath.isEmpty() || !openResults->isEnabled()) {
             fail("GUI did not deliver separate results and job: " + status->text()); dialog->reject(); return;
         }
         QJsonArray rows, exactRows;
-        for (int row = 0; row < results->rowCount(); ++row) {
+        for (int row = 0; row < results->model()->rowCount(); ++row) {
             QJsonArray cells, exactCells;
             for (int col = 0; col < 6; ++col) {
-                if (!results->item(row, col)) {
+                const QModelIndex cell = results->model()->index(row, col);
+                if (!cell.isValid() || !cell.data(Qt::DisplayRole).isValid()) {
                     fail("GUI result table is incomplete"); dialog->reject(); return;
                 }
-                cells.append(results->item(row, col)->text());
-                exactCells.append(results->item(row, col)->toolTip());
+                cells.append(cell.data(Qt::DisplayRole).toString());
+                exactCells.append(cell.data(Qt::ToolTipRole).toString());
             }
             rows.append(cells);
             exactRows.append(exactCells);
@@ -1358,12 +1545,156 @@ private:
         }
         const auto before = authoritative.readAll();
         authoritative.close();
+
+        // The real table must expose typed powers, while filtering affects
+        // only presentation and leaves the completed experiment intact.
+        const QJsonArray savedRows = QJsonDocument::fromJson(before).object()
+            .value("surfaces").toArray();
+        const QStringList fields{"incident_w", "absorbed_w", "reflected_w", "transmitted_w"};
+        if (savedRows.size() != 2 || resultCount->text() != "2 of 2 sides") {
+            fail("Missing ISPA result count"); dialog->reject(); return;
+        }
+        for (int row = 0; row < 2; ++row) {
+            for (int col = 0; col < fields.size(); ++col) {
+                const QVariant value = results->model()->index(row, col + 2)
+                    .data(SurfacePowerResultsModel::SortRole);
+                if (value.metaType().id() != QMetaType::Double || value.toDouble() != savedRows.at(row).toObject()
+                    .value(fields.at(col)).toDouble()) {
+                    fail("ISPA view does not retain exact numeric powers"); dialog->reject(); return;
+                }
+            }
+        }
+        if (copyResults->isEnabled() ||
+            !SurfacePowerPresentation::selectedRowsTsv(*results->selectionModel()).isEmpty()) {
+            fail("ISPA allows copying without selected result rows"); dialog->reject(); return;
+        }
+        QStringList headings;
+        for (int col = 0; col < results->model()->columnCount(); ++col)
+            headings.append(results->model()->headerData(col, Qt::Horizontal, Qt::DisplayRole).toString());
+        QStringList exactFront, exactBack;
+        for (const auto& cell : exactRows.at(0).toArray()) exactFront.append(cell.toString());
+        for (const auto& cell : exactRows.at(1).toArray()) exactBack.append(cell.toString());
+        const QString tsvHeader = headings.join('\t') + '\n';
+
+        resultFilter->setText("BACK");
+        if (results->model()->rowCount() != 1 || resultCount->text() != "1 of 2 sides" ||
+            results->model()->index(0, 1).data().toString() != "back" ||
+            surfaces->rowCount() != 2) {
+            fail("ISPA filter changed selection or did not match the back side"); dialog->reject(); return;
+        }
+        results->selectRow(0);
+        if (!copyResults->isEnabled() ||
+            SurfacePowerPresentation::selectedRowsTsv(*results->selectionModel()) !=
+                tsvHeader + exactBack.join('\t')) {
+            fail("ISPA filtered-row copy did not preserve the exact selected side"); dialog->reject(); return;
+        }
+        resultFilter->setText("no such surface");
+        if (results->model()->rowCount() != 0 || resultCount->text() != "0 of 2 sides" ||
+            copyResults->isEnabled() ||
+            !SurfacePowerPresentation::selectedRowsTsv(*results->selectionModel()).isEmpty()) {
+            fail("ISPA no-match filter did not report zero rows"); dialog->reject(); return;
+        }
+        resultFilter->clear();
+        results->sortByColumn(SurfacePowerResultsModel::Absorbed, Qt::AscendingOrder);
+        const double low = results->model()->index(0, SurfacePowerResultsModel::Absorbed)
+            .data(SurfacePowerResultsModel::SortRole).toDouble();
+        const double high = results->model()->index(1, SurfacePowerResultsModel::Absorbed)
+            .data(SurfacePowerResultsModel::SortRole).toDouble();
+        if (low > high || resultCount->text() != "2 of 2 sides" ||
+            !authoritative.open(QIODevice::ReadOnly) || authoritative.readAll() != before) {
+            fail("ISPA sort/filter changed the archived result or row count"); dialog->reject(); return;
+        }
+        authoritative.close();
+
+        // Copy multiple rows in visible order, independent of selection order.
+        // Test the production serializer without overwriting the user's clipboard.
+        results->sortByColumn(SurfacePowerResultsModel::Side, Qt::AscendingOrder);
+        results->selectionModel()->select(results->model()->index(1, 0),
+            QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        results->selectionModel()->select(results->model()->index(0, 0),
+            QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        if (!copyResults->isEnabled() ||
+            SurfacePowerPresentation::selectedRowsTsv(*results->selectionModel()) !=
+                tsvHeader + exactBack.join('\t') + '\n' + exactFront.join('\t') ||
+            SurfacePowerPresentation::tsvCell(QStringLiteral("a\tb\"c")) !=
+                QStringLiteral("\"a\tb\"\"c\"")) {
+            fail("ISPA multi-row TSV copy lost view order or precision"); dialog->reject(); return;
+        }
+        resultFilter->setText("back");
+        resetView->click();
+        if (!resultFilter->text().isEmpty() || resultCount->text() != "2 of 2 sides" ||
+            results->model()->index(0, 1).data().toString() != "front" ||
+            copyResults->isEnabled() || results->selectionModel()->hasSelection() ||
+            surfaces->rowCount() != 2 ||
+            !authoritative.open(QIODevice::ReadOnly) || authoritative.readAll() != before) {
+            fail("ISPA Reset view changed experiment state or did not restore original order");
+            dialog->reject(); return;
+        }
+        authoritative.close();
+        m_data.insert("result_copy_and_reset_view_verified", true);
+
+        if (m_mode == "interactive-surface-power") {
+            // Exercise the same presentation model at scale without tracing
+            // another scene. Values deliberately include rounded ties and
+            // differing digit counts to catch formatted-string sorting.
+            QJsonArray fixture;
+            for (int i = 0; i < 2048; ++i) {
+                const double watts = i == 0 ? 2.0 : i == 1 ? 10.0 :
+                    i == 2 ? 10.001 : i == 3 ? 10.002 : 1000.0 + i;
+                fixture.append(QJsonObject{
+                    {"surface_url", i == 0 ? QString("//Node/Test/[H0]") :
+                     QString("//Node/Test/H%1").arg(i)}, {"side", i % 2 ? "back" : "front"},
+                    {"incident_w", watts}, {"absorbed_w", watts},
+                    {"reflected_w", watts}, {"transmitted_w", watts}});
+            }
+            SurfacePowerResultsModel model;
+            SurfacePowerResultsProxy proxy;
+            proxy.setSourceModel(&model);
+            model.setResults(fixture);
+            for (int col = SurfacePowerResultsModel::Incident;
+                 col < SurfacePowerResultsModel::ColumnCount; ++col) {
+                proxy.sort(col, Qt::AscendingOrder);
+                if (proxy.rowCount() != 2048 ||
+                    proxy.index(0, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 2.0 ||
+                    proxy.index(1, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 10.0 ||
+                    proxy.index(2, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 10.001 ||
+                    proxy.index(3, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 10.002 ||
+                    proxy.index(2, col).data().toString() != proxy.index(3, col).data().toString()) {
+                    fail("ISPA numeric sort failed across 2048 presentation rows"); dialog->reject(); return;
+                }
+                proxy.sort(col, Qt::DescendingOrder);
+                if (proxy.index(0, col).data(SurfacePowerResultsModel::SortRole).toDouble() != 3047.0) {
+                    fail("ISPA descending numeric sort failed"); dialog->reject(); return;
+                }
+            }
+            proxy.setFilterFixedString("[h0]");
+            if (proxy.rowCount() != 1 || proxy.index(0, 0).data().toString() != "//Node/Test/[H0]") {
+                fail("ISPA filter did not treat the URL as literal text"); dialog->reject(); return;
+            }
+            proxy.setFilterFixedString("BACK");
+            if (proxy.rowCount() != 1024 || model.rowCount() != 2048 ||
+                model.index(0, 0).data().toString() != "//Node/Test/[H0]") {
+                fail("ISPA presentation filter changed scientific source rows"); dialog->reject(); return;
+            }
+            proxy.setFilterFixedString("");
+            proxy.sort(-1);
+            if (proxy.rowCount() != 2048 || proxy.index(0, 0).data().toString() != "//Node/Test/[H0]" ||
+                proxy.index(2047, 0).data().toString() != "//Node/Test/H2047") {
+                fail("ISPA source order could not be restored"); dialog->reject(); return;
+            }
+            m_data.insert("typed_result_model_2048_rows", true);
+        }
+        m_data.insert("result_filter_and_numeric_sort", true);
+        // Keep a filter active to verify a successful rerun resets the view.
+        resultFilter->setText("back");
         // Re-run the same experiment without entering a different folder.
         auto previous = resultDirectories();
         run->click();
         if (m_finished) { dialog->reject(); return; }
         const QString repeatPath = newResultDirectory(previous);
-        if (repeatPath.isEmpty() || repeatPath == resultPath || results->rowCount() != 2) {
+        if (repeatPath.isEmpty() || repeatPath == resultPath || results->model()->rowCount() != 2 ||
+            !resultFilter->text().isEmpty() || resultCount->text() != "2 of 2 sides" ||
+            results->model()->index(0, 1).data().toString() != "front") {
             fail("Repeated analysis did not create an independent results folder"); dialog->reject(); return;
         }
 
@@ -1391,15 +1722,16 @@ private:
         run->click();
         if (m_finished) { dialog->reject(); return; }
         const QString frontPath = newResultDirectory(previous);
-        if (results->rowCount() != 1 || frontPath.isEmpty()) {
+        if (results->model()->rowCount() != 1 || frontPath.isEmpty()) {
             fail("Changed selection did not produce a new one-sided result: " + status->text()); dialog->reject(); return;
         }
         const QJsonArray firstFront = rows.at(0).toArray();
         const QJsonArray firstFrontExact = exactRows.at(0).toArray();
         for (int col = 0; col < 6; ++col) {
-            if (!results->item(0, col) ||
-                results->item(0, col)->text() != firstFront.at(col).toString() ||
-                results->item(0, col)->toolTip() != firstFrontExact.at(col).toString()) {
+            const QModelIndex cell = results->model()->index(0, col);
+            if (!cell.isValid() ||
+                cell.data(Qt::DisplayRole).toString() != firstFront.at(col).toString() ||
+                cell.data(Qt::ToolTipRole).toString() != firstFrontExact.at(col).toString()) {
                 fail("Front-only rerun differs from first front result"); dialog->reject(); return;
             }
         }
@@ -1411,7 +1743,7 @@ private:
         }
         previous = resultDirectories();
         run->click();
-        if (resultDirectories() != previous || results->rowCount() != 1 ||
+        if (resultDirectories() != previous || results->model()->rowCount() != 1 ||
             !authoritative.open(QIODevice::ReadOnly) || authoritative.readAll() != before) {
             fail("Empty or changed selection damaged previous results"); dialog->reject(); return;
         }

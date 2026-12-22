@@ -643,6 +643,18 @@ def run_acceptance(args: argparse.Namespace) -> Path:
                     and picking_report.get("actual_3d_ctrl_click") is True
                     and picking_report.get("actual_3d_background_click") is True,
                     "Actual 3D mouse selection or background evidence missing")
+            require(picking_report.get("selection_deferred_redraw_verified") is True
+                    and picking_report.get("selection_burst_updates") == 8
+                    and picking_report.get("selection_burst_synchronous_gl_traversals") == 0
+                    and picking_report.get("selection_deferred_gl_traversals", 0) > 0,
+                    "Deferred selection redraw evidence missing or invalid")
+            summary["selection_redraw"] = {
+                "updates": picking_report["selection_burst_updates"],
+                "synchronous_gl_traversals": picking_report["selection_burst_synchronous_gl_traversals"],
+                "deferred_gl_traversals": picking_report["selection_deferred_gl_traversals"],
+                "burst_ms": picking_report["selection_burst_ms"],
+                "deferred_redraw_wait_ms": picking_report["selection_deferred_redraw_wait_ms"],
+            }
             summary["numerical"]["actual_3d_ctrl_click"] = "PASS"
             summary["numerical"]["actual_3d_background_click"] = "PASS"
             large_dir = root / "gui_large_selection"

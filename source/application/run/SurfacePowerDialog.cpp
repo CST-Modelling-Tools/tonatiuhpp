@@ -1,6 +1,9 @@
 #include "SurfacePowerDialog.h"
+#include "SurfacePowerResultsModel.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -22,6 +25,7 @@
 #include <QItemSelectionModel>
 #include <QSettings>
 #include <QTabWidget>
+#include <QTableView>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <QUrl>
@@ -38,21 +42,8 @@ namespace
 {
 constexpr auto resultsParentKey = "analysis/surfacePower/resultsParent";
 
-const QLocale& displayLocale()
-{
-    // An explicit decimal point and comma grouping, independently of the OS
-    // locale. Only presentation uses this locale; job/result files do not.
-    static const QLocale locale(QLocale::English, QLocale::UnitedStates);
-    return locale;
-}
-
-QString displayPower(double watts, int decimals = 2)
-{
-    const double threshold = decimals == 2 ? 0.01 : 0.0001;
-    if (watts > 0.0 && watts < threshold)
-        return QString::number(watts, 'e', 2);
-    return displayLocale().toString(watts, 'f', decimals);
-}
+using SurfacePowerPresentation::displayLocale;
+using SurfacePowerPresentation::displayPower;
 
 bool availableParent(const QString& path)
 {
@@ -232,11 +223,31 @@ SurfacePowerDialog::SurfacePowerDialog(MainWindow* window):
     m_resultSummary->setWordWrap(true);
     m_resultSummary->setTextInteractionFlags(Qt::TextSelectableByMouse);
     resultLayout->addWidget(m_resultSummary);
-    m_results = new QTableWidget(0, 6, results);
+    auto* filterRow = new QHBoxLayout;
+    m_resultFilter = new QLineEdit(results);
+    m_resultFilter->setObjectName("surfacePowerResultFilter");
+    m_resultFilter->setPlaceholderText(tr("Filter by surface URL or side"));
+    m_resultFilter->setAccessibleName(tr("Filter results by surface URL or side"));
+    m_resultFilter->setClearButtonEnabled(true);
+    m_resultCount = new QLabel(results);
+    m_resultCount->setObjectName("surfacePowerResultCount");
+    filterRow->addWidget(m_resultFilter, 1);
+    filterRow->addWidget(m_resultCount);
+    resultLayout->addLayout(filterRow);
+
+    m_results = new QTableView(results);
     m_results->setObjectName("surfacePowerResults");
-    m_results->setHorizontalHeaderLabels({tr("Surface URL"), tr("Side"), tr("Incident (W)"),
-        tr("Absorbed (W)"), tr("Reflected (W)"), tr("Transmitted (W)")});
+    m_resultModel = new SurfacePowerResultsModel(m_results);
+    m_resultProxy = new SurfacePowerResultsProxy(m_results);
+    m_resultProxy->setSourceModel(m_resultModel);
+    m_results->setModel(m_resultProxy);
+    m_results->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
+    m_results->setSortingEnabled(true);
+    connect(m_resultFilter, &QLineEdit::textChanged, this, &SurfacePowerDialog::updateResultFilter);
+    updateResultFilter();
     m_results->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_results->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_results->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_results->setWordWrap(false);
     m_results->setTextElideMode(Qt::ElideMiddle);
     // Keep a useful URL column even at compact dialog widths. Full URLs
@@ -254,6 +265,21 @@ SurfacePowerDialog::SurfacePowerDialog(MainWindow* window):
     m_openResults->setObjectName("surfacePowerOpenResults");
     m_openResults->setEnabled(false);
     resultActions->addWidget(m_openResults);
+    m_copyResults = new QPushButton(tr("Copy selected rows"), results);
+    m_copyResults->setObjectName("surfacePowerCopyResults");
+    m_copyResults->setToolTip(tr("Copy selected result rows and column headings as tab-separated text at full precision."));
+    resultActions->addWidget(m_copyResults);
+    auto* resetView = new QPushButton(tr("Reset view"), results);
+    resetView->setObjectName("surfacePowerResetResults");
+    resetView->setToolTip(tr("Clear the filter and restore the original result order."));
+    resultActions->addWidget(resetView);
+    connect(m_copyResults, &QPushButton::clicked, this, &SurfacePowerDialog::copySelectedResults);
+    connect(resetView, &QPushButton::clicked, this, &SurfacePowerDialog::resetResultView);
+    connect(m_results->selectionModel(), &QItemSelectionModel::selectionChanged,
+        this, &SurfacePowerDialog::updateCopyAvailability);
+    connect(m_resultProxy, &QAbstractItemModel::modelReset,
+        this, &SurfacePowerDialog::updateCopyAvailability);
+    updateCopyAvailability();
     resultActions->addStretch();
     resultLayout->addLayout(resultActions);
     connect(editSelection, &QPushButton::clicked, this, &SurfacePowerDialog::editSelection);
@@ -643,21 +669,11 @@ void SurfacePowerDialog::runAnalysis()
 void SurfacePowerDialog::showResults(const SurfacePowerFiles::Job& job, const RayTraceExecutorResult& result)
 {
     const auto json = SurfacePowerFiles::integratedSurfacePowerJson(result);
-    const auto rows = json.value("surfaces").toArray();
-    m_results->setRowCount(rows.size());
-    const QStringList fields{"incident_w", "absorbed_w", "reflected_w", "transmitted_w"};
-    for (int row = 0; row < rows.size(); ++row) {
-        const auto surface = rows.at(row).toObject();
-        m_results->setItem(row, 0, textItem(surface.value("surface_url").toString()));
-        m_results->setItem(row, 1, textItem(surface.value("side").toString()));
-        for (int col = 0; col < fields.size(); ++col) {
-            const double watts = surface.value(fields[col]).toDouble();
-            auto* item = textItem(displayPower(watts));
-            item->setToolTip(QString::number(watts, 'g', 17));
-            item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            m_results->setItem(row, col + 2, item);
-        }
-    }
+    // A successful new result starts in original result order with every row visible.
+    // The filter and sorting are purely presentation state.
+    resetResultView();
+    m_resultModel->setResults(json.value("surfaces").toArray());
+    updateResultFilter();
     m_resultSummary->setText(tr("Input power: %1 W; power per ray: %2 W")
         .arg(displayPower(result.inputPowerWatts()))
         .arg(displayPower(result.powerPerRay, 4)));
@@ -668,6 +684,36 @@ void SurfacePowerDialog::showResults(const SurfacePowerFiles::Job& job, const Ra
     m_lastResultDirectory = job.outputDirectory;
     m_openResults->setEnabled(true);
     m_tabs->setCurrentIndex(1);
+}
+
+void SurfacePowerDialog::updateResultFilter()
+{
+    m_resultProxy->setFilterFixedString(m_resultFilter->text().trimmed());
+    m_resultCount->setText(tr("%1 of %2 sides")
+        .arg(displayLocale().toString(m_resultProxy->rowCount()))
+        .arg(displayLocale().toString(m_resultModel->rowCount())));
+    updateCopyAvailability();
+}
+
+void SurfacePowerDialog::resetResultView()
+{
+    m_results->clearSelection();
+    m_resultFilter->clear();
+    m_results->sortByColumn(-1, Qt::AscendingOrder);
+    updateCopyAvailability();
+}
+
+void SurfacePowerDialog::updateCopyAvailability()
+{
+    if (m_copyResults)
+        m_copyResults->setEnabled(m_results->selectionModel()->hasSelection());
+}
+
+void SurfacePowerDialog::copySelectedResults()
+{
+    const QString text = SurfacePowerPresentation::selectedRowsTsv(*m_results->selectionModel());
+    if (!text.isEmpty())
+        QApplication::clipboard()->setText(text);
 }
 
 void SurfacePowerDialog::openResultsFolder()

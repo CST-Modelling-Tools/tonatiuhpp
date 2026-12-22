@@ -59,10 +59,7 @@ FluxAnalysis::FluxAnalysis(TSceneKit* sceneKit,
     m_photons(0),
     m_surfaceURL(""),
     m_tracedRays(0),
-    m_powerTotal(0.),
-    m_powerPhoton(0.),
-    m_photonsMax(0),
-    m_photonsError(0)
+    m_powerPhoton(0.)
 {
     InstanceNode* root = m_sceneModel ? m_sceneModel->getInstance(QModelIndex()) : nullptr;
     m_instanceLayout = root ? root->childAt(0) : nullptr;
@@ -102,7 +99,7 @@ bool FluxAnalysis::run(QString nodeURL, QString surfaceSide, ulong nRays, bool p
     m_surfaceURL = nodeURL;
     m_surfaceSide = surfaceSide;
 
-    m_binsPhotons.resize(uDivs, vDivs);
+    m_grid = FluxGridComputationResult{};
 
     if (!m_sceneKit) return false;
 
@@ -139,7 +136,6 @@ bool FluxAnalysis::run(QString nodeURL, QString surfaceSide, ulong nRays, bool p
         m_photons = new PhotonsBuffer(std::numeric_limits<int>::max(), initialPhotonCapacity);
         m_tracedRays = 0;
         m_powerPhoton = 0;
-        m_powerTotal = 0;
     }
 
     QVector<InstanceNode*> exportSuraceList;
@@ -232,16 +228,23 @@ bool FluxAnalysis::run(QString nodeURL, QString surfaceSide, ulong nRays, bool p
     double area = sunAperture->getArea();
     m_powerPhoton = area*irradiance/m_tracedRays;
 
-    return fillBins();
+    if (!fillBins(uDivs, vDivs)) {
+        clear();
+        return false;
+    }
+    return true;
 }
 
 /*
  * Update photon counts for a specific grid divisions
  */
-void FluxAnalysis::setBins(int rows, int cols)
+bool FluxAnalysis::setBins(int rows, int cols)
 {
-    m_binsPhotons.resize(rows, cols);
-    fillBins();
+    if (!fillBins(rows, cols)) {
+        clear();
+        return false;
+    }
+    return true;
 }
 
 /*
@@ -250,38 +253,14 @@ void FluxAnalysis::setBins(int rows, int cols)
 bool FluxAnalysis::write(QString fileName, bool withCoords, QString* error)
 {
     if (error) error->clear();
-    if (!m_photons || m_binsPhotons.rows() <= 0 || m_binsPhotons.cols() <= 0) {
-        if (error) *error = "Flux analysis has no completed photon grid.";
+    if (!m_photons || m_grid.binsFlux.isEmpty()) {
+        if (error) *error = "Flux analysis has no completed flux grid.";
         return false;
     }
-    const QModelIndex nodeIndex = m_sceneModel->indexFromUrl(m_surfaceURL);
-    InstanceNode* instanceNode = m_sceneModel->getInstance(nodeIndex);
-    if (!instanceNode) {
-        if (error) *error = "Flux analysis target surface is unavailable.";
-        return false;
-    }
-    vec3d sJ = instanceNode->getTransform().getScales();
-    TShapeKit* kit = (TShapeKit*) instanceNode->getNode();
-    ShapeRT* shape = kit ? (ShapeRT*) kit->shapeRT.getValue() : nullptr;
-    if (!shape) {
-        if (error) *error = "Flux analysis target shape is unavailable.";
-        return false;
-    }
-
-    // Preserve the legacy flux export normalizer exactly, including its
-    // projected-derivative area expression. Scientific formula review is
-    // separate from this fail-closed I/O increment.
-    const double uStep = m_box.size().x / m_binsPhotons.rows();
-    const double vStep = m_box.size().y / m_binsPhotons.cols();
-    double areaCell = dot(sJ, shape->getDerivativeU(0., 0.)) * uStep;
-    areaCell *= dot(sJ, shape->getDerivativeV(0., 0.)) * vStep;
-    if (!std::isfinite(areaCell) || areaCell == 0.) {
-        if (error) *error = "Flux analysis cell area is zero or non-finite.";
-        return false;
-    }
-    const double coeff = m_powerPhoton / areaCell;
-    return FluxAnalysisTsvWriter::write(fileName, m_binsPhotons, m_box,
-                                        coeff, withCoords, error);
+    // Serialize the same completed grid shown by the dialog. Do not query
+    // mutable scene geometry or reconstruct a different cell normalization.
+    return FluxAnalysisTsvWriter::write(fileName, m_grid.binsFlux, m_grid.box,
+                                        withCoords, error);
 }
 
 /*
@@ -294,7 +273,7 @@ void FluxAnalysis::clear()
     m_photons = 0;
     m_tracedRays = 0;
     m_powerPhoton = 0.;
-    m_powerTotal = 0.;
+    m_grid = FluxGridComputationResult{};
 }
 
 void FluxAnalysis::processEvents()
@@ -310,7 +289,7 @@ void FluxAnalysis::stop()
 /*
  * Update photon counts
  */
-bool FluxAnalysis::fillBins()
+bool FluxAnalysis::fillBins(int rows, int cols)
 {
     if (!m_photons || !m_sceneModel)
         return false;
@@ -320,20 +299,14 @@ bool FluxAnalysis::fillBins()
     FluxGridComputationResult result;
     QString error;
     if (!FluxGridComputation::calculate(m_photons->getPhotons(), instance,
-                                        m_surfaceSide, m_binsPhotons.rows(),
-                                        m_binsPhotons.cols(), m_powerPhoton,
+                                        m_surfaceSide, rows, cols, m_powerPhoton,
                                         &result, &error)) {
         qWarning().noquote() << "Flux grid computation failed:" << error;
         return false;
     }
 
-    // Preserve every public result used by FluxAnalysisDialog or exporters.
-    m_binsPhotons = std::move(result.binsPhotons);
-    m_binsFlux = std::move(result.binsFlux);
-    m_box = result.box;
-    m_photonsMax = result.photonsMax;
-    m_photonsMaxPos = result.photonsMaxPos;
-    m_photonsError = result.photonsError;
-    m_powerTotal = result.powerTotal;
+    // Publish the bins and their matching statistics together, only after
+    // successful computation. TSV export uses this same completed grid.
+    m_grid = std::move(result);
     return true;
 }

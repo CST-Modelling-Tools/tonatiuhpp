@@ -1,4 +1,5 @@
 #include "BenchmarkRunner.h"
+#include "core/PhaseTiming.h"
 
 #include <algorithm>
 #include <atomic>
@@ -584,6 +585,7 @@ private:
 
 bool writeResult(const QString& outputFileName, const QJsonObject& result, QString* errorMessage)
 {
+    TONATIUHPP_PHASE_SCOPE(phaseTiming, "benchmark_json_write");
     QFileInfo info(outputFileName);
     QDir dir;
     if (!dir.mkpath(info.absolutePath()))
@@ -601,6 +603,7 @@ bool writeResult(const QString& outputFileName, const QJsonObject& result, QStri
 
 bool writeFluxGridCsv(const QString& outputFileName, const Grid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
 {
+    TONATIUHPP_PHASE_SCOPE(phaseTiming, "benchmark_csv_write");
     const size_t expectedSize = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
     if (fluxGrid.size() != expectedSize)
         return fail(errorMessage, "Flux grid size does not match target_grid dimensions.");
@@ -635,6 +638,7 @@ bool writeFluxGridCsv(const QString& outputFileName, const Grid& grid, const std
 
 bool writeFluxGridBinary(const QString& outputFileName, const Grid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
 {
+    TONATIUHPP_PHASE_SCOPE(phaseTiming, "benchmark_binary_write");
     const size_t expectedSize = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
     if (fluxGrid.size() != expectedSize)
         return fail(errorMessage, "Flux grid size does not match target_grid dimensions.");
@@ -842,11 +846,13 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
     if (!std::isfinite(traceResult.powerPerRay) || traceResult.powerPerRay < 0.)
         return fail(errorMessage, "Benchmark trace produced invalid power-per-ray."), 1;
 
+    TONATIUHPP_PHASE_SCOPE(reduce, "benchmark_grid_reduce");
     BenchmarkAccumulator accumulator(config);
     for (const BenchmarkAccumulator& threadAccumulator : threadAccumulators)
         accumulator.merge(threadAccumulator);
 
     const BenchmarkMetrics metrics = accumulator.metrics(traceResult.powerPerRay);
+    TONATIUHPP_PHASE_END(reduce);
     if (!std::isfinite(metrics.totalPowerMw) ||
         !std::isfinite(metrics.minimumFluxMwM2) ||
         !std::isfinite(metrics.averageFluxMwM2) ||

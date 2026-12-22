@@ -31,6 +31,7 @@
         <file>images/map/worldMap.bmp</file>
         <file>images/map/worldMapGray.bmp</file>
         <file>images/run/runFluxAnalysis.png</file>
+        <file>images/run/runSurfacePower.png</file>
         <file>images/run/runRayTracing.png</file>
         <file>images/run/runScript.png</file>
         <file>images/scene/nodeAir.png</file>

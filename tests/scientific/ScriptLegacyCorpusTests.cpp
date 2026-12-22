@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <vector>
 
 #include <Inventor/nodes/SoGroup.h>
@@ -869,11 +870,11 @@ TEST(ScientificFluxAnalysisOutput, AtomicReplacementRetainsPriorBytesOnInvalidIn
     ASSERT_EQ(initial.write("old-artifact"), 12ll);
     initial.close();
 
-    Matrix2D<int> bins(2, 2);
+    Matrix2D<double> bins(2, 2);
     bins.fill(1);
     const Box2D box(vec2d(0., 0.), vec2d(2., 2.));
     QString error;
-    ASSERT_TRUE(FluxAnalysisTsvWriter::write(destination, bins, box, 1., false, &error))
+    ASSERT_TRUE(FluxAnalysisTsvWriter::write(destination, bins, box, false, &error))
         << error.toStdString();
     QFile before(destination);
     ASSERT_TRUE(before.open(QIODevice::ReadOnly));
@@ -881,9 +882,13 @@ TEST(ScientificFluxAnalysisOutput, AtomicReplacementRetainsPriorBytesOnInvalidIn
     EXPECT_EQ(accepted, QByteArray("1\t1\t\n1\t1\t\n"));
     before.close();
 
-    Matrix2D<int> empty;
-    EXPECT_FALSE(FluxAnalysisTsvWriter::write(destination, empty, box, 1., false, &error));
+    Matrix2D<double> empty;
+    EXPECT_FALSE(FluxAnalysisTsvWriter::write(destination, empty, box, false, &error));
     EXPECT_TRUE(error.contains("invalid cells"));
+    bins(0, 0) = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(FluxAnalysisTsvWriter::write(destination, bins, box, false, &error));
+    bins(0, 0) = -0.5;
+    EXPECT_FALSE(FluxAnalysisTsvWriter::write(destination, bins, box, true, &error));
     QFile after(destination);
     ASSERT_TRUE(after.open(QIODevice::ReadOnly));
     EXPECT_EQ(after.readAll(), accepted);
@@ -1096,22 +1101,22 @@ TEST(ScientificFluxAnalysisOutput, PreservesLegacyTsvLayoutWithAndWithoutCoordin
 {
     QTemporaryDir temp;
     ASSERT_TRUE(temp.isValid());
-    Matrix2D<int> bins(2, 2);
-    bins(0, 0) = 1;
-    bins(0, 1) = 2;
-    bins(1, 0) = 3;
-    bins(1, 1) = 4;
+    Matrix2D<double> bins(2, 2);
+    bins(0, 0) = 0.25;
+    bins(0, 1) = 0.5;
+    bins(1, 0) = 0.75;
+    bins(1, 1) = 1.;
     const Box2D box(vec2d(0., 0.), vec2d(2., 4.));
     QString error;
     const QString simple = temp.filePath("plain.txt");
-    ASSERT_TRUE(FluxAnalysisTsvWriter::write(simple, bins, box, 0.25, false, &error))
+    ASSERT_TRUE(FluxAnalysisTsvWriter::write(simple, bins, box, false, &error))
         << error.toStdString();
     QFile plain(simple);
     ASSERT_TRUE(plain.open(QIODevice::ReadOnly));
     EXPECT_EQ(plain.readAll(), QByteArray("0.25\t0.5\t\n0.75\t1\t\n"));
 
     const QString coords = temp.filePath("coords.txt");
-    ASSERT_TRUE(FluxAnalysisTsvWriter::write(coords, bins, box, 0.25, true, &error))
+    ASSERT_TRUE(FluxAnalysisTsvWriter::write(coords, bins, box, true, &error))
         << error.toStdString();
     QFile positioned(coords);
     ASSERT_TRUE(positioned.open(QIODevice::ReadOnly));
@@ -1127,13 +1132,13 @@ TEST(ScientificFluxAnalysisOutput, MissingOutputDirectoryRejectsWithoutCreatingF
 {
     QTemporaryDir temp;
     ASSERT_TRUE(temp.isValid());
-    Matrix2D<int> bins(2, 2);
+    Matrix2D<double> bins(2, 2);
     bins.fill(1);
     QString error;
     const QString destination = temp.filePath("nonexistent/flux.txt");
     EXPECT_FALSE(FluxAnalysisTsvWriter::write(
         destination, bins, Box2D(vec2d(0., 0.), vec2d(2., 2.)),
-        1., false, &error));
+        false, &error));
     EXPECT_TRUE(error.contains("Cannot open flux output")) << error.toStdString();
     EXPECT_FALSE(QFile::exists(destination));
 }
@@ -1143,11 +1148,11 @@ TEST(ScientificFluxAnalysisOutput, EmptyGridRejectsBeforeTouchingDisk)
     QTemporaryDir temp;
     ASSERT_TRUE(temp.isValid());
     QString error;
-    Matrix2D<int> empty;
+    Matrix2D<double> empty;
     const QString destination = temp.filePath("flux.txt");
     EXPECT_FALSE(FluxAnalysisTsvWriter::write(
         destination, empty, Box2D(vec2d(0., 0.), vec2d(2., 2.)),
-        1., true, &error));
+        true, &error));
     EXPECT_TRUE(error.contains("invalid cells")) << error.toStdString();
     EXPECT_FALSE(QFile::exists(destination));
 }

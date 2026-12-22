@@ -50,6 +50,7 @@ SunKit::SunKit()
 
     // temp
     m_transform = new SoTransform;
+    m_transform->ref();
     updateTransform();
     SbMatrix mr;
     mr.setRotate(m_transform->rotation.getValue());
@@ -58,6 +59,7 @@ SunKit::SunKit()
     m_transform->translation = res;
 
     m_imageMaterial = new SoMaterial;
+    m_imageMaterial->ref();
     m_imageMaterial->transparency = 0.75f;
 
     int sizeX = 10;
@@ -66,11 +68,20 @@ SunKit::SunKit()
     bitmap.fill(255);
 
     m_imageTexture = new SoTexture2;
+    m_imageTexture->ref();
     m_imageTexture->image.setValue(SbVec2s(sizeX, sizeY), 1, bitmap.data());
     m_imageTexture->model = SoTexture2::BLEND;
     m_imageTexture->blendColor.setValue(1.f, 1.f, 1.f);
 
     setName("Sun");
+}
+
+SunKit::~SunKit()
+{
+    // These are not node-kit parts; SunKit holds one Coin reference to each.
+    m_imageTexture->unref();
+    m_imageMaterial->unref();
+    m_transform->unref();
 }
 
 void SunKit::updateTransform()

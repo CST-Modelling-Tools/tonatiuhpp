@@ -1,4 +1,5 @@
 #pragma once
+#include "core/PhaseTiming.h"
 
 #include <cmath>
 #include <limits>
@@ -27,9 +28,17 @@ struct FluxGridComputationResult
     Matrix2D<double> binsFlux;
     Box2D box;
     int photonsMax = 0;
-    vec2i photonsMaxPos;
+    vec2i photonsMaxPos{0, 0};
     int photonsError = 0;
     double powerTotal = 0.;
+    // Statistics describing the very same numerical UV grid as binsFlux.
+    // Area is the sum of the existing faceted cell areas, not necessarily
+    // the exact analytical area or the clipped optical profile area.
+    double gridArea = 0.;
+    double minimumFlux = 0.;
+    double maximumFlux = 0.;
+    double averageFlux = 0.;
+    vec2i maximumFluxPos{0, 0};
 };
 
 namespace FluxGridComputation
@@ -49,6 +58,7 @@ inline bool calculate(const std::vector<Photon>& photons,
                       FluxGridComputationResult* output,
                       QString* error = nullptr)
 {
+    TONATIUHPP_PHASE_SCOPE(phaseTiming, "flux_grid_compute");
     if (error)
         error->clear();
     if (!output || !surface)
@@ -122,7 +132,10 @@ inline bool calculate(const std::vector<Photon>& photons,
     }
 
     result.powerTotal = photonsTotal * powerPhoton;
+    if (!std::isfinite(result.powerTotal))
+        return fail(error, "Flux grid total power is non-finite.");
     result.binsFlux.resize(rows, cols);
+    result.minimumFlux = std::numeric_limits<double>::infinity();
     const double uStep = boxSize.x / rows;
     const double vStep = boxSize.y / cols;
     for (int r = 0; r < rows; ++r) {
@@ -130,11 +143,27 @@ inline bool calculate(const std::vector<Photon>& photons,
             const double u0 = result.box.min().x + r * uStep;
             const double v0 = result.box.min().y + c * vStep;
             const double area = shape->findArea(u0, v0, u0 + uStep, v0 + vStep, toWorld);
-            if (!std::isfinite(area) || area == 0.)
-                return fail(error, "Flux grid cell area is zero or non-finite.");
-            result.binsFlux(r, c) = result.binsPhotons(r, c) * powerPhoton / area;
+            if (!std::isfinite(area) || area <= 0.)
+                return fail(error, "Flux grid cell area is not positive and finite.");
+            const double flux = result.binsPhotons(r, c) * powerPhoton / area;
+            if (!std::isfinite(flux))
+                return fail(error, "Flux grid cell value is non-finite.");
+            result.binsFlux(r, c) = flux;
+            result.gridArea += area;
+            if (flux < result.minimumFlux)
+                result.minimumFlux = flux;
+            // Keep the first row-major cell in a tie, including a zero grid.
+            if ((r == 0 && c == 0) || flux > result.maximumFlux) {
+                result.maximumFlux = flux;
+                result.maximumFluxPos = vec2i(r, c);
+            }
         }
     }
+    if (!std::isfinite(result.gridArea) || result.gridArea <= 0.)
+        return fail(error, "Flux grid total area is not positive and finite.");
+    result.averageFlux = result.powerTotal / result.gridArea;
+    if (!std::isfinite(result.averageFlux))
+        return fail(error, "Flux grid average is non-finite.");
     *output = std::move(result);
     return true;
 }

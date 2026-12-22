@@ -85,7 +85,7 @@ The optional scientific measurements are **separate C++ traces**:
 - `tn.FindInterception` returns **front-side intercepted power in W** using its
   current fixed default seed **0** (not the study case seed).
 - `tn.RunFluxAnalysis` uses the study case seed and produces the legacy
-  tab-separated grid in **W/m²**, with up to 200,000 rays and 1,000,000 cells.
+  tab-separated grid in **W/m²**, with up to 200,000 rays and 1,000,000 cells. From v0.1.8.30 the TSV values use the same per-cell normalization as the interactive GUI; numeric values and hashes may differ from historical exports.
   The requested `surface_side` can be front or back. The grid mean is a cell
   statistic, **not** total intercepted power.
 - The CLI execution trace uses the case's explicit rays/seed; its counters

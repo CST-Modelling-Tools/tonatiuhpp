@@ -10,13 +10,14 @@ endif()
 
 # Component build files already require 3.28; declare the real minimum here.
 cmake_minimum_required(VERSION 3.28)
-project(TonatiuhPP VERSION 0.1.8.29 LANGUAGES CXX)
+project(TonatiuhPP VERSION 0.1.8.30 LANGUAGES CXX)
 
 # Name of the main GUI target (used for install-time deployment; logical target name)
 set(MAIN_APP_TARGET "tonatiuhpp-gui")
 
 # Options
 option(TONATIUHPP_BUNDLE_RUNTIME "Bundle Qt/Coin runtime libs on install (Linux/Windows)" ON)
+option(TONATIUHPP_ENABLE_PHASE_TIMING "Enable diagnostic phase timings on stderr (profiling builds only)" OFF)
 set(TONATIUHPP_TEST_EXECUTABLE "" CACHE FILEPATH "Optional executable for installed-runtime headless CTest smoke tests; default is the build-tree target")
 
 include(CTest)

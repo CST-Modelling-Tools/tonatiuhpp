@@ -117,29 +117,13 @@ public:
                                              powerPerRay, &grid, &gridError))
             return fail(error, "flux grid could not be computed: " + gridError);
 
-        auto* kit = dynamic_cast<TShapeKit*>(target->getNode());
-        auto* shape = kit ? dynamic_cast<ShapeRT*>(kit->shapeRT.getValue()) : nullptr;
-        if (!shape)
-            return fail(error, "selected flux surface lost its shape.");
-        // Do not replace the legacy TSV normalization with the in-memory
-        // findArea() map here. Keep the accepted derivative-based file format
-        // until a separate scientifically reviewed M4 normalization change.
-        const vec3d scales = target->getTransform().getScales();
-        const double uStep = grid.box.size().x / grid.binsPhotons.rows();
-        const double vStep = grid.box.size().y / grid.binsPhotons.cols();
-        double areaCell = dot(scales, shape->getDerivativeU(0., 0.)) * uStep;
-        areaCell *= dot(scales, shape->getDerivativeV(0., 0.)) * vStep;
-        if (!std::isfinite(areaCell) || areaCell == 0.)
-            return fail(error, "legacy flux TSV cell area is zero or non-finite.");
-
         // Recheck after ray execution: do not silently replace an output
         // that appeared while a seeded no-overwrite trace was running.
         if (!request.replaceExistingOutput && QFileInfo(request.fileName).exists())
             return fail(error, QString("flux output '%1' already exists; refusing to overwrite it.")
                                    .arg(request.fileName));
         QString outputError;
-        if (!FluxAnalysisTsvWriter::write(request.fileName, grid.binsPhotons, grid.box,
-                                          powerPerRay / areaCell,
+        if (!FluxAnalysisTsvWriter::write(request.fileName, grid.binsFlux, grid.box,
                                           request.saveCoordinates, &outputError))
             return fail(error, outputError);
         return true;

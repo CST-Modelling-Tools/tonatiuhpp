@@ -3,7 +3,7 @@
 #include <QObject>
 #include <QString>
 #include <cstdint>
-#include "libraries/math/2D/Matrix2D.h"
+#include "core/FluxGridComputation.h"
 #include "libraries/math/2D/Box2D.h"
 #include "libraries/math/2D/vec2i.h"
 
@@ -22,18 +22,20 @@ public:
 
     QString getShapeType(QString nodeURL);
     bool run(QString nodeURL, QString surfaceSide, ulong nRays, bool increasePhotonMap, int uDivs, int vDivs, bool silent = false);
-    void setBins(int rows, int cols);
+    bool setBins(int rows, int cols);
     bool write(QString fileName, bool withCoords, QString* error = nullptr);
     void clear();
 
-    Matrix2D<int>& getBinsPhotons() {return m_binsPhotons;}
-    Matrix2D<double>& getBinsFlux() {return m_binsFlux;}
-    const Box2D& box() const {return m_box;}
-    int photonsMax() {return m_photonsMax;} // photons in bin with maximal photons
-    const vec2i& getPhotonMaxPos() const {return m_photonsMaxPos;} //  bin with maximal photons
-    int photonsError() {return m_photonsError;} //?
+    Matrix2D<int>& getBinsPhotons() {return m_grid.binsPhotons;}
+    Matrix2D<double>& getBinsFlux() {return m_grid.binsFlux;}
+    const Box2D& box() const {return m_grid.box;}
+    int photonsMax() {return m_grid.photonsMax;} // photons in bin with maximal photons
+    const vec2i& getPhotonMaxPos() const {return m_grid.photonsMaxPos;} //  bin with maximal photons
+    int photonsError() {return m_grid.photonsError;} //?
     double powerPhoton() {return m_powerPhoton;}
-    double powerTotal() {return m_powerTotal;}
+    double powerTotal() {return m_grid.powerTotal;}
+
+    const FluxGridComputationResult& grid() const {return m_grid;}
 
     PhotonsBuffer* getPhotonsBuffer() {return m_photons;}
 
@@ -45,7 +47,7 @@ private slots:
     void stop();
 
 private:
-    bool fillBins();
+    bool fillBins(int rows, int cols);
 
     TSceneKit* m_sceneKit;
     SceneTreeModel* m_sceneModel;
@@ -59,15 +61,6 @@ private:
     QString m_surfaceSide;
 
     ulong m_tracedRays;
-    double m_powerTotal; // photons * power
-    double m_powerPhoton;
-
-    Matrix2D<int> m_binsPhotons;
-    Matrix2D<double> m_binsFlux;
-
-    Box2D m_box;
-
-    int m_photonsMax; // maximal number of photons in a cell
-    vec2i m_photonsMaxPos; // indices of cell with maximal number of photons
-    int m_photonsError; // ?maximal number of photons in a cell for a reduced grid
+    double m_powerPhoton; // power per photon
+    FluxGridComputationResult m_grid;
 };

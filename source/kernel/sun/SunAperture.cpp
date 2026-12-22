@@ -102,10 +102,12 @@ void SunAperture::findTexture(int xPixels, int yPixels, QVector<QPair<TShapeKit*
     while (yWidth / yPixels < m_delta) yPixels--;
     double yStep = yWidth/yPixels;
 
-    QImage* image = new QImage(xPixels, yPixels, QImage::Format_Grayscale8);
-    image->fill(Qt::black);
+    // The painter is destroyed before its stack-owned paint device. Keep
+    // the same raster format, draw sequence and pixel sampling.
+    QImage image(xPixels, yPixels, QImage::Format_Grayscale8);
+    image.fill(Qt::black);
 
-    QPainter painter(image);
+    QPainter painter(&image);
 
     QBrush brush(Qt::white);
     painter.setBrush(brush);
@@ -151,10 +153,6 @@ void SunAperture::findTexture(int xPixels, int yPixels, QVector<QPair<TShapeKit*
         painter.drawPolygon(QPolygonF({qps[5], qps[1], qps[3], qps[7]})); // +z
     }
 
-    int** areaMatrix = new int*[yPixels];
-    for (int i = 0; i < yPixels; i++)
-        areaMatrix[i] = new int[xPixels];
-
     QVector<uchar> bmp;
     bmp.resize(xPixels*yPixels);
 
@@ -169,7 +167,7 @@ void SunAperture::findTexture(int xPixels, int yPixels, QVector<QPair<TShapeKit*
                 {
                     if (qi < 0 || qi >= xPixels) continue;
                     if (qj < 0 || qj >= yPixels) continue;
-                    v += image->pixel(qi, qj) == black ? 0 : 1;
+                    v += image.pixel(qi, qj) == black ? 0 : 1;
                 }
             bmp[i*yPixels + j] = v > 0 ? 255 : 0;
         }

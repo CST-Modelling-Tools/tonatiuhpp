@@ -210,6 +210,15 @@ void GraphicView::render()
     m_viewer->render();
 }
 
+void GraphicView::requestSelectionRedraw()
+{
+    // Use SoQt's own deferred redraw scheduling, shared with scene graph
+    // notifications. Do not queue paths or change auto-redraw policy.
+    // Explicit render() (scripts, screenshots and other callers) stays
+    // synchronous and is not routed through this selection path.
+    m_viewer->scheduleRedraw();
+}
+
 void GraphicView::syncSkyCamera()
 {
     if (!m_graphicRoot || !m_camera || !m_camera->camera())
