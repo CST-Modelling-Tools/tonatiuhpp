@@ -18,7 +18,7 @@ except ImportError:
     psutil = None
 
 
-def fixture(count, diagnostics=False):
+def fixture(count, diagnostics=False, surface="planar"):
     # Independent authored shapes with distinct occurrences and transforms.
     # This is a rendering workload, not an optical plant simulation.
     source = f"""var root = new NodeObject;
@@ -45,6 +45,13 @@ tn.Clear();
 tn.InsertScene(root);
 print('GRAPHICS BENCHMARK FIXTURE PASS');
 """
+    if surface == "parabolic":
+        source = source.replace("    shape.insertSurface('Planar');",
+            "    var optical = shape.insertSurface('Parabolic');\n"
+            "    optical.setParameter('fX', String(100 + i * 0.01));\n"
+            "    optical.setParameter('fY', String(100 + i * 0.01));")
+    elif surface != "planar":
+        raise ValueError(f"Unknown surface workload: {surface}")
     if not diagnostics:
         return source
     # Script-only coarse checkpoints. Distinct files preserve prior progress
@@ -137,10 +144,128 @@ def show_construction_progress(folder, seen):
             seen.add(name)
 
 
-def run_case(gui, scene, folder, count, shadows, frames, timeout, diagnostics=False):
+def summarize_render_diagnostics(report, shadows, frames):
+    modes = ["full_async", "full_sync", "away_sync"]
+    if shadows == "off":
+        modes += ["full_culling_sync", "away_culling_sync", "invisible_sync"]
+    sections = report.get("render_diagnostics")
+    if not isinstance(sections, list) or any(not isinstance(s, dict) for s in sections):
+        raise ValueError("Missing or invalid render diagnostic sections")
+    if [section.get("mode") for section in sections] != modes:
+        raise ValueError("Unexpected render diagnostic modes")
+    result = []
+    gl_identity = None
+    numeric = ("camera_ns", "render_ns", "action_ns", "pre_wait_ns", "post_wait_ns")
+    for section in sections:
+        mode = section["mode"]
+        if section.get("synchronized") is not (mode != "full_async"):
+            raise ValueError(f"Inconsistent synchronization: {mode}")
+        identity = tuple(section.get(k) for k in ("gl_vendor", "gl_renderer", "gl_version"))
+        if any(not isinstance(v, str) or not v.strip() for v in identity):
+            raise ValueError(f"Missing OpenGL identity: {mode}")
+        if gl_identity is not None and identity != gl_identity:
+            raise ValueError("OpenGL implementation changed across diagnostic modes")
+        gl_identity = identity
+        if type(section.get("draw_style")) is not int or type(section.get("selection_culling")) is not int:
+            raise ValueError(f"Missing visualization state: {mode}")
+        if (section["selection_culling"] != sections[0]["selection_culling"]) != ("culling" in mode):
+            raise ValueError(f"Unexpected selection culling state: {mode}")
+        if (section["draw_style"] != sections[0]["draw_style"]) != (mode == "invisible_sync"):
+            raise ValueError(f"Unexpected draw style: {mode}")
+        samples = section.get("samples")
+        if not isinstance(samples, list) or len(samples) != frames:
+            raise ValueError(f"Unexpected diagnostic sample count: {mode}")
+        outside = []
+        for sample in samples:
+            if not isinstance(sample, dict) or any(
+                type(sample.get(k)) not in (int, float) or
+                not math.isfinite(sample[k]) or sample[k] < 0 for k in numeric
+            ):
+                raise ValueError(f"Invalid render diagnostic times: {mode}")
+            if (type(sample.get("action_calls")) is not int or sample["action_calls"] < 1
+                    or sample["action_ns"] <= 0 or sample["render_ns"] <= 0):
+                raise ValueError(f"Missing actual GL action: {mode}")
+            if mode == "full_async" and (sample["pre_wait_ns"] or sample["post_wait_ns"]):
+                raise ValueError("Unexpected GPU synchronization in async sample")
+            rest = sample["render_ns"] - sum(sample[k] for k in
+                ("action_ns", "pre_wait_ns", "post_wait_ns"))
+            if rest < 0:
+                raise ValueError(f"GL action timings exceed render call: {mode}")
+            outside.append(rest / 1e6)
+        row = {"mode": mode, "frames": frames, "gl_vendor": identity[0],
+               "gl_renderer": identity[1], "gl_version": identity[2],
+               "selection_culling": section["selection_culling"], "draw_style": section["draw_style"]}
+        for key in numeric:
+            row["median_" + key.replace("_ns", "_ms")] = statistics.median(sample[key] for sample in samples) / 1e6
+        render_ms = sorted(sample["render_ns"] / 1e6 for sample in samples)
+        row["p95_render_ms"] = render_ms[math.ceil(0.95 * frames) - 1]
+        row["median_outside_action_ms"] = statistics.median(outside)
+        row["median_action_calls"] = statistics.median(sample["action_calls"] for sample in samples)
+        result.append(row)
+    return result
+
+
+def summarize_instancing_probe(report, count, frames, surface):
+    probe = report.get("instancing_probe")
+    if not isinstance(probe, dict) or report.get("coin_after_instancing_probe") is not True:
+        raise ValueError("Missing isolated instancing probe or subsequent Coin traversal")
+    row = {"status": probe.get("status"), "reason": probe.get("reason", ""),
+           "context_major": probe.get("context_major"), "context_minor": probe.get("context_minor"),
+           "context_profile": probe.get("context_profile"), "gl_vendor": probe.get("gl_vendor"),
+           "gl_renderer": probe.get("gl_renderer"), "gl_version": probe.get("gl_version"),
+           "width_px": report["viewport_width_px"], "height_px": report["viewport_height_px"],
+           "individual_draw_calls": None, "instanced_draw_calls": None,
+           "individual_median_ms": None, "instanced_median_ms": None,
+           "paired_median_speedup": None, "minimum_visible_pixels": None,
+           "max_different_pixels": None}
+    if row["status"] == "UNAVAILABLE":
+        if not isinstance(row["reason"], str) or not row["reason"]:
+            raise ValueError("Unavailable probe must explain capability failure")
+        return row
+    if (row["status"] != "PASS" or probe.get("mirror_count") != count
+            or probe.get("frames") != frames or probe.get("surface") != surface
+            or probe.get("individual_draw_calls") != count or probe.get("instanced_draw_calls") != 1
+            or probe.get("width_px") != row["width_px"] or probe.get("height_px") != row["height_px"]
+            or any(not isinstance(row[k], str) or not row[k] for k in
+                   ("gl_vendor", "gl_renderer", "gl_version"))
+            or type(row["context_major"]) is not int or type(row["context_minor"]) is not int
+            or (row["context_major"], row["context_minor"]) < (3, 3)):
+        raise ValueError("Invalid instancing probe identity or workload")
+    samples = probe.get("samples")
+    if not isinstance(samples, list) or len(samples) != frames:
+        raise ValueError("Invalid instancing sample inventory")
+    for i, sample in enumerate(samples):
+        if (not isinstance(sample, dict)
+                or any(type(sample.get(k)) not in (int, float) or
+                       not math.isfinite(sample[k]) or sample[k] <= 0
+                       for k in ("individual_ns", "instanced_ns"))
+                or type(sample.get("visible_pixels")) is not int
+                or not row["width_px"] * row["height_px"] // 100 <= sample["visible_pixels"] <= row["width_px"] * row["height_px"]
+                or type(sample.get("different_pixels")) is not int
+                or sample["different_pixels"] != 0
+                or sample.get("instanced_first") is not bool(i % 2)):
+            raise ValueError("Invalid probe timings, draw order or pixel equivalence")
+    row.update(individual_draw_calls=count, instanced_draw_calls=1,
+               individual_median_ms=statistics.median(s["individual_ns"] for s in samples)/1e6,
+               instanced_median_ms=statistics.median(s["instanced_ns"] for s in samples)/1e6,
+               paired_median_speedup=statistics.median(s["individual_ns"]/s["instanced_ns"] for s in samples),
+               minimum_visible_pixels=min(s["visible_pixels"] for s in samples),
+               max_different_pixels=0)
+    return row
+
+
+def write_csv(path, rows):
+    with path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def run_case(gui, scene, folder, count, shadows, frames, timeout,
+             diagnostics=False, surface="planar", render_diagnostics=False, instancing_probe=False):
     folder.mkdir()
     script = folder / "field.tnhpps"
-    script.write_text(fixture(count, diagnostics), encoding="utf-8")
+    script.write_text(fixture(count, diagnostics, surface), encoding="utf-8")
     settings = folder / "settings"
     settings.mkdir()
     report_path = folder / "native_report.json"
@@ -157,6 +282,11 @@ def run_case(gui, scene, folder, count, shadows, frames, timeout, diagnostics=Fa
                TONATIUHPP_GRAPHICS_SHADOWS=shadows)
     if diagnostics:
         env["TONATIUHPP_CONSTRUCTION_DIAGNOSTICS"] = "1"
+    if render_diagnostics:
+        env["TONATIUHPP_GRAPHICS_RENDER_DIAGNOSTICS"] = "1"
+    if instancing_probe:
+        env["TONATIUHPP_GRAPHICS_INSTANCING_PROBE"] = "1"
+        env["TONATIUHPP_GRAPHICS_PROBE_SURFACE"] = surface
     env["XDG_CONFIG_HOME"] = str(settings)
     if os.name == "nt":
         env["APPDATA"] = env["LOCALAPPDATA"] = str(settings)
@@ -206,6 +336,12 @@ def run_case(gui, scene, folder, count, shadows, frames, timeout, diagnostics=Fa
     row["peak_sampled_private_mib"] = max((s["private_mib"] for s in samples if s["private_mib"] is not None), default=None)
     row["memory_samples"] = len(samples)
     row["fixture_sha256"] = digest(script)
+    if render_diagnostics:
+        diagnostic_rows = summarize_render_diagnostics(report, shadows, frames)
+        write_csv(folder / "render-diagnostics.csv", diagnostic_rows)
+    if instancing_probe:
+        probe_row = summarize_instancing_probe(report, count, frames, surface)
+        write_csv(folder / "instancing-probe.csv", [probe_row])
     return row
 
 
@@ -219,7 +355,14 @@ def main():
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=1200, help="Seconds per process")
     parser.add_argument("--shadows", nargs="+", choices=["on", "off"], default=["on", "off"])
+    parser.add_argument("--surface", choices=["planar", "parabolic"], default="planar")
+    parser.add_argument("--render-diagnostics", action="store_true",
+                        help="Measure extra synchronized GL and visibility controls")
+    parser.add_argument("--instancing-probe", action="store_true",
+                        help="Additional isolated GL submission experiment; requires shadows off")
     args = parser.parse_args()
+    if args.instancing_probe and args.shadows != ["off"]:
+        parser.error("--instancing-probe requires --shadows off")
     if (any(n < 1 or n > 100000 for n in args.counts) or len(set(args.counts)) != len(args.counts)
             or len(set(args.shadows)) != len(args.shadows)
             or not 8 <= args.frames <= 1000 or args.repeats < 1 or args.timeout < 1):
@@ -241,12 +384,34 @@ def main():
                 writer = csv.DictWriter(file, fieldnames=list(meta["rows"][0]))
                 writer.writeheader()
                 writer.writerows(meta["rows"])
+    meta["surface"] = args.surface
+    meta["render_diagnostics"] = args.render_diagnostics
+    meta["instancing_probe"] = args.instancing_probe
     save()
+    all_diagnostics = []
+    all_instancing = []
     for count in args.counts:
         for repeat in range(1, args.repeats+1):
             order = args.shadows if repeat % 2 else args.shadows[::-1]
             for shadows in order:
-                row = run_case(gui, scene, root / f"{count}-{shadows}-{repeat}", count, shadows, args.frames, args.timeout)
+                folder = root / f"{count}-{shadows}-{repeat}"
+                row = run_case(gui, scene, folder, count, shadows, args.frames, args.timeout,
+                               surface=args.surface, render_diagnostics=args.render_diagnostics,
+                               instancing_probe=args.instancing_probe)
+                if args.render_diagnostics:
+                    native = json.loads((folder / "native_report.json").read_text(encoding="utf-8"))
+                    for diagnostic in summarize_render_diagnostics(native, shadows, args.frames):
+                        all_diagnostics.append({"mirror_count": count, "shadows": shadows,
+                                                "surface": args.surface, "repeat": repeat, **diagnostic})
+                    write_csv(root / "render-diagnostics.csv", all_diagnostics)
+                if args.instancing_probe:
+                    native = json.loads((folder / "native_report.json").read_text(encoding="utf-8"))
+                    probe = summarize_instancing_probe(native, count, args.frames, args.surface)
+                    all_instancing.append({"mirror_count": count, "surface": args.surface,
+                                           "repeat": repeat, **probe})
+                    write_csv(root / "instancing-probe.csv", all_instancing)
+                    print(f"  Isolated instancing: {probe['status']}; "
+                          f"paired speedup {probe['paired_median_speedup']}; {probe['reason']}", flush=True)
                 row["repeat"] = repeat
                 meta["rows"].append(row)
                 save()

@@ -78,6 +78,9 @@
 #ifdef TONATIUHPP_GUI_BENCHMARK
 #include <Inventor/SbViewportRegion.h>
 #include <Inventor/annex/FXViz/nodes/SoShadowGroup.h>
+#include <Inventor/nodes/SoDrawStyle.h>
+#include "view/GraphicsRenderDiagnostics.h"
+#include "GraphicsInstancingProbe.h"
 #endif
 
 #include "main/MainWindow.h"
@@ -689,10 +692,11 @@ private:
         const double radius = std::max(30., 8.*std::ceil(std::sqrt(double(count)))*1.5);
         // Full orbit, looking at the centre, fixed field-relative altitude
         // and lens. Same positions for both shadow cases and every revision.
-        const auto placeCamera = [&](int frame) {
+        const auto placeCamera = [&](int frame, bool away = false) {
             const double a = 2.*pi*frame/frames;
             kit->position.setValue(radius*std::sin(a), -radius*std::cos(a), .7*radius);
-            kit->rotation.setValue(-a*180./pi, -std::atan(.7)*180./pi);
+            kit->rotation.setValue((away ? 180. : 0.) - a*180./pi,
+                                   (away ? 1. : -1.)*std::atan(.7)*180./pi);
         };
         m_data.insert("mirror_count", count);
         m_data.insert("shadows", shadows);
@@ -766,6 +770,144 @@ private:
             }
         }
         m_data.insert("frame_ns", samples);
+        if (qEnvironmentVariableIntValue("TONATIUHPP_GRAPHICS_RENDER_DIAGNOSTICS") == 1) {
+            // These are additional diagnostic passes, not the ordinary
+            // benchmark samples. All changes are to the test presentation.
+            auto* selection = graphics->getSelection();
+            SoDrawStyle* drawStyle = nullptr;
+            for (int child = 0; child < shadowGroup->getNumChildren(); ++child) {
+                if (auto* style = dynamic_cast<SoDrawStyle*>(shadowGroup->getChild(child))) {
+                    drawStyle = style;
+                    break;
+                }
+            }
+            if (!selection || !drawStyle || drawStyle->style.getValue() != SoDrawStyle::FILLED) {
+                fail("Expected filled benchmark scene presentation"); return;
+            }
+            const int initialCulling = selection->renderCulling.getValue();
+            const int initialStyle = drawStyle->style.getValue();
+            const SbBool initialOverride = drawStyle->isOverride();
+            struct RestorePresentation {
+                SoSelection* selection;
+                SoDrawStyle* style;
+                int culling;
+                int draw;
+                SbBool overrideStyle;
+                ~RestorePresentation() {
+                    selection->renderCulling.setValue(culling);
+                    style->style.setValue(draw);
+                    style->setOverride(overrideStyle);
+                }
+            } restore{selection, drawStyle, initialCulling, initialStyle, initialOverride};
+
+            struct DiagnosticMode {
+                const char* name;
+                bool synchronize;
+                bool away;
+                bool culling;
+                bool invisible;
+            };
+            const DiagnosticMode modes[] = {
+                {"full_async", false, false, false, false},
+                {"full_sync", true, false, false, false},
+                {"away_sync", true, true, false, false},
+                {"full_culling_sync", true, false, true, false},
+                {"away_culling_sync", true, true, true, false},
+                {"invisible_sync", true, false, false, true}
+            };
+            QJsonArray diagnosticModes;
+            for (const auto& mode : modes) {
+                // Forcing selection culling or invisible geometry inside a
+                // shadow pass would change shadow casters. Test only off.
+                if (shadows == "on" && (mode.culling || mode.invisible))
+                    continue;
+                selection->renderCulling.setValue(mode.culling ? SoSeparator::ON : initialCulling);
+                drawStyle->style.setValue(mode.invisible ? SoDrawStyle::INVISIBLE : initialStyle);
+                drawStyle->setOverride(mode.invisible ? TRUE : initialOverride);
+                // Opposite direction at the same camera position for away cases.
+                m_data.insert("stage", QString("render diagnostic: %1").arg(mode.name));
+                writeReport();
+                for (int i = 0; i < 8; ++i) {
+                    placeCamera(i % frames, mode.away);
+                    view->render();
+                }
+                QJsonArray measured;
+                QString vendor, renderer, version;
+                for (int i = 0; i < frames; ++i) {
+                    clock.start();
+                    placeCamera(i, mode.away);
+                    const qint64 cameraNs = clock.nsecsElapsed();
+                    TonatiuhGraphicsDiagnostics::Sample sample;
+                    sample.synchronize = mode.synchronize;
+                    clock.start();
+                    {
+                        TonatiuhGraphicsDiagnostics::Capture capture(sample);
+                        view->render();
+                    }
+                    const qint64 renderNs = clock.nsecsElapsed();
+                    if (!sample.valid || sample.calls == 0 || sample.actionNs <= 0 ||
+                        sample.actionNs + sample.preWaitNs + sample.postWaitNs > renderNs) {
+                        fail(QString("Render diagnostic did not capture a valid GL action: %1").arg(mode.name));
+                        return;
+                    }
+                    if (i == 0) {
+                        vendor = sample.vendor;
+                        renderer = sample.renderer;
+                        version = sample.version;
+                    } else if (vendor != sample.vendor || renderer != sample.renderer ||
+                               version != sample.version) {
+                        fail("OpenGL implementation changed during diagnostic"); return;
+                    }
+                    measured.append(QJsonObject{
+                        {"camera_ns", double(cameraNs)},
+                        {"render_ns", double(renderNs)},
+                        {"action_ns", double(sample.actionNs)},
+                        {"pre_wait_ns", double(sample.preWaitNs)},
+                        {"post_wait_ns", double(sample.postWaitNs)},
+                        {"action_calls", int(sample.calls)}
+                    });
+                }
+                diagnosticModes.append(QJsonObject{
+                    {"mode", QString::fromLatin1(mode.name)},
+                    {"synchronized", mode.synchronize},
+                    {"selection_culling", selection->renderCulling.getValue()},
+                    {"draw_style", drawStyle->style.getValue()},
+                    {"gl_vendor", vendor}, {"gl_renderer", renderer}, {"gl_version", version},
+                    {"samples", measured}
+                });
+                m_data.insert("render_diagnostics", diagnosticModes);
+                writeReport();
+            }
+            placeCamera(0);
+        }
+        if (qEnvironmentVariableIntValue("TONATIUHPP_GRAPHICS_INSTANCING_PROBE") == 1) {
+            if (shadows != "off") {
+                fail("Instancing probe requires shadows off"); return;
+            }
+            const QString surface = qEnvironmentVariable("TONATIUHPP_GRAPHICS_PROBE_SURFACE");
+            if (surface != "planar" && surface != "parabolic") {
+                fail("Invalid instancing probe surface"); return;
+            }
+            m_data.insert("stage", "isolated OpenGL instancing probe");
+            writeReport();
+            const QJsonObject probe = TonatiuhInstancingProbe::run(
+                m_main->screen(), count, frames, pixels[0], pixels[1], surface == "parabolic");
+            m_data.insert("instancing_probe", probe);
+            writeReport();
+            if (probe.value("status").toString() == "FAIL") {
+                fail("Instancing probe failed: " + probe.value("reason").toString()); return;
+            }
+            // Verify that the original renderer still traverses after the probe,
+            // including the capability-unavailable path.
+            {
+                SelectionRenderProbe check(graphics);
+                view->render();
+                if (check.traversals == 0 || check.viewportPixels != pixels) {
+                    fail("Coin renderer unavailable after instancing probe"); return;
+                }
+            }
+            m_data.insert("coin_after_instancing_probe", true);
+        }
         pass("Measured native synchronous viewer orbit");
     }
 #endif
