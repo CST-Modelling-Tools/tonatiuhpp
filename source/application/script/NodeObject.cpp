@@ -1,4 +1,5 @@
 #include "NodeObject.h"
+#include "libraries/ConstructionTiming.h"
 
 #include <QJSEngine>
 
@@ -81,6 +82,7 @@ QJSValue NodeObject::getRoot()
 
 QJSValue NodeObject::createNode(const QString& name)
 {
+    TONATIUHPP_CONSTRUCTION_BATCH(timing, "script_create_node");
     if (!m_node || m_node->getTypeId() != TSeparatorKit::getClassTypeId())
         return QJSValue();
     auto* kit = new TSeparatorKit;
@@ -99,12 +101,18 @@ QJSValue NodeObject::createNode(const QString& name)
 
 QJSValue NodeObject::createShape()
 {
+    TONATIUHPP_CONSTRUCTION_BATCH(timing, "script_create_shape");
     if (!m_node || m_node->getTypeId() != TSeparatorKit::getClassTypeId())
         return QJSValue();
+    TONATIUHPP_CONSTRUCTION_BATCH(allocate, "script_shape_allocate");
     auto* kit = new TShapeKit;
+    TONATIUHPP_CONSTRUCTION_END(allocate);
+    TONATIUHPP_CONSTRUCTION_BATCH(attach, "script_shape_attach");
     auto* parent = static_cast<TSeparatorKit*>(m_node);
     auto* group = static_cast<SoGroup*>(parent->getPart("group", true));
     group->addChild(kit);
+    TONATIUHPP_CONSTRUCTION_END(attach);
+    TONATIUHPP_CONSTRUCTION_BATCH(wrap, "script_shape_wrap");
     return wrapNode(kit);
 }
 
@@ -176,21 +184,35 @@ void NodeObject::setPart(const QString& name, QJSValue node)
 
 QJSValue NodeObject::insertSurface(const QString& name)
 {
+    TONATIUHPP_CONSTRUCTION_BATCH(timing, "script_insert_surface");
     if (!m_node || m_node->getTypeId() != TShapeKit::getClassTypeId())
         return QJSValue(0);
+    TONATIUHPP_CONSTRUCTION_BATCH(lookup, "script_surface_services");
     const auto* services = ScriptSceneServices::forObject(this);
+    TONATIUHPP_CONSTRUCTION_END(lookup);
+    TONATIUHPP_CONSTRUCTION_BATCH(factory, "script_surface_factory");
     auto* shape = services ? dynamic_cast<ShapeRT*>(services->create(
         ScriptSceneServices::FactoryKind::Shape, name)) : nullptr;
+    TONATIUHPP_CONSTRUCTION_END(factory);
     if (!shape)
         return reportError(QString("NodeObject.insertSurface: unknown shape '%1'.").arg(name));
     auto* parent = static_cast<TShapeKit*>(m_node);
+    TONATIUHPP_CONSTRUCTION_BATCH(assignShape, "script_surface_assign_shape");
     parent->shapeRT = shape;
-    parent->profileRT = shape->getDefaultProfile();
+    TONATIUHPP_CONSTRUCTION_END(assignShape);
+    TONATIUHPP_CONSTRUCTION_BATCH(defaultProfile, "script_surface_default_profile");
+    auto* profile = shape->getDefaultProfile();
+    TONATIUHPP_CONSTRUCTION_END(defaultProfile);
+    TONATIUHPP_CONSTRUCTION_BATCH(assignProfile, "script_surface_assign_profile");
+    parent->profileRT = profile;
+    TONATIUHPP_CONSTRUCTION_END(assignProfile);
+    TONATIUHPP_CONSTRUCTION_BATCH(wrap, "script_surface_wrap");
     return wrapNode(shape);
 }
 
 QJSValue NodeObject::insertProfile(const QString& name)
 {
+    TONATIUHPP_CONSTRUCTION_BATCH(timing, "script_insert_profile");
     if (!m_node || m_node->getTypeId() != TShapeKit::getClassTypeId())
         return QJSValue(0);
     const auto* services = ScriptSceneServices::forObject(this);
@@ -204,6 +226,7 @@ QJSValue NodeObject::insertProfile(const QString& name)
 
 QJSValue NodeObject::insertMaterial(const QString& name)
 {
+    TONATIUHPP_CONSTRUCTION_BATCH(timing, "script_insert_material");
     if (!m_node || m_node->getTypeId() != TShapeKit::getClassTypeId())
         return QJSValue(0);
     const auto* services = ScriptSceneServices::forObject(this);
@@ -236,6 +259,7 @@ void NodeObject::setName(const QString& name)
 
 void NodeObject::setParameter(const QString& name, const QString& value)
 {
+    TONATIUHPP_CONSTRUCTION_BATCH(timing, "script_set_parameter");
     if (!m_node)
         return;
     SoNode* node = m_node;

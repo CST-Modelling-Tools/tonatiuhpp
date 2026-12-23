@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "libraries/ConstructionTiming.h"
 #include "script/ScriptPhotonExportConfig.h"
 #include "script/ScriptRunRequest.h"
 #include "ui_MainWindow.h"
@@ -1981,6 +1982,7 @@ void MainWindow::InsertScene(QJSValue v)
 
 bool MainWindow::insertScriptNode(SoNode* insertedNode)
 {
+    TONATIUHPP_CONSTRUCTION_SCOPE(timing, "gui_insert_script_node");
     if (!insertedNode || !m_modelScene) {
         emit Abort("InsertScene: script node or scene model is missing.");
         return false;
@@ -2001,7 +2003,9 @@ bool MainWindow::insertScriptNode(SoNode* insertedNode)
     }
     auto* cmd = new CmdInsertNode(insertedNode, index);
     cmd->setText("Insert Node from script");
+    TONATIUHPP_CONSTRUCTION_SCOPE(undoTiming, "gui_undo_insert_command");
     m_undoStack->push(cmd);
+    TONATIUHPP_CONSTRUCTION_END(undoTiming);
 
     UpdateLightSize();
     setDocumentModified(true);
@@ -3528,6 +3532,7 @@ void MainWindow::setDocumentModified(bool value)
  */
 void MainWindow::UpdateLightSize()
 {
+    TONATIUHPP_CONSTRUCTION_SCOPE(timing, "gui_light_preview_update");
     TSceneKit* sceneKit = m_document->getSceneKit();
     SunKit* sunKit = (SunKit*) sceneKit->getPart("world.sun", false);
     if (!sunKit) return;
@@ -3536,11 +3541,17 @@ void MainWindow::UpdateLightSize()
     // temporary tree so scene edits cannot leave these bounds stale.
     SceneInstanceTree sceneTree = SceneInstanceBuilder::build(sceneKit);
     if (!sceneTree.layoutRoot) return;
+    TONATIUHPP_CONSTRUCTION_SCOPE(boundsTiming, "gui_instance_bounds_update");
     sceneTree.layoutRoot->updateTree(Transform::Identity);
+    TONATIUHPP_CONSTRUCTION_END(boundsTiming);
     const Box3D& box = sceneTree.layoutRoot->getBox();
     if (!box.isValid()) return;
+    TONATIUHPP_CONSTRUCTION_SCOPE(sunTiming, "gui_sun_preview_box");
     sunKit->setBox(box);
+    TONATIUHPP_CONSTRUCTION_END(sunTiming);
+    TONATIUHPP_CONSTRUCTION_SCOPE(notifyTiming, "gui_light_model_notification");
     m_modelScene->UpdateSceneModel();
+    TONATIUHPP_CONSTRUCTION_END(notifyTiming);
 }
 #include <QMimeData>
 

@@ -146,7 +146,7 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pyyaml ninja "sphinx>=7,<9"
+          python -m pip install -r requirements-build.txt
 
       - name: Test external Python automation adapter
         if: ${{ steps.changes.outputs.docs_only != 'true' }}
@@ -347,7 +347,10 @@ jobs:
             third_party/_build
           # Cache validity follows dependency inputs, not routine CI YAML edits.
           key: deps-v2-qt6.6.3-${{ runner.os }}-${{ hashFiles(
+            'requirements-build.txt',
             'scripts/build_deps.py',
+            'scripts/dependency_sources.py',
+            'third_party/patches/**',
             'scripts/scrub_macos_agl_generated_links.py',
             'third_party/deps.yaml',
             'cmake/**',
@@ -414,8 +417,8 @@ jobs:
         if: ${{ steps.changes.outputs.docs_only != 'true' }}
         shell: bash
         run: |
-          expected=217
-          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=218; fi
+          expected=220
+          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=221; fi
           python scripts/ctest_inventory.py --build-dir build --config Release --expect-count "$expected" --require-sentinels --json-out build/ctest-inventory.json
           python -c "import json; from pathlib import Path; d=json.loads(Path('build/ctest-inventory.json').read_text(encoding='utf-8')); fast=[t for t in d['tests'] if 'fast' in t['labels']]; unit=[t for t in fast if 'unit' in t['labels']]; print('fast/unit:',len(fast),len(unit)); assert (len(fast),len(unit)) == (16,13)"
 
@@ -425,7 +428,7 @@ jobs:
         run: |
           ctest --test-dir build -C Release --output-on-failure --output-junit "${GITHUB_WORKSPACE}/build/ctest-results.xml"
 
-      # The standard inventory is 217 Linux/macOS or 218 Windows. Separately
+      # The standard inventory is 220 Linux/macOS or 221 Windows. Separately
       # enable six real display-backed GUI CTests (4 scientific, Undo/Redo
       # and window placement); the main inventory excludes these six.
       - name: Install native Linux GUI display dependencies

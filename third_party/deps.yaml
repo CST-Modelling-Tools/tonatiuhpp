@@ -76,9 +76,11 @@ deps:
   - name: Coin4TonatiuhPP
     kind: cmake
     repo: https://github.com/CST-Modelling-Tools/coin4tonatiuhpp.git
+    revision: f4322eaaa35819089bd4ad1b6d80221943daff6d
     cmake_options:
       - -DCOIN_BUILD_DOCUMENTATION=OFF
       - -DCOIN_BUILD_TESTS=OFF
+      - -DCOIN_TONATIUHPP_SENSOR_TIMING=OFF
     verify:
       header: include/Inventor/SoDB.h
       lib_name: Coin
@@ -92,7 +94,9 @@ deps:
   - name: SoQt
     kind: cmake
     repo: https://github.com/coin3d/soqt.git
-    tag: master
+    revision: cfc4fee34d003aa454aa55159828081fc7cbbe38
+    patches:
+      - patches/soqt-v1.6.4-sensor-notifications.patch
     cmake_options:
       - -DSOQT_BUILD_DOCUMENTATION=OFF
       - -DSOQT_BUILD_TESTS=OFF

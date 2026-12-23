@@ -17,6 +17,10 @@ set(MAIN_APP_TARGET "tonatiuhpp-gui")
 
 # Options
 option(TONATIUHPP_BUNDLE_RUNTIME "Bundle Qt/Coin runtime libs on install (Linux/Windows)" ON)
+option(TONATIUHPP_ENABLE_CONSTRUCTION_TIMING "Enable opt-in scene construction diagnostics" OFF)
+if(TONATIUHPP_ENABLE_CONSTRUCTION_TIMING)
+    add_compile_definitions(TONATIUHPP_CONSTRUCTION_TIMING=1)
+endif()
 option(TONATIUHPP_ENABLE_PHASE_TIMING "Enable diagnostic phase timings on stderr (profiling builds only)" OFF)
 set(TONATIUHPP_TEST_EXECUTABLE "" CACHE FILEPATH "Optional executable for installed-runtime headless CTest smoke tests; default is the build-tree target")
 

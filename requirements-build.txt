@@ -1,0 +1,3 @@
+PyYAML>=6
+ninja
+sphinx>=7,<9

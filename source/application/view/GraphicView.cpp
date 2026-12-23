@@ -55,6 +55,23 @@
 
 #include "GraphicRoot.h"
 #include "GraphicView.h"
+#ifdef TONATIUHPP_CONSTRUCTION_TIMING
+#include "GuiEventTiming.h"
+namespace {
+class DiagnosticExaminerViewer final : public SoQtExaminerViewer
+{
+public:
+    explicit DiagnosticExaminerViewer(QWidget* parent) : SoQtExaminerViewer(parent) {}
+protected:
+    void actualRedraw() override
+    {
+        TONATIUHPP_CONSTRUCTION_BATCH(redrawTiming, "gui_actual_redraw");
+        TonatiuhGuiEventTiming::RedrawSample sample;
+        SoQtExaminerViewer::actualRedraw();
+    }
+};
+}
+#endif
 #include "tree/SoPathVariant.h"
 #include "kernel/scene/TPerspectiveCamera.h"
 #include "KeyFilter.h"
@@ -90,7 +107,11 @@ GraphicView::GraphicView(QWidget* parent):
     QWidget* w = new QWidget;
     layout->addWidget(w);
 
+#ifdef TONATIUHPP_CONSTRUCTION_TIMING
+    m_viewer = new DiagnosticExaminerViewer(w);
+#else
     m_viewer = new SoQtExaminerViewer(w);
+#endif
     m_viewer->setAntialiasing(true, 1); // disable if slow
     m_viewer->setViewing(false); // viewing or editing
 

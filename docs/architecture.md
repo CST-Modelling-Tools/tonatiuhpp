@@ -1,5 +1,12 @@
 # Current Tonatiuh++ architecture
 
+## Optional graphical performance baseline (v0.1.8.31)
+
+The test-only native GUI driver can be extended at configure time with `TONATIUHPP_ENABLE_GUI_BENCHMARK=ON` (default OFF, requires `BUILD_TESTING=ON`). It measures a deterministic field through the ordinary authored scene, scene tree and actual SoQt viewer; it changes shadow activation only in its disposable benchmark process. Timing and fixture support are excluded from ordinary GUI binaries by preprocessing and never enter the scientific kernel or ray loops. See [graphics benchmark](graphics-benchmark.md) for scope and interpretation.
+
+
+Construction diagnostics add a separate OFF-by-default CMake option, `TONATIUHPP_ENABLE_CONSTRUCTION_TIMING`, spanning shared script/scene services, kernel geometry callbacks and GUI model insertion. Native timers are excluded at preprocessing when OFF; the profiling runner alone enables collection in its isolated subprocesses. No change to scientific scene ownership or rendering logic is intended.
+
 ## Purpose and entry points
 
 Tonatiuh++ provides interactive concentrated-solar-power ray tracing, scientific scene plugins, scripting, photon File export, and nonvisual automation. The current implementation shares its scientific engine among the graphical application and headless clients.

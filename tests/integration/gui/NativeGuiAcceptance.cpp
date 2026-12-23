@@ -75,6 +75,10 @@
 #include "view/GraphicRoot.h"
 #include "view/GraphicView.h"
 #include <QWidget>
+#ifdef TONATIUHPP_GUI_BENCHMARK
+#include <Inventor/SbViewportRegion.h>
+#include <Inventor/annex/FXViz/nodes/SoShadowGroup.h>
+#endif
 
 #include "main/MainWindow.h"
 #include "libraries/QCustomPlot/qcustomplot.h"
@@ -106,6 +110,9 @@ public:
 
     int traversals = 0;
     int lastHighlightCount = -1;
+#ifdef TONATIUHPP_GUI_BENCHMARK
+    SbVec2s viewportPixels = SbVec2s(0, 0);
+#endif
 
 private:
     static void observe(void* data, SoAction* action)
@@ -118,6 +125,10 @@ private:
         auto* probe = static_cast<SelectionRenderProbe*>(data);
         ++probe->traversals;
         probe->lastHighlightCount = probe->m_selection->getNumSelected();
+#ifdef TONATIUHPP_GUI_BENCHMARK
+        probe->viewportPixels = static_cast<SoGLRenderAction*>(action)
+            ->getViewportRegion().getViewportSizePixels();
+#endif
     }
 
     SoSeparator* m_root;
@@ -152,8 +163,13 @@ public:
         if (m_mode == "surface-power-large-selection")
             watchdogMs = 585000; // 15 s before the Python process deadline.
 #endif
+#ifdef TONATIUHPP_GUI_BENCHMARK
+        // The external runner enforces the configurable process timeout,
+        // including synchronous scene creation and GL rendering.
+        if (m_mode == "graphics-benchmark") watchdogMs = 0;
+#endif
         m_data.insert("watchdog_ms", watchdogMs);
-        QTimer::singleShot(watchdogMs, [this] {
+        if (watchdogMs > 0) QTimer::singleShot(watchdogMs, [this] {
             if (!m_finished) fail("Timed out while exercising real GUI widgets");
         });
         if (!m_main || !m_main->isVisible()) {
@@ -173,6 +189,14 @@ public:
             return;
         }
         m_data.insert("isolated_settings_verified", true);
+#ifdef TONATIUHPP_GUI_BENCHMARK
+        if (m_mode == "graphics-benchmark") {
+            m_main->showNormal();
+            m_main->resize(1200, 700);
+            QTimer::singleShot(250, [this] { runEditorScript(); });
+            return;
+        }
+#endif
         if (m_mode == "window-placement") {
             verifyWindowPlacement();
         } else if (m_mode == "interactive-file") {
@@ -557,8 +581,30 @@ private:
         QAction* run = editor->findChild<QAction*>("actionRunScript");
         if (!run) { fail("Actual GUI Script Editor Run action missing"); return; }
         largeCheckpoint("executing actual Script Editor fixture");
+#ifdef TONATIUHPP_GUI_BENCHMARK
+        QElapsedTimer construction;
+        if (m_mode == "graphics-benchmark") {
+            m_data.insert("stage", "constructing scripted field");
+            writeReport();
+            construction.start();
+        }
+#endif
         run->trigger(); // ScriptWindow::runScript(), not headless evaluation.
         if (m_finished) return;
+#ifdef TONATIUHPP_GUI_BENCHMARK
+        if (m_mode == "graphics-benchmark") {
+            m_data.insert("script_execution_ns", construction.nsecsElapsed());
+            const auto* log = editor->findChild<QPlainTextEdit*>("logWidget");
+            if (!log || !log->toPlainText().contains("GRAPHICS BENCHMARK FIXTURE PASS")) {
+                fail("Graphics benchmark script did not complete"); return;
+            }
+            editor->close();
+            m_main->raise();
+            m_main->activateWindow();
+            QTimer::singleShot(250, [this] { runGraphicsBenchmark(); });
+            return;
+        }
+#endif
         if (m_mode == "scene-undo-redo") {
             editor->close();
             QJsonObject regression;
@@ -604,6 +650,125 @@ private:
             if (after) QTimer::singleShot(0, [after] { after(); });
         }
     }
+
+#ifdef TONATIUHPP_GUI_BENCHMARK
+    void runGraphicsBenchmark()
+    {
+        bool countOk = false, framesOk = false;
+        const int count = qEnvironmentVariableIntValue("TONATIUHPP_GRAPHICS_COUNT", &countOk);
+        const int frames = qEnvironmentVariableIntValue("TONATIUHPP_GRAPHICS_FRAMES", &framesOk);
+        const QString shadows = qEnvironmentVariable("TONATIUHPP_GRAPHICS_SHADOWS");
+        auto* view = m_main->findChild<GraphicView*>("widgetView3D");
+        auto* tree = m_main->findChild<QTreeView*>("sceneView");
+        auto* model = tree ? qobject_cast<SceneTreeModel*>(tree->model()) : nullptr;
+        auto* graphics = m_main->getSceneKit()->m_graphicRoot;
+        if (!countOk || count < 1 || count > 100000 || !framesOk || frames < 8 ||
+            frames > 1000 || (shadows != "on" && shadows != "off") ||
+            !view || !model || !graphics || !graphics->getCameraKit()) {
+            fail("Invalid graphics benchmark configuration"); return;
+        }
+        const QModelIndex field = model->indexFromUrl("//Node/GraphicsBenchmark/Field");
+        if (!field.isValid() || model->rowCount(field) != count ||
+            !model->indexFromUrl("//Node/GraphicsBenchmark/Field/H0/Shape").isValid() ||
+            !model->indexFromUrl(QString("//Node/GraphicsBenchmark/Field/H%1/Shape").arg(count-1)).isValid()) {
+            fail("Graphics benchmark scene occurrence verification failed"); return;
+        }
+        SoSearchAction search;
+        search.setType(SoShadowGroup::getClassTypeId());
+        search.setInterest(SoSearchAction::FIRST);
+        search.apply(graphics->getRoot());
+        if (!search.getPath()) {
+            fail("Graphics benchmark shadow group missing"); return;
+        }
+        auto* shadowGroup = static_cast<SoShadowGroup*>(search.getPath()->getTail());
+        shadowGroup->isActive = shadows == "on";
+        auto* kit = graphics->getCameraKit();
+        kit->perspective = TRUE;
+        kit->angle = 45.;
+        const double pi = std::acos(-1.);
+        const double radius = std::max(30., 8.*std::ceil(std::sqrt(double(count)))*1.5);
+        // Full orbit, looking at the centre, fixed field-relative altitude
+        // and lens. Same positions for both shadow cases and every revision.
+        const auto placeCamera = [&](int frame) {
+            const double a = 2.*pi*frame/frames;
+            kit->position.setValue(radius*std::sin(a), -radius*std::cos(a), .7*radius);
+            kit->rotation.setValue(-a*180./pi, -std::atan(.7)*180./pi);
+        };
+        m_data.insert("mirror_count", count);
+        m_data.insert("shadows", shadows);
+        m_data.insert("shadow_group_active", bool(shadowGroup->isActive.getValue()));
+        m_data.insert("frames", frames);
+        m_data.insert("orbit_radius_m", radius);
+        m_data.insert("stage", "first explicit frame");
+        writeReport();
+        placeCamera(0);
+        QElapsedTimer clock;
+        clock.start();
+        view->render();
+        m_data.insert("first_explicit_frame_ns", clock.nsecsElapsed());
+        // Untimed traversal check. Do not retain the cache-invalidating
+        // acceptance probe while timing, and warm the real caches afterward.
+        SbVec2s pixels(0, 0);
+        {
+            SelectionRenderProbe probe(graphics);
+            view->render();
+            if (probe.traversals == 0) {
+                fail("Graphics benchmark did not reach actual GL traversal"); return;
+            }
+            pixels = probe.viewportPixels;
+        }
+        // GraphicView::getViewportRegion() currently returns a default
+        // region. Read the actual render action instead, and independently
+        // record the dimensions of the Qt native rendering surface.
+        QObject* target = view->selectionInputTarget();
+        auto* window = qobject_cast<QWindow*>(target);
+        auto* widget = qobject_cast<QWidget*>(target);
+        const QSize logicalSize = window ? window->size() : (widget ? widget->size() : QSize());
+        const double dpr = window ? window->devicePixelRatio() :
+            (widget ? widget->devicePixelRatioF() : 1.);
+        m_data.insert("viewport_width_px", int(pixels[0]));
+        m_data.insert("viewport_height_px", int(pixels[1]));
+        m_data.insert("viewport_source", "SoGLRenderAction");
+        m_data.insert("native_surface_width_logical", logicalSize.width());
+        m_data.insert("native_surface_height_logical", logicalSize.height());
+        m_data.insert("device_pixel_ratio", dpr);
+        const auto dimensionsMatch = [&](double scale) {
+            return std::abs(pixels[0] - logicalSize.width()*scale) <= 4. &&
+                std::abs(pixels[1] - logicalSize.height()*scale) <= 4.;
+        };
+        if (pixels[0] < 320 || pixels[1] < 240 ||
+            (!dimensionsMatch(1.) && !dimensionsMatch(dpr))) {
+            fail("Graphics benchmark render viewport disagrees with native surface"); return;
+        }
+        m_data.insert("gl_traversal_verified", true);
+        m_data.insert("stage", "warming renderer");
+        writeReport();
+        for (int i = 0; i < 8; ++i) {
+            placeCamera(i % frames);
+            view->render();
+        }
+        m_data.insert("stage", "measuring orbit");
+        writeReport();
+        QJsonArray samples;
+        for (int i = 0; i < frames; ++i) {
+            clock.start();
+            placeCamera(i);
+            view->render();
+            const qint64 ns = clock.nsecsElapsed();
+            samples.append(double(ns));
+        }
+        // The second probe is also outside the timed interval.
+        {
+            SelectionRenderProbe probe(graphics);
+            view->render();
+            if (probe.traversals == 0 || probe.viewportPixels != pixels) {
+                fail("Graphics benchmark render viewport changed during orbit"); return;
+            }
+        }
+        m_data.insert("frame_ns", samples);
+        pass("Measured native synchronous viewer orbit");
+    }
+#endif
 
     void runFluxDialog()
     {

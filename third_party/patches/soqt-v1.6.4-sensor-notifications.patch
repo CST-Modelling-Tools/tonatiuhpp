@@ -1,0 +1,422 @@
+diff --git a/src/Inventor/Qt/SoQt.cpp b/src/Inventor/Qt/SoQt.cpp
+index c6719c8..b71ff3f 100644
+--- a/src/Inventor/Qt/SoQt.cpp
++++ b/src/Inventor/Qt/SoQt.cpp
+@@ -238 +237,0 @@
+-#include <Inventor/C/threads/thread.h>
+@@ -333,3 +332 @@ int SoQtP::DEBUG_LISTMODULES = ENVVAR_NOT_INITED;
+-// these two are used to make SoQt thread safe (changing a scene graph
+-// from a separate thread won't make Qt go haywire).
+-unsigned long SoQtP::original_thread;
++// Relay sensor-queue changes from non-GUI threads to the Qt owner thread.
+@@ -350,3 +347,2 @@ SoQtP::soqt_instance(void)
+-    // store the thread SoQt::init() is called from, and start a signal thread to
+-    // handle scene graph changes from other threads
+-    SoQtP::original_thread = cc_thread_id();
++    // The slot object already has the owning Qt thread affinity.
++    // Start the relay for scene graph changes from other threads.
+@@ -355 +351,2 @@ SoQtP::soqt_instance(void)
+-                     SoQtP::slotobj, SLOT(slot_sensorQueueChanged()));
++                     SoQtP::slotobj, SLOT(slot_queuedSensorQueueChanged()),
++                     Qt::QueuedConnection);
+@@ -548,2 +545,6 @@ SoGuiP::sensorQueueChanged(void *)
+-  if (SoQtP::signalthread->isRunning() && (cc_thread_id() != SoQtP::original_thread)) {
+-    SoQtP::signalthread->trigger();
++  // Coin thread IDs must not be sampled before SoDB::init(). Use the
++  // receiver affinity instead, including while the relay is starting.
++  SoQtP * receiver = SoQtP::slotobj;
++  if (!receiver) return;
++  if (QThread::currentThread() != receiver->thread()) {
++    if (SoQtP::signalthread) SoQtP::signalthread->trigger();
+@@ -552 +553,2 @@ SoGuiP::sensorQueueChanged(void *)
+-#endif // __COIN__ && SOQT_SIGNAL_THREAD_ACTIVE
++  receiver->slot_sensorQueueChanged();
++#else
+@@ -553,0 +556,14 @@ SoGuiP::sensorQueueChanged(void *)
++#endif // __COIN__ && SOQT_SIGNAL_THREAD_ACTIVE
++}
++
++void
++SoQtP::slot_queuedSensorQueueChanged(void)
++{
++#if defined(__COIN__) && defined(SOQT_SIGNAL_THREAD_ACTIVE)
++  // Acknowledge before inspecting the queues so a new worker change
++  // during dispatch can request another notification. GUI-thread calls
++  // take the direct path and never acknowledge a queued notification.
++  if (SoQtP::signalthread && SoQtP::signalthread->acknowledge()) {
++    this->slot_sensorQueueChanged();
++  }
++#endif
+@@ -598,0 +615,5 @@ SoQtP::slot_sensorQueueChanged(void)
++  // The Qt timer is single shot. A queue notification often describes a
++  // delay-sensor insertion or a timer behind the current head; neither
++  // changes the absolute deadline already armed in Qt. Do not restart
++  // that timer (or read the clock) unless the head deadline changes.
++  static SbTime armedDeadline = SbTime::zero();
+@@ -601,16 +622,10 @@ SoQtP::slot_sensorQueueChanged(void)
+-    SbTime interval = t - SbTime::getTimeOfDay();
+-    // Qt v2.1.1 (at least) on MSWindows will fail to trigger the
+-    // timer if the interval is < 0.0.
+-    //
+-    // We also want to avoid setting it to 0.0, as that has a special
+-    // semantic meaning: trigger only when the application is idle and
+-    // event queue is empty -- which is not what we want to do here.
+-    //
+-    // So we clamp it, to a small positive value:
+-    if (interval.getValue() <= 0.0) { interval.setValue(1.0/5000.0); }
+-
+-    if (SOQT_DEBUG && 0) { // debug
+-      SoDebugError::postInfo("SoQt::sensorQueueChanged",
+-                             "timersensor pending, interval %f",
+-                             interval.getValue());
+-    }
++    if (!SoQtP::timerqueuetimer->isActive() || t != armedDeadline) {
++      SbTime interval = t - SbTime::getTimeOfDay();
++      // Keep the existing minimum interval and Qt-version behavior.
++      if (interval.getValue() <= 0.0) { interval.setValue(1.0/5000.0); }
++
++      if (SOQT_DEBUG && 0) { // debug
++        SoDebugError::postInfo("SoQt::sensorQueueChanged",
++                               "timersensor pending, interval %f",
++                               interval.getValue());
++      }
+@@ -618,4 +633,2 @@ SoQtP::slot_sensorQueueChanged(void)
+-    // Change interval of timerqueuetimer when head node of the
+-    // timer-sensor queue of SoSensorManager changes.
+-    if (!SoQtP::timerqueuetimer->isActive())
+-      SoQtP::timerqueuetimer->start((int)interval.getMsecValue()
++      if (!SoQtP::timerqueuetimer->isActive()) {
++        SoQtP::timerqueuetimer->start((int)interval.getMsecValue()
+@@ -623 +636 @@ SoQtP::slot_sensorQueueChanged(void)
+-				    , true
++                                      , true
+@@ -625,2 +638,3 @@ SoQtP::slot_sensorQueueChanged(void)
+-	);
+-    else {
++        );
++      }
++      else {
+@@ -628 +642 @@ SoQtP::slot_sensorQueueChanged(void)
+-      SoQtP::timerqueuetimer->setInterval((int)interval.getMsecValue());
++        SoQtP::timerqueuetimer->setInterval((int)interval.getMsecValue());
+@@ -630 +644 @@ SoQtP::slot_sensorQueueChanged(void)
+-      SoQtP::timerqueuetimer->changeInterval((int)interval.getMsecValue());
++        SoQtP::timerqueuetimer->changeInterval((int)interval.getMsecValue());
+@@ -631,0 +646,2 @@ SoQtP::slot_sensorQueueChanged(void)
++      }
++      armedDeadline = t;
+@@ -883,0 +900,7 @@ SoQt::done(void)
++  // To avoid getting any further invokations of
++  // SoGuiP::sensorQueueChanged() (which would re-allocate the timers
++  // we destruct below). This could for instance happen when
++  // de-coupling the scenegraph camera, triggering a notification
++  // chain through the scenegraph.
++  SoDB::getSensorManager()->setChangedCallback(NULL, NULL);
++
+@@ -893,7 +915,0 @@ SoQt::done(void)
+-  // To avoid getting any further invokations of
+-  // SoGuiP::sensorQueueChanged() (which would re-allocate the timers
+-  // we destruct below). This could for instance happen when
+-  // de-coupling the scenegraph camera, triggering a notification
+-  // chain through the scenegraph.
+-  SoDB::getSensorManager()->setChangedCallback(NULL, NULL);
+-
+diff --git a/src/Inventor/Qt/SoQtP.h b/src/Inventor/Qt/SoQtP.h
+index 1f04eb4..5e5cdb6 100644
+--- a/src/Inventor/Qt/SoQtP.h
++++ b/src/Inventor/Qt/SoQtP.h
+@@ -84 +83,0 @@ public:
+-  static unsigned long original_thread;
+@@ -88,0 +88 @@ public slots:
++  void slot_queuedSensorQueueChanged(void);
+diff --git a/src/Inventor/Qt/SoQtSignalThread.cpp b/src/Inventor/Qt/SoQtSignalThread.cpp
+index 9c48b1b..4f5d558 100644
+--- a/src/Inventor/Qt/SoQtSignalThread.cpp
++++ b/src/Inventor/Qt/SoQtSignalThread.cpp
+@@ -37 +37 @@ SoQtSignalThread::SoQtSignalThread(void)
+-  : isstopped(false)
++  : isstopped(false), pending(false), requested(false)
+@@ -49 +48,0 @@ SoQtSignalThread::trigger(void)
+-  // lock first to make sure the QThread is actually waiting for a signal
+@@ -51 +50,6 @@ SoQtSignalThread::trigger(void)
+-  this->waitcond.wakeOne();
++  if (!this->isstopped && !this->pending) {
++    // Retain the request even if run() has not started waiting yet.
++    this->pending = true;
++    this->requested = true;
++    this->waitcond.wakeOne();
++  }
+@@ -55,0 +60,14 @@ SoQtSignalThread::trigger(void)
++bool
++SoQtSignalThread::acknowledge(void)
++{
++#ifdef SOQT_SIGNAL_THREAD_ACTIVE
++  this->mutex.lock();
++  const bool delivered = !this->isstopped && this->pending && !this->requested;
++  if (delivered) this->pending = false;
++  this->mutex.unlock();
++  return delivered;
++#else
++  return false;
++#endif
++}
++
+@@ -61,0 +80,2 @@ SoQtSignalThread::stopThread(void)
++  this->pending = false;
++  this->requested = false;
+@@ -74,4 +94,2 @@ SoQtSignalThread::run(void)
+-    // just wait, and trigger every time we receive a signal
+-    this->waitcond.wait(&this->mutex);
+-    if (!this->isstopped) {
+-      emit triggerSignal();
++    while (!this->isstopped && !this->requested) {
++      this->waitcond.wait(&this->mutex);
+@@ -78,0 +97,5 @@ SoQtSignalThread::run(void)
++    if (this->isstopped) break;
++    this->requested = false;
++    // The connection is explicitly queued. Keep pending set until the
++    // receiver acknowledges delivery, not merely until emission.
++    emit triggerSignal();
+diff --git a/src/Inventor/Qt/SoQtSignalThread.h b/src/Inventor/Qt/SoQtSignalThread.h
+index 9832504..da268cc 100644
+--- a/src/Inventor/Qt/SoQtSignalThread.h
++++ b/src/Inventor/Qt/SoQtSignalThread.h
+@@ -66,0 +67 @@ public:
++  bool acknowledge(void);
+@@ -78,0 +80,3 @@ private:
++  // Protected by mutex: pending spans request, emission and queued delivery.
++  bool pending;
++  bool requested;
+diff --git a/test-code/CMakeLists.txt b/test-code/CMakeLists.txt
+index f3d770a..1e729a3 100644
+--- a/test-code/CMakeLists.txt
++++ b/test-code/CMakeLists.txt
+@@ -30,0 +31,6 @@ target_link_libraries(thumbwheel SoQt)
++
++# Focused regression for the Qt6/Coin threaded sensor notification relay.
++if(Qt6_FOUND)
++  add_executable(tonatiuh_sensor_notification tonatiuh-sensor-notification.cpp)
++  target_link_libraries(tonatiuh_sensor_notification SoQt Coin::Coin ${SOQT_QT_TARGETS})
++endif()
+diff --git a/test-code/tonatiuh-sensor-notification.cpp b/test-code/tonatiuh-sensor-notification.cpp
+new file mode 100644
+index 0000000..1efd8be
+--- /dev/null
++++ b/test-code/tonatiuh-sensor-notification.cpp
+@@ -0,0 +1,216 @@
++#include <Inventor/Qt/SoQt.h>
++#include <Inventor/sensors/SoOneShotSensor.h>
++#include <Inventor/sensors/SoAlarmSensor.h>
++#include <Inventor/SbTime.h>
++
++#include <QApplication>
++#include <QElapsedTimer>
++#include <QEvent>
++#include <QEventLoop>
++#include <QThread>
++#include <QWidget>
++
++#include <cstdio>
++#include <cstring>
++#include <memory>
++#include <vector>
++
++class NotificationProbe : public QApplication {
++public:
++  NotificationProbe(int & argc, char ** argv)
++    : QApplication(argc, argv), metaCalls(0) {}
++
++  bool notify(QObject * receiver, QEvent * event) override
++  {
++    if (event->type() == QEvent::MetaCall &&
++        std::strcmp(receiver->metaObject()->className(), "SoQtP") == 0) {
++      ++metaCalls;
++    }
++    return QApplication::notify(receiver, event);
++  }
++
++  int metaCalls;
++};
++
++struct CallbackState {
++  int calls = 0;
++  bool wrongThread = false;
++};
++
++static void sensorCallback(void * data, SoSensor *)
++{
++  CallbackState * state = static_cast<CallbackState *>(data);
++  ++state->calls;
++  if (QThread::currentThread() != qApp->thread()) state->wrongThread = true;
++}
++
++typedef std::vector<std::unique_ptr<SoOneShotSensor> > Sensors;
++
++static void scheduleBurst(Sensors & sensors, bool cancelHalf)
++{
++  for (std::size_t i = 0; i < sensors.size(); ++i) {
++    sensors[i]->schedule();
++    if (cancelHalf && i % 2 == 0) sensors[i]->unschedule();
++  }
++}
++
++class WorkerBurst : public QThread {
++public:
++  WorkerBurst(Sensors & sensors, bool cancelHalf)
++    : sensors(sensors), cancelHalf(cancelHalf) {}
++
++  void run() override { scheduleBurst(sensors, cancelHalf); }
++
++private:
++  Sensors & sensors;
++  bool cancelHalf;
++};
++
++static void pumpFor(int milliseconds)
++{
++  QElapsedTimer timer;
++  timer.start();
++  do {
++    QCoreApplication::processEvents(QEventLoop::AllEvents);
++    QThread::msleep(1);
++  } while (timer.elapsed() < milliseconds);
++}
++
++static bool checkBurst(NotificationProbe & app, CallbackState & state,
++                       int expectedCallbacks, int expectedMetaCalls,
++                       const char * name)
++{
++  QElapsedTimer timer;
++  timer.start();
++  while (timer.elapsed() < 10000 &&
++         (state.calls < expectedCallbacks || app.metaCalls < expectedMetaCalls)) {
++    QCoreApplication::processEvents(QEventLoop::AllEvents);
++    QThread::msleep(1);
++  }
++  // Also drain redundant queued events: they are the regression of interest.
++  pumpFor(100);
++  const bool ok = state.calls == expectedCallbacks &&
++                  app.metaCalls == expectedMetaCalls && !state.wrongThread;
++  std::printf("%s: callbacks=%d expected=%d meta_calls=%d expected=%d %s\n",
++              name, state.calls, expectedCallbacks, app.metaCalls,
++              expectedMetaCalls, ok ? "PASS" : "FAIL");
++  return ok;
++}
++
++struct AlarmRecord {
++  std::vector<int> * order;
++  int id;
++};
++
++static void recordAlarm(void * data, SoSensor *)
++{
++  AlarmRecord * record = static_cast<AlarmRecord *>(data);
++  record->order->push_back(record->id);
++}
++
++static bool waitForAlarms(const std::vector<int> & order,
++                         const std::vector<int> & expected, const char * name)
++{
++  QElapsedTimer timer;
++  timer.start();
++  while (order.size() < expected.size() && timer.elapsed() < 5000) {
++    QCoreApplication::processEvents(QEventLoop::AllEvents);
++    QThread::msleep(1);
++  }
++  pumpFor(100);
++  const bool ok = order == expected;
++  std::printf("%s: callbacks=%zu %s\n", name, order.size(),
++              ok ? "PASS" : "FAIL");
++  return ok;
++}
++
++static bool checkAlarmDeadlines()
++{
++  std::vector<int> order;
++  AlarmRecord firstRecord = {&order, 1};
++  AlarmRecord secondRecord = {&order, 2};
++  SoAlarmSensor first(recordAlarm, &firstRecord);
++  SoAlarmSensor second(recordAlarm, &secondRecord);
++
++  // Later deadline first; an earlier insertion must rearm the Qt timer.
++  const SbTime now = SbTime::getTimeOfDay();
++  second.setTime(now + SbTime(0.35));
++  second.schedule();
++  first.setTime(now + SbTime(0.10));
++  first.schedule();
++  if (!waitForAlarms(order, std::vector<int>{1, 2},
++                     "Earlier deadline insertion")) return false;
++
++  // Cancelling the earliest alarm must preserve the later callback.
++  order.clear();
++  const SbTime next = SbTime::getTimeOfDay();
++  first.setTime(next + SbTime(0.10));
++  first.schedule();
++  second.setTime(next + SbTime(0.35));
++  second.schedule();
++  first.unschedule();
++  if (!waitForAlarms(order, std::vector<int>{2},
++                     "Earliest deadline cancellation")) return false;
++
++  // Stop an empty queue, then rearm at exactly the same absolute deadline.
++  order.clear();
++  first.setTime(SbTime::getTimeOfDay() + SbTime(0.15));
++  first.schedule();
++  first.unschedule();
++  first.schedule();
++  return waitForAlarms(order, std::vector<int>{1},
++                       "Restart after empty timer queue");
++}
++
++static bool runChecks(NotificationProbe & app)
++{
++  const int count = 4096;
++  CallbackState state;
++  Sensors sensors;
++  sensors.reserve(count);
++  for (int i = 0; i < count; ++i) {
++    std::unique_ptr<SoOneShotSensor> sensor(new SoOneShotSensor(sensorCallback, &state));
++    sensor->setPriority(100);
++    sensors.push_back(std::move(sensor));
++  }
++
++  pumpFor(100);
++  app.metaCalls = 0;
++  scheduleBurst(sensors, false);
++  if (!checkBurst(app, state, count, 0, "GUI-thread burst")) return false;
++
++  // No UI event pumping during construction; all producer changes precede
++  // dispatch. No simultaneous scene graph mutation by both threads.
++  WorkerBurst worker(sensors, false);
++  worker.start();
++  worker.wait();
++  if (!checkBurst(app, state, count * 2, 1, "Worker-thread burst")) return false;
++
++  WorkerBurst second(sensors, true);
++  second.start();
++  second.wait();
++  // A direct owner-thread change must not consume the pending worker signal.
++  sensors[0]->schedule();
++  if (!checkBurst(app, state, count * 2 + count / 2 + 1, 2,
++                  "Worker rearm, cancellation and GUI change")) return false;
++
++  // Timer sensors use the same queue-change callback but a different timer.
++  SoAlarmSensor alarm(sensorCallback, &state);
++  alarm.setTimeFromNow(SbTime(0.05));
++  alarm.schedule();
++  if (!checkBurst(app, state, count * 2 + count / 2 + 2, 2, "Alarm sensor")) return false;
++  return checkAlarmDeadlines();
++}
++
++int main(int argc, char ** argv)
++{
++  NotificationProbe app(argc, argv);
++  bool ok = false;
++  {
++    QWidget window;
++    SoQt::init(&window);
++    ok = runChecks(app);
++    SoQt::done();
++  }
++  return ok ? 0 : 1;
++}
