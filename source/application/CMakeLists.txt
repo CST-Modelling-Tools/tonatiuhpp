@@ -456,6 +456,10 @@ endforeach()
 # ----------------------------
 if(APPLE)
     add_executable(${ProjectName} MACOSX_BUNDLE ${SOURCES} ${HEADERS} ${FORMS} ${RESOURCES})
+elseif(WIN32)
+    # The desktop app must not allocate a console on Explorer launch.
+    # tonatiuhpp-cli remains a console executable.
+    add_executable(${ProjectName} WIN32 ${SOURCES} ${HEADERS} ${FORMS} ${RESOURCES})
 else()
     add_executable(${ProjectName} ${SOURCES} ${HEADERS} ${FORMS} ${RESOURCES})
 endif()
@@ -540,6 +544,13 @@ install(TARGETS ${ProjectName}
   ARCHIVE DESTINATION "${GLOBAL_INSTALL_BIN_DIR}"
 )
 
+# Explicit opt-in; production/release and ordinary test builds contain no
+# graphics benchmark code or frame timers.
+option(TONATIUHPP_ENABLE_GUI_BENCHMARK "Compile the native GUI graphics benchmark" OFF)
+if(TONATIUHPP_ENABLE_GUI_BENCHMARK AND NOT BUILD_TESTING)
+    message(FATAL_ERROR "TONATIUHPP_ENABLE_GUI_BENCHMARK requires BUILD_TESTING=ON")
+endif()
+
 # M5 native GUI acceptance: optional test-only Qt driver for REAL GUI dialogs.
 # It is excluded from production builds configured with BUILD_TESTING=OFF.
 # The helper is inert in other test builds without the explicit test env vars.
@@ -552,4 +563,7 @@ if(BUILD_TESTING)
         "${CMAKE_SOURCE_DIR}/../tests/integration/gui/NativeSceneUndoRegression.h")
     target_include_directories(tonatiuhpp-gui PRIVATE "${CMAKE_SOURCE_DIR}/../tests/integration/gui")
     target_compile_definitions(tonatiuhpp-gui PRIVATE TONATIUHPP_NATIVE_GUI_TEST)
+    if(TONATIUHPP_ENABLE_GUI_BENCHMARK)
+        target_compile_definitions(tonatiuhpp-gui PRIVATE TONATIUHPP_GUI_BENCHMARK)
+    endif()
 endif()

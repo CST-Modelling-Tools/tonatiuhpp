@@ -1,6 +1,8 @@
 #include "SkyNode3D.h"
 
 #include <cmath>
+#include <Inventor/actions/SoGLRenderAction.h>
+#include <Inventor/elements/SoCacheElement.h>
 
 #include <Inventor/SbColor.h>
 #include <Inventor/SbVec3f.h>
@@ -190,39 +192,57 @@ namespace
 
 void SkyNode3D::initClass()
 {
-    SO_NODE_INIT_CLASS(SkyNode3D, SoSeparator, "Separator");
+    SO_NODE_INIT_CLASS(SkyNode3D, SoNode, "Node");
 }
 
 SkyNode3D::SkyNode3D()
 {
     SO_NODE_CONSTRUCTOR(SkyNode3D);
 
-    m_skyTransform = new SoTransform;
-    addChild(m_skyTransform);
+    m_root = new SoSeparator;
+    m_root->ref();
+    m_root->renderCaching = SoSeparator::OFF;
+    m_root->renderCulling = SoSeparator::OFF;
+    m_camera = new SoPerspectiveCamera;
+    m_camera->position = SbVec3f(0., 0., 0.);
+    m_camera->nearDistance = 0.1f;
+    m_camera->farDistance = 1000.f;
+    m_camera->enableNotify(FALSE);
+    m_root->addChild(m_camera);
 
     SoDepthBuffer* depth = new SoDepthBuffer;
     depth->test = FALSE;
     depth->write = FALSE;
-    addChild(depth);
+    m_root->addChild(depth);
 
     SoLightModel* lightModel = new SoLightModel;
     lightModel->model = SoLightModel::BASE_COLOR;
-    addChild(lightModel);
+    m_root->addChild(lightModel);
 
-    addChild(makeSky());
-    addChild(makeLabels());
+    m_root->addChild(makeSky());
+    m_root->addChild(makeLabels());
 }
 
-SkyNode3D::~SkyNode3D() = default;
-
-void SkyNode3D::updateSkyCamera(SoPerspectiveCamera* camera)
+SkyNode3D::~SkyNode3D()
 {
-    if (!camera || !m_skyTransform)
-        return;
+    m_root->unref();
+}
 
-    // Keep the sky centered on the viewer so the dome remains an environment
-    // background instead of ordinary world geometry.
-    m_skyTransform->translation = camera->position.getValue();
+void SkyNode3D::updateSkyCamera(SoCamera* camera, double angleDegrees)
+{
+    if (!camera) return;
+    // An environment is an angular image, not a finite world object.
+    // Preserve heading and lens but not position or scene clipping.
+    m_camera->orientation = camera->orientation.getValue();
+    m_camera->heightAngle = angleDegrees*(M_PI/180.);
+}
+
+void SkyNode3D::GLRender(SoGLRenderAction* action)
+{
+    // Hidden children are intentionally traversed only for rendering.
+    // Prevent an enclosing cache from retaining an obsolete sky view.
+    SoCacheElement::invalidate(action->getState());
+    m_root->GLRender(action);
 }
 
 SoSeparator* SkyNode3D::makeSky()

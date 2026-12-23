@@ -18,8 +18,10 @@ This folder documents **the current codebase**, not the sequence of changes used
 
 ## Other maintained files
 
-- [v0.1.8.29 release notes](release-notes-v0.1.8.29.md) and [acceptance record](release-acceptance-v0.1.8.29.md) document the currently published stable release.
-- [v0.1.8.30 proposed release notes](release-notes-v0.1.8.30.md) and [candidate acceptance record](release-acceptance-v0.1.8.30.md) document the current candidate and outstanding release gates.
+- [v0.1.8.30 release notes](release-notes-v0.1.8.30.md) and [acceptance record](release-acceptance-v0.1.8.30.md) document the published stable release.
+- [v0.1.8.31 proposed release notes](release-notes-v0.1.8.31.md) and [candidate acceptance record](release-acceptance-v0.1.8.31.md) document the current candidate.
+- [Graphics benchmark](graphics-benchmark.md), [render diagnostics](render-diagnostics.md) and [instancing experiment](instancing-experiment.md) document optional development benchmarks.
+
 - `../PROJECT_STATUS.md` holds a concise snapshot of the current project state and outstanding work.
 - `../AGENT.md` contains persistent engineering and review rules.
 - The application help sources in `../help/` are separate from this developer documentation.

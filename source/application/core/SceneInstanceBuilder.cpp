@@ -1,4 +1,5 @@
 #include "SceneInstanceBuilder.h"
+#include "libraries/ConstructionTiming.h"
 
 #include <Inventor/nodes/SoGroup.h>
 
@@ -8,6 +9,7 @@
 
 SceneInstanceTree SceneInstanceBuilder::build(TSceneKit* scene)
 {
+    TONATIUHPP_CONSTRUCTION_SCOPE(timing, "instance_tree_build");
     SceneInstanceTree tree;
     if (!scene)
         return tree;

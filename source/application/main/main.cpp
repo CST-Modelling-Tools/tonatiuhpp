@@ -1,4 +1,8 @@
 #include <QApplication>
+#ifdef TONATIUHPP_CONSTRUCTION_TIMING
+#include <QEvent>
+#include "view/GuiEventTiming.h"
+#endif
 #include <QCoreApplication>
 #include <QStyleFactory>
 #include <QCommandLineParser>
@@ -51,6 +55,47 @@ QTextStream cerr(stderr);
 
 namespace
 {
+#ifdef TONATIUHPP_CONSTRUCTION_TIMING
+TonatiuhGuiEventTiming::Kind eventKind(QEvent::Type type)
+{
+    using Kind = TonatiuhGuiEventTiming::Kind;
+    switch (type) {
+    case QEvent::Paint: return Kind::Paint;
+    case QEvent::UpdateRequest:
+    case QEvent::UpdateLater: return Kind::Update;
+    case QEvent::Expose: return Kind::Expose;
+    case QEvent::Timer: return Kind::Timer;
+    case QEvent::DeferredDelete: return Kind::DeferredDelete;
+    case QEvent::MetaCall: return Kind::MetaCall;
+    case QEvent::LayoutRequest: return Kind::Layout;
+    case QEvent::Polish:
+    case QEvent::PolishRequest: return Kind::Polish;
+    case QEvent::Resize:
+    case QEvent::Move: return Kind::Geometry;
+    case QEvent::Show:
+    case QEvent::Hide: return Kind::Visibility;
+    case QEvent::ChildAdded:
+    case QEvent::ChildRemoved:
+    case QEvent::ChildPolished: return Kind::Child;
+    default: return Kind::Other;
+    }
+}
+
+class DiagnosticApplication final : public QApplication
+{
+public:
+    DiagnosticApplication(int& argc, char** argv) : QApplication(argc, argv) {}
+    bool notify(QObject* receiver, QEvent* event) override
+    {
+        if (!TonatiuhGuiEventTiming::active || !receiver || !event)
+            return QApplication::notify(receiver, event);
+        TonatiuhGuiEventTiming::EventSample sample(eventKind(event->type()),
+            static_cast<int>(event->type()), receiver->metaObject()->className());
+        return QApplication::notify(receiver, event);
+    }
+};
+#endif
+
 SoCamera* guiCameraForViewer(SoQtExaminerViewer* viewer)
 { return viewer->getCamera(); }
 const SbViewportRegion& guiViewportForViewer(SoQtExaminerViewer* viewer)
@@ -116,7 +161,11 @@ int main(int argc, char** argv)
     }
 
     // application
+#ifdef TONATIUHPP_CONSTRUCTION_TIMING
+    DiagnosticApplication app(argc, argv);
+#else
     QApplication app(argc, argv);
+#endif
 #ifdef TONATIUHPP_NATIVE_GUI_TEST
     // The automated native-GUI harness must not write to a maintainer's
     // real registry/preferences. All Tonatiuh/Cyprus settings constructors

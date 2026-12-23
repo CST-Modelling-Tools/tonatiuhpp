@@ -9,6 +9,10 @@
 #include <QTemporaryDir>
 #include <QStringList>
 
+#include <Inventor/SoDB.h>
+#include <Inventor/sensors/SoSensorManager.h>
+#include <Inventor/sensors/SoOneShotSensor.h>
+#include <Inventor/sensors/SoIdleSensor.h>
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
 #include <Inventor/nodes/SoGroup.h>
 #include <Inventor/nodes/SoMaterial.h>
@@ -2900,6 +2904,101 @@ TEST(ScientificFluxStatistics, CurvedScriptExportMatchesRecordedGrid)
     }
     EXPECT_NEAR(totalArea, grid.gridArea, 1e-12);
     EXPECT_NEAR(integratedPower, grid.powerTotal, 1e-10*grid.powerTotal);
+}
+
+namespace
+{
+struct DelayQueueProbe
+{
+    std::vector<int>* order;
+    int id;
+    bool rescheduleOnce = false;
+};
+
+void recordDelaySensor(void* data, SoSensor* sensor)
+{
+    auto* probe = static_cast<DelayQueueProbe*>(data);
+    probe->order->push_back(probe->id);
+    if (probe->rescheduleOnce) {
+        probe->rescheduleOnce = false;
+        sensor->schedule();
+    }
+}
+}
+
+TEST(ScientificCoinDelayQueue, PreservesPriorityFifoCancellationAndReprioritization)
+{
+    auto* manager = SoDB::getSensorManager();
+    std::vector<int> order;
+    DelayQueueProbe a{&order, 1}, b{&order, 2}, c{&order, 3};
+    DelayQueueProbe d{&order, 4}, e{&order, 5}, f{&order, 6};
+    SoOneShotSensor first(recordDelaySensor, &a);
+    SoOneShotSensor second(recordDelaySensor, &b);
+    SoOneShotSensor earlier(recordDelaySensor, &c);
+    SoOneShotSensor cancelled(recordDelaySensor, &d);
+    SoOneShotSensor changed(recordDelaySensor, &e);
+    SoOneShotSensor immediate(recordDelaySensor, &f);
+    first.setPriority(100);
+    second.setPriority(100);
+    earlier.setPriority(50);
+    cancelled.setPriority(100);
+    changed.setPriority(200);
+    immediate.setPriority(0);
+    first.schedule();
+    earlier.schedule();
+    cancelled.schedule();
+    second.schedule();
+    changed.schedule();
+    cancelled.unschedule();
+    changed.setPriority(100);
+    immediate.schedule();
+    manager->processDelayQueue(TRUE);
+    EXPECT_EQ(order, (std::vector<int>{6, 3, 1, 2, 5}));
+    EXPECT_FALSE(cancelled.isScheduled());
+}
+
+TEST(ScientificCoinDelayQueue, PreservesIdleAndReschedulingSemantics)
+{
+    auto* manager = SoDB::getSensorManager();
+    std::vector<int> order;
+    DelayQueueProbe a{&order, 1, true}, b{&order, 2};
+    SoOneShotSensor repeat(recordDelaySensor, &a);
+    SoIdleSensor idle(recordDelaySensor, &b);
+    repeat.setPriority(50);
+    idle.setPriority(100);
+    repeat.schedule();
+    idle.schedule();
+    manager->processDelayQueue(FALSE);
+    EXPECT_EQ(order, (std::vector<int>{1}));
+    EXPECT_TRUE(repeat.isScheduled());
+    EXPECT_TRUE(idle.isScheduled());
+    manager->processDelayQueue(TRUE);
+    EXPECT_EQ(order, (std::vector<int>{1, 1, 2}));
+    EXPECT_FALSE(repeat.isScheduled());
+    EXPECT_FALSE(idle.isScheduled());
+}
+
+TEST(ScientificCoinDelayQueue, PreservesLargeEqualPriorityQueue)
+{
+    auto* manager = SoDB::getSensorManager();
+    constexpr int count = 10000;
+    std::vector<int> order;
+    order.reserve(count);
+    std::vector<DelayQueueProbe> probes;
+    probes.reserve(count);
+    std::vector<std::unique_ptr<SoOneShotSensor>> sensors;
+    sensors.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        probes.push_back(DelayQueueProbe{&order, i});
+        auto sensor = std::make_unique<SoOneShotSensor>(recordDelaySensor, &probes.back());
+        sensor->setPriority(100);
+        sensor->schedule();
+        sensors.push_back(std::move(sensor));
+    }
+    manager->processDelayQueue(TRUE);
+    ASSERT_EQ(order.size(), static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i)
+        ASSERT_EQ(order[i], i);
 }
 
 int main(int argc, char** argv)

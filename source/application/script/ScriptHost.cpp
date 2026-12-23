@@ -1,4 +1,5 @@
 #include "ScriptHost.h"
+#include "libraries/ConstructionTiming.h"
 
 #include <utility>
 
@@ -29,6 +30,7 @@ QJSValue ScriptHost::evaluate(const QString& source, const QString& fileName, in
     if (!fileName.isEmpty() && !fileName.startsWith(QLatin1Char('<'))) {
         m_scriptDirectory = QFileInfo(fileName).absoluteDir().absolutePath();
     }
+    TONATIUHPP_CONSTRUCTION_SCOPE(timing, "js_evaluate");
     return m_engine.evaluate(source, fileName, firstLine);
 }
 

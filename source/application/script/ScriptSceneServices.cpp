@@ -1,4 +1,5 @@
 #include "ScriptSceneServices.h"
+#include "libraries/ConstructionTiming.h"
 
 #include <QJSEngine>
 #include <QJSValueIterator>
@@ -212,6 +213,7 @@ QJSValue ScriptSceneServices::getScene()
 
 QJSValue ScriptSceneServices::Clear()
 {
+    TONATIUHPP_CONSTRUCTION_SCOPE(timing, "script_clear_document");
     QString error;
     if (!m_clear || !m_clear(&error))
         return fail(error.isEmpty() ? "tn.Clear: scene document is unavailable." : error);
@@ -220,6 +222,7 @@ QJSValue ScriptSceneServices::Clear()
 
 QJSValue ScriptSceneServices::InsertScene(const QJSValue& value)
 {
+    TONATIUHPP_CONSTRUCTION_SCOPE(timing, "script_insert_document");
     auto* wrapper = qobject_cast<NodeObject*>(value.toQObject());
     if (!wrapper || !wrapper->getNode() || qjsEngine(wrapper) != qjsEngine(this))
         return fail("tn.InsertScene requires a NodeObject from this script host.");

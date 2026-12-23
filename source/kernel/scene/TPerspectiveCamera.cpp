@@ -2,6 +2,10 @@
 
 #include <Inventor/actions/SoRayPickAction.h>
 #include <Inventor/nodes/SoCamera.h>
+#include <Inventor/nodes/SoPerspectiveCamera.h>
+#include <Inventor/nodes/SoOrthographicCamera.h>
+#include <algorithm>
+#include <cmath>
 #include <Inventor/SbViewportRegion.h>
 #include <atomic>
 
@@ -33,10 +37,71 @@ TPerspectiveCamera::TPerspectiveCamera()
     m_rotation = vec3d(0., 0., 0.);
 }
 
-void TPerspectiveCamera::setCamera(SoPerspectiveCamera* camera)
+void TPerspectiveCamera::setCamera(SoCamera* camera)
 {
     m_camera = camera;
     updateTransform();
+}
+
+void TPerspectiveCamera::setPresentationBridge(void* context, ProjectionChanger projection,
+                                                 PresentationChanged changed)
+{
+    m_presentationContext = context;
+    m_projectionChanger = projection;
+    m_presentationChanged = changed;
+}
+
+bool TPerspectiveCamera::isPerspective() const
+{
+    return !m_camera || m_camera->isOfType(SoPerspectiveCamera::getClassTypeId());
+}
+
+double TPerspectiveCamera::orthographicHeight() const
+{
+    if (!isPerspective())
+        return static_cast<SoOrthographicCamera*>(m_camera)->height.getValue();
+    return m_orthographicHeight;
+}
+
+void TPerspectiveCamera::applyProjection(bool perspective, double angleDegrees, double orthoHeight)
+{
+    m_angleDegrees = angleDegrees;
+    m_orthographicHeight = orthoHeight;
+    if (m_camera && perspective != isPerspective() && m_projectionChanger)
+        m_camera = m_projectionChanger(m_presentationContext, perspective);
+    if (!m_camera) return;
+    if (isPerspective())
+        static_cast<SoPerspectiveCamera*>(m_camera)->heightAngle = angleDegrees*gcf::degree;
+    else
+        static_cast<SoOrthographicCamera*>(m_camera)->height = orthoHeight;
+}
+
+vec3d TPerspectiveCamera::orthographicRayOffset(QPointF pos) const
+{
+    if (isPerspective() || m_size.width() <= 0 || m_size.height() <= 0)
+        return vec3d(0., 0., 0.);
+    double x = 2.*pos.x()/m_size.width() - 1.;
+    double y = 1. - 2.*pos.y()/m_size.height();
+    if (m_size.width() > m_size.height())
+        x *= double(m_size.width())/m_size.height();
+    else
+        y *= double(m_size.height())/m_size.width();
+    const double half = orthographicHeight()/2.;
+    vec3d offset(x*half, y*half, 0.);
+    offset = Transform::rotateX((m_rotation.y + 90.)*gcf::degree).transformVector(offset);
+    return Transform::rotateZ(-m_rotation.x*gcf::degree).transformVector(offset);
+}
+
+bool TPerspectiveCamera::zoomOrthographic(QPointF pos, double zoom)
+{
+    if (isPerspective()) return false;
+    const vec3d before = orthographicRayOffset(pos);
+    const double height = std::clamp(orthographicHeight()*std::pow(0.7, zoom), 0.001, 1.e9);
+    static_cast<SoOrthographicCamera*>(m_camera)->height = height;
+    m_orthographicHeight = height;
+    m_position = m_position + before - orthographicRayOffset(pos);
+    updateTransform();
+    return true;
 }
 
 void TPerspectiveCamera::saveTransform()
@@ -47,10 +112,12 @@ void TPerspectiveCamera::saveTransform()
 
 void TPerspectiveCamera::updateTransform()
 {
+    if (!m_camera) return;
     m_camera->position.setValue(m_position.x, m_position.y, m_position.z);
     SbRotation rx(SbVec3f(1, 0, 0), (m_rotation.y + 90.)*gcf::degree);
     SbRotation rz(SbVec3f(0, 0, 1), -m_rotation.x*gcf::degree);
     m_camera->orientation = rx*rz;
+    if (m_presentationChanged) m_presentationChanged(m_presentationContext);
 }
 
 void TPerspectiveCamera::shift(vec3d s)
@@ -123,14 +190,14 @@ vec3d TPerspectiveCamera::findRayGlobal0()
 
 vec3d TPerspectiveCamera::findRayGlobal(SoQtExaminerViewer* /*viewer*/, QPointF pos)
 {
-//    SbVec2s vs = viewer->getViewportRegion().getViewportSizePixels();
+    if (!m_camera || !isPerspective() || m_size.width() <= 0 || m_size.height() <= 0) return findRayGlobal0();
     double x = 2.*pos.x()/double(m_size.width()) - 1;
     double y = 2.*pos.y()/double(m_size.height()) - 1;
     if (m_size.width() > m_size.height())
         x *= m_size.width()/double(m_size.height());
     else
         y *= m_size.height()/double(m_size.width());
-    double z = 1./std::tan(m_camera->heightAngle.getValue()/2);
+    double z = 1./std::tan(static_cast<SoPerspectiveCamera*>(m_camera)->heightAngle.getValue()/2);
     vec3d rd(x, -y, -z);
     rd.normalize();
 
@@ -141,7 +208,7 @@ vec3d TPerspectiveCamera::findRayGlobal(SoQtExaminerViewer* /*viewer*/, QPointF 
 
 vec3d TPerspectiveCamera::findRayLocal(SoQtExaminerViewer* /*viewer*/, QPoint pos)
 {
-//    SbVec2s vs = viewer->getViewportRegion().getViewportSizePixels();
+    if (!m_camera || !isPerspective() || m_size.width() <= 0 || m_size.height() <= 0) return vec3d(0., 1., 0.);
     double x = pos.x()/double(m_size.width())*2 - 1;
     double y = pos.y()/double(m_size.height())*2 - 1;
     if (m_size.width() > m_size.height())
@@ -149,7 +216,7 @@ vec3d TPerspectiveCamera::findRayLocal(SoQtExaminerViewer* /*viewer*/, QPoint po
     else
         y *= double(m_size.height())/m_size.width();
 
-    double z = 1./std::tan(m_camera->heightAngle.getValue()/2);
+    double z = 1./std::tan(static_cast<SoPerspectiveCamera*>(m_camera)->heightAngle.getValue()/2);
     vec3d d0(x, z, -y);
     d0.normalize();
     return d0;
@@ -163,12 +230,13 @@ bool TPerspectiveCamera::findAnchor(SoQtExaminerViewer* viewer, QPointF pos, SoN
     SoCamera* camera = cameraGetter(viewer);
     if (!camera) return false;
     vec3d rd = findRayGlobal(viewer, pos);
+    const vec3d origin = m_position + orthographicRayOffset(pos);
     double tMin = camera->nearDistance.getValue();
     tMin = std::min(0.1, tMin);
 
     SoRayPickAction rpa(viewportGetter(viewer));
 //    rpa.setPoint(SbVec2s(pos.x(), pos.y())); // does not work
-    rpa.setRay(SbVec3f(m_position.x, m_position.y, m_position.z), SbVec3f(rd.x, rd.y, rd.z), tMin);
+    rpa.setRay(SbVec3f(origin.x, origin.y, origin.z), SbVec3f(rd.x, rd.y, rd.z), tMin);
     rpa.setRadius(1.);
     rpa.apply(root);
 
@@ -177,9 +245,10 @@ bool TPerspectiveCamera::findAnchor(SoQtExaminerViewer* viewer, QPointF pos, SoN
         anchor = tgf::makeVector3D(picked->getPoint());
     } else {
         // horizon ro + trd = 0
-        double t = -m_position.z/rd.z;
-        if (t < tMin) return false;
-        anchor = m_position + t*rd;
+        if (std::abs(rd.z) < 1.e-12) return false;
+        double t = -origin.z/rd.z;
+        if (!std::isfinite(t) || t < tMin) return false;
+        anchor = origin + t*rd;
     }
     return true;
 }
@@ -201,6 +270,15 @@ void TPerspectiveCamera::moveShiftAnchor(SoQtExaminerViewer* viewer, QPointF pos
 {
     if (!m_isAnchored) return;
     vec3d rd = findRayGlobal(viewer, pos);
+    if (!isPerspective()) {
+        // Parallel projection: preserve the grabbed point in the view plane.
+        const vec3d offset = orthographicRayOffset(pos);
+        const double t = dot(m_anchor - m_position0, rd);
+        m_position = m_anchor - t*rd - offset;
+        updateTransform();
+        return;
+    }
+    if (std::abs(rd.z) < 1.e-12) return;
 
     // keep z
     // (ro + trd).z = m_anchor.z
@@ -220,7 +298,7 @@ void TPerspectiveCamera::movePanAnchor(SoQtExaminerViewer* viewer, QPoint pos, d
     // keep plane
     // (ro + trd).rd0 = m_anchor.rd0
     double t = dot(m_anchor - m_position0, rd0)/dot(rd, rd0);
-    m_position = m_anchor - t*rd;
+    m_position = m_anchor - t*rd - orthographicRayOffset(pos);
 
     updateTransform();
 }
@@ -327,8 +405,9 @@ void TPerspectiveCamera::zoomCenter(SoQtExaminerViewer* viewer, SoNode* root, do
         anchor = tgf::makeVector3D(picked->getPoint());
     } else {
         // horizon ro + trd = 0
+        if (std::abs(rd.z) < 1.e-12) return;
         double t = -m_position.z/rd.z;
-        if (t > 0) {
+        if (std::isfinite(t) && t > 0) {
             anchor = m_position + t*rd;
         } else
             return;

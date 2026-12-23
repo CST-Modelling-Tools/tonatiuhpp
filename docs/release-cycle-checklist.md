@@ -1,6 +1,6 @@
 # Release-cycle acceptance and performance policy
 
-This is the reusable checklist for **every future Tonatiuh++ release**. The already-published **v0.1.8.29** is the previous-release baseline for the next proposed release (tagged source `732e7dc767fe52c885d74573cc586221b58fb15c`); historical version-specific checklists remain historical. Re-evaluate this baseline after each new release rather than silently retaining old version numbers. This file does not authorize publication or tagging. The maintainer has approved a fresh, manual **500-million-ray candidate simulation** as a mandatory release gate; it does **not** authorize regenerating or altering the frozen historical 500M reference.
+This is the reusable checklist for **every future Tonatiuh++ release**. The already-published **v0.1.8.30** is the previous-release baseline for v0.1.8.31 (tagged source `e94a906658da0c9e1c37db6af57cb7039b691438`); historical version-specific checklists remain historical. Re-evaluate this baseline after each new release rather than silently retaining old version numbers. This file does not authorize publication or tagging. The maintainer has approved a fresh, manual **500-million-ray candidate simulation** as a mandatory release gate; it does **not** authorize regenerating or altering the frozen historical 500M reference.
 
 ## Development cadence and release gate
 

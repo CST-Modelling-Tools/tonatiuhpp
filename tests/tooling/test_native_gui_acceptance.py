@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ GUI_TESTS = Path(__file__).resolve().parents[1] / "integration/gui"
 sys.path.insert(0, str(GUI_TESTS))
 from run_native_gui_acceptance import (  # noqa: E402
     AcceptanceError, IDEAL_PLANAR_POWER_W,
-    validate_interception, validate_interactive_flux, validate_native_report, validate_display_power,
+    validate_interception, validate_interactive_flux, validate_native_report, validate_display_power, windows_pe_subsystem,
 )
 
 
@@ -126,14 +127,36 @@ class NativeGuiAcceptanceToolTests(unittest.TestCase):
     def test_window_placement_requires_native_evidence(self):
         report = dict(self.report, mode="window-placement",
                       window_placement_verified=True, maximized=False,
+                      camera_direct_north_verified=True, sky_camera_verified=True,
+                      camera_projection_verified=True, camera_invalid_parameters_verified=True,
                       reopened_valid_position=False)
         validate_native_report(report, "window-placement")
         for field in ("window_placement_verified", "maximized",
-                      "reopened_valid_position"):
+                      "reopened_valid_position", "camera_direct_north_verified",
+                      "sky_camera_verified", "camera_projection_verified",
+                      "camera_invalid_parameters_verified"):
             changed = dict(report)
             del changed[field]
             with self.subTest(field=field), self.assertRaises(AcceptanceError):
                 validate_native_report(changed, "window-placement")
+
+    def test_windows_pe_subsystem_reads_linked_header_format(self):
+        image = self.root / "sample.exe"
+        for magic in (0x10b, 0x20b):
+            for subsystem in (2, 3):
+                with self.subTest(magic=magic, subsystem=subsystem):
+                    header = bytearray(64 + 24 + 70)
+                    header[:2] = b"MZ"
+                    struct.pack_into("<I", header, 60, 64)
+                    header[64:68] = b"PE\0\0"
+                    struct.pack_into("<H", header, 64 + 20, 70)
+                    struct.pack_into("<H", header, 64 + 24, magic)
+                    struct.pack_into("<H", header, 64 + 24 + 68, subsystem)
+                    image.write_bytes(header)
+                    self.assertEqual(windows_pe_subsystem(image), subsystem)
+        image.write_bytes(b"MZ")
+        with self.assertRaises(AcceptanceError):
+            windows_pe_subsystem(image)
 
     def test_native_gui_scene_undo_report_passes(self):
         self.report["mode"] = "scene-undo-redo"

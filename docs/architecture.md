@@ -1,5 +1,12 @@
 # Current Tonatiuh++ architecture
 
+## Optional graphical performance baseline (v0.1.8.31)
+
+The test-only native GUI driver can be extended at configure time with `TONATIUHPP_ENABLE_GUI_BENCHMARK=ON` (default OFF, requires `BUILD_TESTING=ON`). It measures a deterministic field through the ordinary authored scene, scene tree and actual SoQt viewer; it changes shadow activation only in its disposable benchmark process. Timing and fixture support are excluded from ordinary GUI binaries by preprocessing and never enter the scientific kernel or ray loops. See [graphics benchmark](graphics-benchmark.md) for scope and interpretation.
+
+
+Construction diagnostics add a separate OFF-by-default CMake option, `TONATIUHPP_ENABLE_CONSTRUCTION_TIMING`, spanning shared script/scene services, kernel geometry callbacks and GUI model insertion. Native timers are excluded at preprocessing when OFF; the profiling runner alone enables collection in its isolated subprocesses. No change to scientific scene ownership or rendering logic is intended.
+
 ## Purpose and entry points
 
 Tonatiuh++ provides interactive concentrated-solar-power ray tracing, scientific scene plugins, scripting, photon File export, and nonvisual automation. The current implementation shares its scientific engine among the graphical application and headless clients.
@@ -89,3 +96,10 @@ Other historical plugin source directories may still exist in the repository but
 The published [v0.1.8.28 acceptance record](release-acceptance-v0.1.8.28.md) documents Windows Release and three-platform development checks plus a fresh 500-million-ray candidate. That run passed integrity and the predefined power/peak numerical tolerances, but its grid hash was **not identical** to the frozen historical reference because of intentional physics changes. Formal reduced-ray performance assessment was **INCONCLUSIVE / UNSTABLE ENVIRONMENT**, not a benchmark PASS. The frozen historical reference must not be regenerated or changed.
 
 Shared instance-tree construction is merged into `master` through [PR #70](https://github.com/CST-Modelling-Tools/tonatiuhpp/pull/70), with Windows Release **209/209 CTests PASS** and Windows, Linux and macOS [CI #45439316050](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/45439316050) passing native acceptance. The **merged BVH-only implementation** passed local Windows validation and its own [three-platform CI](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/45521725484). A fresh 500M-ray candidate simulation at the feature source commit also reproduced the complete published v0.1.8.28 candidate flux-grid hash; see the [published v0.1.8.29 acceptance record](release-acceptance-v0.1.8.29.md). The tagged release source is `732e7dc767fe52c885d74573cc586221b58fb15c`. See [Scientific validation](scientific-validation.md), [Testing](testing.md) and the [release checklist](release-cycle-checklist.md).
+
+
+## Camera projection and environment rendering (v0.1.8.31 candidate)
+
+The authored World/Camera fields control the live viewer: position in world metres, rotation as azimuth/elevation in degrees (north = 0, looking along +Y), and perspective angle in degrees (default 30). Disabling perspective selects a real orthographic camera with explicit `orthographicHeight` in metres (default 1000); the angle is retained for perspective and the directional sky. Invalid angles and heights fall back to their defaults when applied to a live view. A resize changes framing aspect, not the authored lens or scale. Camera edits synchronize the presentation before explicit rendering; navigation updates the camera fields without feeding back into the authored edit path. The background has its own origin-centred angular camera and clipping interval, follows viewing orientation, and is excluded from scene bounds and picking. It has no role in the optical ray tracer.
+
+The Windows desktop executable is linked for the GUI subsystem. The dedicated CLI retains its console subsystem and is the supported interface for terminal automation.

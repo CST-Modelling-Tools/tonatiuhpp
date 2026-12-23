@@ -1,4 +1,6 @@
 #include "ScriptWindow.h"
+#include "libraries/ConstructionTiming.h"
+#include "view/GuiEventTiming.h"
 #include "ui_ScriptWindow.h"
 
 #include <iostream>
@@ -366,7 +368,9 @@ void ScriptWindow::runScript()
                 .arg(timer.elapsed()/1000., 0, 'f', 3);
         writeMessage(msg);
 
+        TONATIUHPP_CONSTRUCTION_SCOPE(gcTiming, "gui_explicit_gc");
         m_engine->collectGarbage();
+        TONATIUHPP_CONSTRUCTION_END(gcTiming);
     }
     catch (QString msg)
     {
@@ -398,9 +402,16 @@ void ScriptWindow::closeEvent(QCloseEvent* event)
 
 void ScriptWindow::writeMessage(QString message)
 {
+    TONATIUHPP_CONSTRUCTION_SCOPE(appendTiming, "gui_message_append");
     ui->logWidget->appendPlainText(message);
+    TONATIUHPP_CONSTRUCTION_END(appendTiming);
 //    ui->logWidget->repaint();
-    QCoreApplication::processEvents();
+    TONATIUHPP_CONSTRUCTION_SCOPE(eventTiming, "gui_message_events");
+    {
+        TONATIUHPP_GUI_EVENT_WINDOW(eventWindow, "gui_message_events");
+        QCoreApplication::processEvents();
+    }
+    TONATIUHPP_CONSTRUCTION_END(eventTiming);
 }
 
 void ScriptWindow::abortScript(QString /*error*/)
@@ -439,10 +450,17 @@ QJSValue ScriptWindow::print(QString msg)
     QJSValue object = m_engine->globalObject().property("console");
     QPlainTextEdit* console = (QPlainTextEdit*) object.toQObject();
     if (!console) return false;
+    TONATIUHPP_CONSTRUCTION_SCOPE(appendTiming, "gui_print_append");
     console->appendPlainText(msg);
+    TONATIUHPP_CONSTRUCTION_END(appendTiming);
 //    console->repaint();
 //    repaint();
-    QCoreApplication::processEvents();
+    TONATIUHPP_CONSTRUCTION_SCOPE(eventTiming, "gui_print_events");
+    {
+        TONATIUHPP_GUI_EVENT_WINDOW(eventWindow, "gui_print_events");
+        QCoreApplication::processEvents();
+    }
+    TONATIUHPP_CONSTRUCTION_END(eventTiming);
     return true;
 }
 
@@ -456,10 +474,17 @@ QJSValue ScriptWindow::printTimed(QString msg)
     QJSValue object = m_engine->globalObject().property("console");
     QPlainTextEdit* console = (QPlainTextEdit*) object.toQObject();
     if (!console) return false;
+    TONATIUHPP_CONSTRUCTION_SCOPE(appendTiming, "gui_print_timed_append");
     console->appendPlainText(timeString() + msg);
+    TONATIUHPP_CONSTRUCTION_END(appendTiming);
 //    console->repaint();
 //    repaint(); // force refresh
-    QCoreApplication::processEvents();
+    TONATIUHPP_CONSTRUCTION_SCOPE(eventTiming, "gui_print_timed_events");
+    {
+        TONATIUHPP_GUI_EVENT_WINDOW(eventWindow, "gui_print_timed_events");
+        QCoreApplication::processEvents();
+    }
+    TONATIUHPP_CONSTRUCTION_END(eventTiming);
     return true;
 }
 

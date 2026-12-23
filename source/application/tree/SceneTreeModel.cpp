@@ -1,4 +1,5 @@
 #include "SceneTreeModel.h"
+#include "libraries/ConstructionTiming.h"
 
 #include <QIcon>
 #include <memory>
@@ -101,7 +102,9 @@ void SceneTreeModel::setDocument(Document* document)
     SceneInstanceTree tree = SceneInstanceBuilder::build(m_nodeScene);
     m_instanceScene = tree.sceneRoot.release();
     m_instanceLayout = tree.layoutRoot;
+    TONATIUHPP_CONSTRUCTION_SCOPE(registerTiming, "symbolic_tree_register");
     registerInstanceSubtree(m_instanceScene);
+    TONATIUHPP_CONSTRUCTION_END(registerTiming);
 
     endResetModel();
 }
@@ -178,6 +181,7 @@ int SceneTreeModel::columnCount(const QModelIndex& /*index*/) const
 
 QModelIndex SceneTreeModel::parent(const QModelIndex& index) const
 {
+    TONATIUHPP_CONSTRUCTION_BATCH(parentTiming, "scene_tree_parent");
     if (!index.isValid() || index.model() != this || index.column() != 0) return QModelIndex();
 
     InstanceNode* instance = getInstance(index);
@@ -186,7 +190,14 @@ QModelIndex SceneTreeModel::parent(const QModelIndex& index) const
     InstanceNode* instanceParent = instance->getParent();
     if (!instanceParent) return QModelIndex();
     if (!containsInstance(instanceParent)) return QModelIndex();
-    if (instanceParent->indexOfChild(instance) < 0) return QModelIndex();
+    // Current model indexes already carry the row. Validate it in constant
+    // time before searching siblings; retain the identity-based fallback for
+    // a live instance whose row has changed after a layout notification.
+    const int childRow = index.row();
+    if ((childRow < 0 || childRow >= instanceParent->childCount()
+         || instanceParent->childAt(childRow) != instance)
+        && instanceParent->indexOfChild(instance) < 0)
+        return QModelIndex();
 
     InstanceNode* instanceGrandparent = instanceParent->getParent();
     if (!instanceGrandparent) return QModelIndex();
@@ -211,19 +222,20 @@ QVariant SceneTreeModel::data(const QModelIndex& index, int role) const
 
     if (role == Qt::DisplayRole)
     {
+        TONATIUHPP_CONSTRUCTION_BATCH(displayTiming, "scene_tree_display");
         QString name;
         if (node->getName() == SbName())
             name = node->getTypeId().getName().getString();
         else
             name = node->getName().getString();
 
-        SoSearchAction action;
-        action.setNode(node);
-        action.setInterest(SoSearchAction::ALL);
-        if (m_nodeScene) action.apply(m_nodeScene);
-
-        int count = action.getPaths().getLength();
-//        count = node->getRefCount();
+        // The suffix describes occurrences in the symbolic layout tree.
+        // Registration/removal already maintain this index, including every
+        // occurrence below a shared ancestor. Do not traverse the Coin
+        // graph (or count non-symbolic graphical references) during painting.
+        const auto occurrences = m_mapCoinQt.find(node);
+        const auto count = occurrences == m_mapCoinQt.end()
+            ? 0 : occurrences->second.size();
         if (count > 1)
             name = QString("%1 [%2]").arg(name).arg(count);
 
@@ -530,6 +542,7 @@ bool SceneTreeModel::hasChild(SoType type, SoBaseKit* parent)
 
 int SceneTreeModel::insertCoinNode(SoNode* node, SoBaseKit* parent)
 {
+    TONATIUHPP_CONSTRUCTION_SCOPE(insertTiming, "gui_model_insert");
     int row = -1;
     if (dynamic_cast<TSeparatorKit*>(parent))
     {
@@ -545,11 +558,17 @@ int SceneTreeModel::insertCoinNode(SoNode* node, SoBaseKit* parent)
 
     for (InstanceNode* instanceParent : m_mapCoinQt[parent])
     {
+        TONATIUHPP_CONSTRUCTION_SCOPE(buildTiming, "gui_instance_subtree_insert");
         InstanceNode* instance = SceneInstanceBuilder::insertSubtree(instanceParent, node, row);
+        TONATIUHPP_CONSTRUCTION_END(buildTiming);
+        TONATIUHPP_CONSTRUCTION_SCOPE(registerTiming, "symbolic_subtree_register");
         registerInstanceSubtree(instance);
+        TONATIUHPP_CONSTRUCTION_END(registerTiming);
     }
 
+    TONATIUHPP_CONSTRUCTION_SCOPE(notifyTiming, "gui_layout_notification");
     emit layoutChanged();
+    TONATIUHPP_CONSTRUCTION_END(notifyTiming);
     return row;
 }
 

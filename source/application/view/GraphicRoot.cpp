@@ -294,10 +294,10 @@ void GraphicRoot::onSelectionChanged(SoSelection* selection)
     emit selectionChanged(selection);
 }
 
-void GraphicRoot::updateSkyCamera(SoPerspectiveCamera* camera)
+void GraphicRoot::updateSkyCamera(SoCamera* camera, double angleDegrees)
 {
-    m_sky->updateSkyCamera(camera);
-    m_overlayNode->updateSkyCamera(camera);
+    m_sky->updateSkyCamera(camera, angleDegrees);
+    m_overlayNode->updateSkyCamera(angleDegrees);
 }
 
 void GraphicRoot::update(void* data, SoSensor*)

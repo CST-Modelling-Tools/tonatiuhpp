@@ -28,7 +28,8 @@ public:
     SoSFVec3f position;
     SoSFVec2f rotation;
     SoSFBool perspective;
-    SoSFDouble angle; // full vertical for full screen
+    SoSFDouble angle; // full vertical perspective field of view, in degrees
+    SoSFDouble orthographicHeight; // parallel-projection view height, in metres
 
     void setCamera(TPerspectiveCamera* camera);
     TPerspectiveCamera* m_camera;

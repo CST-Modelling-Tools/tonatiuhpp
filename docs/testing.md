@@ -1,6 +1,21 @@
 # Tonatiuh++ testing architecture
 
-## Current v0.1.8.30 candidate validation
+## v0.1.8.31 release candidate validation
+
+The normal engineering Windows Release build passed 227/227 CTests (187 scientific-labeled, six native GUI). Current inventory: 227 Windows / 226 Linux and macOS with native GUI; 221 / 220 without. Python tooling: 79 run, 76 passed, three expected permission skips. Production lambda audit: zero findings across 458 files. All optional graphics, construction and phase instrumentation OFF. M5.3 is benchmark-only; no new CTest registration. Canonical 500M acceptance and performance exception are recorded in the [v0.1.8.31 candidate acceptance record](release-acceptance-v0.1.8.31.md). Earlier milestone counts and evidence below are historical. Versioned Windows Release validation passed: 227/227 CTests (260.80 s), 76 Python tests passed with three expected skips (59.000 s), zero production lambda findings and immutable reference verification PASS. Hosted cross-platform validation remains pending.
+
+## Optional graphical performance baseline (M3)
+
+The [graphics benchmark](graphics-benchmark.md) is not part of routine CTest execution and has no hard FPS threshold. Its small native smoke verifies fixture occurrence count, first/last shape identity, shadow setting, real GL traversal, isolated settings and valid frame samples. The Python tooling tests validate summary arithmetic and report rejection. Full-size measurements require a visible native display with the same resolution, power conditions and renderer configuration, and are separate from scientific acceptance. Neither graphical native smoke nor large-scene results have yet been reported for this candidate.
+
+
+The corrected 100-mirror smoke and 12 scale runs (1k/10k/70k) completed locally; the 100k case was interrupted during construction. M4.1 adds pure tooling checks for opt-in fixture generation and rejection of missing or incomplete construction checkpoints. The separate manually run diagnostics compare GUI and CLI script construction, preserve checkpoints on interruption and record nested native timings. Native diagnostic smoke and ordinary Release regression remain pending.
+
+## v0.1.8.31 camera and Windows GUI candidate
+
+The existing `gui.native_window_placement` acceptance now also checks real viewer cameras following direct world-field edits, verifies north alignment at (0, -1800, 0), checks the origin-centred sky and its independent clipping, exercises perspective/orthographic switching and invalid-parameter defaults, and on Windows inspects the actual PE subsystem of both executables (GUI = 2; CLI = 3). The native helper invokes rendering in both projection modes. The checks are structural camera/render checks, not pixel-golden tests; visually verify the sky, compass and camera navigation with a large plant scene as well. Test inventory is unchanged. Local Windows Release: 224/224 CTests passed (275.56 s), including six GUI and 184 scientific-labeled tests. The production lambda audit reported zero findings in 455 files; whitespace validation passed. The maintainer confirmed the manual camera, sky/compass, projection/navigation and Windows console checks. The focused Python acceptance-tool unit suite passed 20/20 in the patch-preparation environment; local Python rerun has not been reported. Hosted cross-platform validation remains pending.
+
+## Historical v0.1.8.30 candidate validation
 
 The latest version-preparation Windows Release candidate passed 224/224 CTests (265.53 s; engineering run 272.02 s), including 184 scientific-labeled and six native GUI tests, and zero production lambda findings across 455 files. Expected inventory: **224 Windows / 223 Linux and macOS with native GUI; 218 / 217 without**. The fresh manual 500M run matched v0.1.8.29 exactly (independent 30/30 artifact checks). Controlled performance was inconclusive; the maintainer accepted the unresolved limitation on 2026-12-22. See the [candidate acceptance record](release-acceptance-v0.1.8.30.md). Version-preparation tooling ran 61 tests (58 passed, three expected Windows symlink-privilege skips, no failures) in 5.439 s; frozen reference verifier PASS. Version metadata/whitespace and final branch review, hosted CI and packaging remain pending; earlier counts and milestone-specific evidence below are historical.
 

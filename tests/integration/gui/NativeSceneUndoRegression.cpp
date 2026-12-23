@@ -123,7 +123,11 @@ public:
                 return failure("Redo unexpectedly available beyond the seven edits");
         }
 
+        if (!verifySharedDisplayLabels())
+            return false;
+
         if (evidence) {
+            evidence->insert("symbolic_occurrence_labels_verified", true);
             evidence->insert("fixture", "Fresnel.tnhpps");
             evidence->insert("edit_commands", 7);
             evidence->insert("undo_steps_verified", m_undoSteps);
@@ -158,6 +162,107 @@ private:
     }
 
     bool exists(const QString& url) const { return coinNode(url) != nullptr; }
+
+    bool checkLabel(const QString& url, const QString& expected, SoNode* identity)
+    {
+        const QModelIndex index = m_model->indexFromUrl(url);
+        if (!identity || !index.isValid() || coinNode(url) != identity
+            || m_model->data(index, Qt::DisplayRole).toString() != expected)
+            return failure(QStringLiteral("Symbolic occurrence label mismatch at ")
+                           + url + QStringLiteral(": expected ") + expected
+                           + QStringLiteral(", got ")
+                           + m_model->data(index, Qt::DisplayRole).toString());
+        if (m_model->parent(index) != m_model->indexFromUrl(url.left(url.lastIndexOf('/'))))
+            return failure(QStringLiteral("Symbolic parent mismatch at ") + url);
+        return true;
+    }
+
+    bool verifySharedDisplayLabels()
+    {
+        const QString left = "//Node/Node_01";
+        const QString right = "//Node/Node_01_1";
+        SoNode* leftNode = coinNode(left);
+        SoNode* rightNode = coinNode(right);
+        if (!leftNode || !rightNode || leftNode == rightNode
+            || !checkLabel(left, "Node_01", leftNode)
+            || !checkLabel(right, "Node_01_1", rightNode))
+            return failure("Independent copies must not carry a shared occurrence suffix");
+
+        // Add an isolated edit sequence after the original seven-step test.
+        // Linking a group also shares its descendant, without a second
+        // explicit clipboard operation on the descendant.
+        m_window->Select(left);
+        m_stack->clear();
+        m_window->InsertNode();
+        m_window->Select(left + "/Node");
+        m_window->SetName("M442Shared");
+        const QString original = left + "/M442Shared";
+        const QString linked = right + "/M442Shared";
+        SoNode* shared = coinNode(original);
+        if (!checkLabel(original, "M442Shared", shared))
+            return false;
+        m_window->Select(original);
+        m_window->InsertNode();
+        SoNode* child = coinNode(original + "/Node");
+        if (!checkLabel(original + "/Node", "Node", child))
+            return false;
+
+        m_window->Copy(original);
+        m_window->Paste(right, "Shared");
+        if (m_stack->index() != 5
+            || !checkLabel(original, "M442Shared [2]", shared)
+            || !checkLabel(linked, "M442Shared [2]", shared)
+            || !checkLabel(original + "/Node", "Node [2]", child)
+            || !checkLabel(linked + "/Node", "Node [2]", child))
+            return failure("Linked group and descendant must have two symbolic occurrences");
+
+        m_window->Select(linked);
+        m_window->SetName("M442Renamed");
+        const QString renamedLeft = left + "/M442Renamed";
+        const QString renamedRight = right + "/M442Renamed";
+        if (m_stack->index() != 6
+            || !checkLabel(renamedLeft, "M442Renamed [2]", shared)
+            || !checkLabel(renamedRight, "M442Renamed [2]", shared))
+            return failure("Shared rename must preserve both occurrence suffixes");
+
+        m_window->Delete(renamedRight);
+        if (m_stack->index() != 7 || exists(renamedRight)
+            || !checkLabel(renamedLeft, "M442Renamed", shared)
+            || !checkLabel(renamedLeft + "/Node", "Node", child))
+            return failure("Deleting a linked occurrence must remove its suffix");
+        m_stack->undo();
+        if (!checkLabel(renamedLeft, "M442Renamed [2]", shared)
+            || !checkLabel(renamedRight, "M442Renamed [2]", shared)
+            || !checkLabel(renamedRight + "/Node", "Node [2]", child))
+            return failure("Undo must restore shared occurrence counts");
+        m_stack->redo();
+        if (exists(renamedRight) || !checkLabel(renamedLeft, "M442Renamed", shared))
+            return failure("Redo must restore the single occurrence count");
+
+        m_stack->undo(); // deletion
+        m_stack->undo(); // rename
+        if (!checkLabel(original, "M442Shared [2]", shared)
+            || !checkLabel(linked, "M442Shared [2]", shared))
+            return failure("Undo rename must preserve shared labels");
+        m_stack->undo(); // paste link
+        if (exists(linked) || !checkLabel(original, "M442Shared", shared)
+            || !checkLabel(original + "/Node", "Node", child))
+            return failure("Undo link must remove the descendant occurrence too");
+        m_stack->redo();
+        if (!checkLabel(original, "M442Shared [2]", shared)
+            || !checkLabel(linked + "/Node", "Node [2]", child))
+            return failure("Redo link must restore descendant occurrence counts");
+
+        // Restore the original final scene before reporting its evidence.
+        m_window->Select("//Node");
+        m_stack->setIndex(0);
+        if (exists(original) || exists(linked)
+            || !checkLabel(left, "Node_01", leftNode)
+            || !checkLabel(right, "Node_01_1", rightNode))
+            return failure("Unable to restore the original regression scene");
+        SceneInstanceTree canonical = SceneInstanceBuilder::build(m_model->getSceneKit());
+        return canonical.sceneRoot && matchesCanonical(canonical.sceneRoot.get(), QModelIndex());
+    }
 
     bool translated(double wantedX) const
     {

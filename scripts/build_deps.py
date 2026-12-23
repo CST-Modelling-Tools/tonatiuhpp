@@ -24,6 +24,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from dependency_sources import dependency_fingerprint, prepare_pinned_source
+
 try:
     import yaml
 except Exception:
@@ -2015,7 +2017,8 @@ def _sanitize_cmake_options(dep_name: str, cmake_options: list[str]) -> list[str
     return opts
 
 
-def build_cmake_git(dep: dict, config: str = "Release", native_flags: bool = False):
+def build_cmake_git(dep: dict, config: str = "Release", native_flags: bool = False,
+                    fingerprint: str = "ok"):
     name = dep["name"]
     step_dir = BUILD / name
     src_dir = step_dir / "src"
@@ -2025,7 +2028,9 @@ def build_cmake_git(dep: dict, config: str = "Release", native_flags: bool = Fal
     ensure_install_prefix_dirs()
     step_dir.mkdir(parents=True, exist_ok=True)
 
-    if not src_dir.exists():
+    if dep.get("revision"):
+        prepare_pinned_source(dep, src_dir, TP)
+    elif not src_dir.exists():
         run(["git", "clone", "--recurse-submodules", dep["repo"], str(src_dir)])
         if dep.get("tag"):
             run(["git", "fetch", "--tags"], cwd=str(src_dir))
@@ -2109,7 +2114,7 @@ def build_cmake_git(dep: dict, config: str = "Release", native_flags: bool = Fal
 
     write_local_hints(get_cmake_prefix_paths(env), env=env)
     verify_install(dep)
-    ok_marker.write_text("ok", encoding="utf-8")
+    ok_marker.write_text(fingerprint, encoding="utf-8")
 
 
 # ----------------------------
@@ -2162,8 +2167,14 @@ def main():
         return
 
     start = args.from_name is None
+    preceding_managed = []
     for dep in deps:
         name = dep["name"]
+        fingerprint = "ok"
+        if dep.get("revision"):
+            fingerprint = dependency_fingerprint(
+                dep, TP, args.config, args.native, preceding_managed)
+            preceding_managed.append(fingerprint)
 
         # Linux: prefer system simage (libsimage-dev) to avoid giflib API/prototype mismatches
         if platform.system() == "Linux" and name.lower() == "simage" and has_system_simage():
@@ -2188,9 +2199,14 @@ def main():
 
         print(f"\n=== [{name}] ===")
         ok_marker = (BUILD / name / ".ok")
-        if ok_marker.exists() and not args.force:
+        if dep.get("revision"):
+            prepare_pinned_source(dep, BUILD / name / "src", TP)
+        if (ok_marker.exists() and not args.force and not args.clean and
+                ok_marker.read_text(encoding="utf-8") == fingerprint):
             print(f"Skipping {name}: already verified (.ok). Use --force to rebuild.")
             continue
+        if ok_marker.exists():
+            ok_marker.unlink()
 
         bld_dir = BUILD / name / "build"
         if args.clean and bld_dir.exists():
@@ -2200,7 +2216,8 @@ def main():
         kind = dep.get("kind", "cmake")
 
         if kind == "cmake":
-            build_cmake_git(dep, config=args.config, native_flags=args.native)
+            build_cmake_git(dep, config=args.config, native_flags=args.native,
+                            fingerprint=fingerprint)
             print(f"=== [{name}] OK (installed to {PREFIX}) ===")
             continue
 
