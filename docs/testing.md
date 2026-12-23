@@ -1,5 +1,9 @@
 # Tonatiuh++ testing architecture
 
+## v0.1.8.31 release candidate validation
+
+The normal engineering Windows Release build passed 227/227 CTests (187 scientific-labeled, six native GUI). Current inventory: 227 Windows / 226 Linux and macOS with native GUI; 221 / 220 without. Python tooling: 79 run, 76 passed, three expected permission skips. Production lambda audit: zero findings across 458 files. All optional graphics, construction and phase instrumentation OFF. M5.3 is benchmark-only; no new CTest registration. Canonical 500M acceptance and performance exception are recorded in the [v0.1.8.31 candidate acceptance record](release-acceptance-v0.1.8.31.md). Earlier milestone counts and evidence below are historical. Versioned Windows Release validation passed: 227/227 CTests (260.80 s), 76 Python tests passed with three expected skips (59.000 s), zero production lambda findings and immutable reference verification PASS. Hosted cross-platform validation remains pending.
+
 ## Optional graphical performance baseline (M3)
 
 The [graphics benchmark](graphics-benchmark.md) is not part of routine CTest execution and has no hard FPS threshold. Its small native smoke verifies fixture occurrence count, first/last shape identity, shadow setting, real GL traversal, isolated settings and valid frame samples. The Python tooling tests validate summary arithmetic and report rejection. Full-size measurements require a visible native display with the same resolution, power conditions and renderer configuration, and are separate from scientific acceptance. Neither graphical native smoke nor large-scene results have yet been reported for this candidate.
