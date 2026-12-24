@@ -16,7 +16,8 @@ function runCase(productType, allUsers, targetDir, xdgDataHome = "") {
             productType === "macos" ? "darwin" : "linux" },
         installer: {
             value: key => ({ TargetDir: targetDir, AllUsers: allUsers, HomeDir: "/home/test" })[key],
-            environmentVariable: key => key === "XDG_DATA_HOME" ? xdgDataHome : ""
+            environmentVariable: key => key === "XDG_DATA_HOME" ? xdgDataHome :
+                key === "SystemRoot" ? "C:/Windows" : ""
         },
         component: {
             createOperations: () => calls.push(["default"]),
@@ -34,11 +35,35 @@ function runCase(productType, allUsers, targetDir, xdgDataHome = "") {
         const command = '"' + executable + '" "%1"';
         const icon = '"' + executable + '",0';
         const capabilities = "Software\\TonatiuhPP\\Capabilities";
+        // A refresh brackets all writes; reverse-order undo refreshes after cleanup.
+        const refresh = calls[1];
+        assert.equal(refresh[0], "normal");
+        assert.equal(refresh[1], "Execute");
+        assert.equal(refresh[2], "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        assert.deepEqual(refresh.slice(3, 6), ["-NoProfile", "-NonInteractive", "-Command"]);
+        assert.match(refresh[6], /SHChangeNotify\(0x08000000, 0,/);
+        assert.equal(refresh[7], "UNDOEXECUTE");
+        assert.deepEqual(refresh.slice(8), refresh.slice(2, 7));
+        expected.push(refresh);
+        for (const [extension, progId, description, mime] of [
+            [".tnhpp", "TonatiuhPP.Project", "Tonatiuh++ project file", "application/x-tonatiuhpp-project"],
+            [".tnhpps", "TonatiuhPP.Script", "Tonatiuh++ script file", "application/x-tonatiuhpp-script"]
+        ]) {
+            const classes = hive + "\\Software\\Classes\\";
+            const ext = classes + extension;
+            const prog = classes + progId;
+            expected.push(
+                [scope, "GlobalConfig", ext, "Default", progId],
+                [scope, "GlobalConfig", ext, "Content Type", mime],
+                [scope, "GlobalConfig", ext + "\\OpenWithProgIds", progId, ""],
+                [scope, "GlobalConfig", prog, "Default", description],
+                [scope, "GlobalConfig", prog + "\\DefaultIcon", "Default", icon],
+                [scope, "GlobalConfig", prog + "\\shell\\Open\\Command", "Default", command],
+                [scope, "GlobalConfig", classes + "Applications\\" + progId + "\\shell\\Open\\Command",
+                    "Default", command]
+            );
+        }
         expected.push(
-            [scope, "RegisterFileType", "tnhpp", command, "Tonatiuh++ project file",
-                "application/x-tonatiuhpp-project", icon, "ProgId=TonatiuhPP.Project"],
-            [scope, "RegisterFileType", "tnhpps", command, "Tonatiuh++ script file",
-                "application/x-tonatiuhpp-script", icon, "ProgId=TonatiuhPP.Script"],
             [scope, "GlobalConfig", hive + "\\" + capabilities, "ApplicationName", "Tonatiuh++"],
             [scope, "GlobalConfig", hive + "\\" + capabilities, "ApplicationDescription",
                 "Solar optical ray tracing, project and script editor"],
@@ -48,7 +73,8 @@ function runCase(productType, allUsers, targetDir, xdgDataHome = "") {
             [scope, "GlobalConfig", hive + "\\" + capabilities + "\\FileAssociations",
                 ".tnhpps", "TonatiuhPP.Script"],
             [scope, "GlobalConfig", hive + "\\Software\\RegisteredApplications",
-                "Tonatiuh++", capabilities]
+                "Tonatiuh++", capabilities],
+            refresh
         );
     } else if (productType !== "macos" && allUsers !== "true") {
         const data = xdgDataHome.startsWith("/") ? xdgDataHome : "/home/test/.local/share";

@@ -38,6 +38,8 @@ class WindowsIfwRegistrationHarnessTests(unittest.TestCase):
             self.assertIn((ifw.CAPABILITIES + r"\FileAssociations", extension), values)
             self.assertIn((ifw.CLASSES + "\\" + extension + r"\OpenWithProgIds", progid), values)
             self.assertIn((ifw.CLASSES + "\\" + progid + r"\shell\Open\Command", ""), values)
+            self.assertIn((ifw.CLASSES + r"\Applications" + "\\" + progid
+                           + r"\shell\Open\Command", ""), values)
 
     def test_cleanup_rejects_changed_or_new_registry_values(self):
         ifw.require_unchanged({"a": None}, {"a": None}, "cleanup")

@@ -46,8 +46,8 @@ Assert-RegistryValue $hive $capabilities "ApplicationDescription" "Solar optical
 Assert-RegistryValue $hive $capabilities "ApplicationIcon" $icon
 
 foreach ($entry in @(
-    @{ Extension = ".tnhpp"; ProgId = "TonatiuhPP.Project"; Mime = "application/x-tonatiuhpp-project" },
-    @{ Extension = ".tnhpps"; ProgId = "TonatiuhPP.Script"; Mime = "application/x-tonatiuhpp-script" }
+    @{ Extension = ".tnhpp"; ProgId = "TonatiuhPP.Project"; Description = "Tonatiuh++ project file"; Mime = "application/x-tonatiuhpp-project" },
+    @{ Extension = ".tnhpps"; ProgId = "TonatiuhPP.Script"; Description = "Tonatiuh++ script file"; Mime = "application/x-tonatiuhpp-script" }
 )) {
     $ext = $entry.Extension
     $prog = $entry.ProgId
@@ -57,6 +57,8 @@ foreach ($entry in @(
     Assert-RegistryValue $hive "Software\Classes\$ext\OpenWithProgIds" $prog ""
     Assert-RegistryValue $hive "Software\Classes\$prog\DefaultIcon" "" $icon
     Assert-RegistryValue $hive "Software\Classes\$prog\shell\Open\Command" "" $command
+    Assert-RegistryValue $hive "Software\Classes\Applications\$prog\shell\Open\Command" "" $command
+    Assert-RegistryValue $hive "Software\Classes\$prog" "" $entry.Description
     Assert-RegistryValue ([Microsoft.Win32.Registry]::ClassesRoot) "$prog\shell\Open\Command" "" $command
 
     $choice = Read-RegistryValue ([Microsoft.Win32.Registry]::CurrentUser) `

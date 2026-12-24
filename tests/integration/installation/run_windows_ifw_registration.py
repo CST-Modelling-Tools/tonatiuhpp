@@ -38,6 +38,7 @@ def registration_values():
         yield progkey, ""
         yield progkey + r"\DefaultIcon", ""
         yield progkey + r"\shell\Open\Command", ""
+        yield CLASSES + r"\Applications" + "\\" + progid + r"\shell\Open\Command", ""
 
 
 def registry_value(registry, hive, path, name):

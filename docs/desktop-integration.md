@@ -4,7 +4,7 @@ Tonatiuh++ projects (`.tnhpp`) and scripts (`.tnhpps`) open in the GUI. Scripts 
 
 ## Windows
 
-Install with Qt IFW. The installer declares the two supported file types and Windows Default Apps capabilities, using its current-user or explicitly elevated all-users scope. Windows retains control of the selected default handler; select Tonatiuh++ in Default Apps if necessary. The established ProgIDs are shared within the registry scope, so multiple versions do not have independently owned associations.
+Install with Qt IFW. The installer declares the two supported file types and Windows Default Apps capabilities, using its current-user or explicitly elevated all-users scope. Windows retains control of the selected default handler; select Tonatiuh++ in Default Apps if necessary. The installer uses IFW GlobalConfig for individual association, ProgID, Applications and capability values: undo restores the prior value only if the current value still matches the installation's write. This avoids IFW 4.7 RegisterFileType's loss of the custom ProgID on persisted undo. A best-effort Windows shell notification refreshes association caches after installation/removal; registry operations are authoritative. Previous-version upgrade/uninstall behavior, including legacy stale entries, must still be validated. The established ProgIDs are shared within the registry scope, so multiple versions do not have independently owned associations.
 
 ## Linux
 
