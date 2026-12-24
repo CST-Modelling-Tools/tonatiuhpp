@@ -369,7 +369,7 @@ MainWindow::MainWindow(QString fileName, CustomSplashScreen* splash, QWidget* pa
 
     if (splash) splash->setMessage("Opening file");
     QFileInfo fileInfo(fileName);
-    if (!fileName.isEmpty() && fileInfo.completeSuffix() != "tnhpps") {
+    if (!fileName.isEmpty() && fileInfo.suffix().compare("tnhpps", Qt::CaseInsensitive) != 0) {
         openFileProject(fileName);
     } else {
         TonatiuhCore::setProjectSearchPaths("");
@@ -2199,9 +2199,9 @@ void MainWindow::fileOpen(QString fileName)
         return;
     }
 
-    if (info.suffix() == "tnhpp")
+    if (info.suffix().compare("tnhpp", Qt::CaseInsensitive) == 0)
         openFileProject(fileName);
-    else if (info.suffix() == "tnhpps")
+    else if (info.suffix().compare("tnhpps", Qt::CaseInsensitive) == 0)
         openFileScript(fileName);
     else {
         QString text = tr("Open: Unknown format:\n%1.").arg(fileName);

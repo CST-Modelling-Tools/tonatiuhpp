@@ -18,8 +18,10 @@ This folder documents **the current codebase**, not the sequence of changes used
 
 ## Other maintained files
 
-- [v0.1.8.30 release notes](release-notes-v0.1.8.30.md) and [acceptance record](release-acceptance-v0.1.8.30.md) document the published stable release.
-- [v0.1.8.31 proposed release notes](release-notes-v0.1.8.31.md) and [candidate acceptance record](release-acceptance-v0.1.8.31.md) document the current candidate.
+- [v0.1.8.30 release notes](release-notes-v0.1.8.30.md) and [acceptance record](release-acceptance-v0.1.8.30.md) document the previous published release.
+- [v0.1.8.31 release notes](release-notes-v0.1.8.31.md) and [acceptance record](release-acceptance-v0.1.8.31.md) document the published stable release.
+- [v0.1.8.32 release notes](release-notes-v0.1.8.32.md) and [candidate acceptance record](release-acceptance-v0.1.8.32.md) document the current candidate.
+- [Desktop integration](desktop-integration.md) documents platform installation and file associations.
 - [Graphics benchmark](graphics-benchmark.md), [render diagnostics](render-diagnostics.md) and [instancing experiment](instancing-experiment.md) document optional development benchmarks.
 
 - `../PROJECT_STATUS.md` holds a concise snapshot of the current project state and outstanding work.

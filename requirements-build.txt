@@ -1,3 +1,5 @@
 PyYAML>=6
 ninja
 sphinx>=7,<9
+pytest>=8,<10
+pytest-xdist>=3,<4

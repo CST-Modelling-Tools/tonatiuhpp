@@ -1,4 +1,4 @@
-# Tonatiuh++ v0.1.8.31 — proposed release notes
+# Tonatiuh++ v0.1.8.31 — release notes
 
 ## Highlights
 
@@ -20,4 +20,14 @@ The canonical 500-million-ray Release simulation reproduced the accepted v0.1.8.
 
 GPU hardware instancing was promising in an opt-in matched synthetic OpenGL benchmark, but is NOT a production rendering feature of this release. Normal builds retain Coin3D and exclude graphics/construction/phase timing instrumentation. Production instancing, shadows and capability-based fallback are planned for a subsequent cycle subject to validation.
 
-See the [candidate acceptance record](release-acceptance-v0.1.8.31.md). Final cross-platform CI, package validation and publication are pending.
+## Known updater issue
+
+Some earlier installations (confirmed for v0.1.8.29 and v0.1.8.30) report "Update check returned an unrecognized response" even when MaintenanceTool successfully discovers v0.1.8.31. Close Tonatiuh++ and launch the MaintenanceTool located in its installation directory directly in updater mode. For example, on Windows with the default installation shown below:
+
+```powershell
+Start-Process -FilePath "C:\tonatiuhpp\MaintenanceTool.exe" -ArgumentList "--start-updater" -WorkingDirectory "C:\tonatiuhpp"
+```
+
+Confirm the installation version after completing the normal updater wizard. The response-parser fix is planned for v0.1.8.32; existing v0.1.8.31 binaries are not modified.
+
+See the [acceptance record](release-acceptance-v0.1.8.31.md). Cross-platform CI and production publication succeeded; independent downloaded package and installed-upgrade verification remain outstanding.

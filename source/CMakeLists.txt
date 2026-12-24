@@ -10,7 +10,7 @@ endif()
 
 # Component build files already require 3.28; declare the real minimum here.
 cmake_minimum_required(VERSION 3.28)
-project(TonatiuhPP VERSION 0.1.8.31 LANGUAGES CXX)
+project(TonatiuhPP VERSION 0.1.8.32 LANGUAGES CXX)
 
 # Name of the main GUI target (used for install-time deployment; logical target name)
 set(MAIN_APP_TARGET "tonatiuhpp-gui")
@@ -534,7 +534,8 @@ if(WIN32)
     list(APPEND _tonatiuhpp_p1_executables
       tonatiuhpp_scientific_equivalence_tests
       tonatiuhpp_math_tests tonatiuhpp_math_box2d_tests
-      tonatiuhpp_standard_random_tests)
+      tonatiuhpp_standard_random_tests tonatiuhpp_update_service_tests
+      tonatiuhpp_desktop_file_open_tests)
   endif()
 
   set(_tonatiuhpp_p1_runtime_dll_expressions)

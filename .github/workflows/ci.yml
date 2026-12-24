@@ -83,6 +83,10 @@ jobs:
         shell: bash
         run: python -m unittest discover -s tests/tooling -p 'test_*.py' -v
 
+      - name: Test desktop installer registration operations
+        shell: bash
+        run: node tests/tooling/test_windows_installer_registration.js
+
       # Enforce the production lambda policy on every PR/push, including
       # documentation-only diffs. This is read-only and requires no build.
       - name: Audit production C++ lambda expressions
@@ -95,11 +99,21 @@ jobs:
         run: python scripts/ci_change_classifier.py --check-docs "$RUNNER_TEMP/tonatiuhpp-ci-changed-paths.z"
 
       # Qt: use same mechanism everywhere to reduce OS-specific packaging pain
-      - name: Install Qt
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
+      - name: Install Qt (Linux/macOS)
+        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os != 'Windows' }}
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.6.3"
+          cache: true
+
+      # Reuse the production Release payload below and test it through the
+      # same IFW tools selected by the Windows release workflow.
+      - name: Install Qt and Qt IFW (Windows)
+        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.6.3"
+          tools: "tools_ifw,qt.tools.ifw.47"
           cache: true
 
       # Make Qt discoverable for both CMake and your compile probes on macOS/Linux
@@ -417,8 +431,8 @@ jobs:
         if: ${{ steps.changes.outputs.docs_only != 'true' }}
         shell: bash
         run: |
-          expected=220
-          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=221; fi
+          expected=222
+          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=223; fi
           python scripts/ctest_inventory.py --build-dir build --config Release --expect-count "$expected" --require-sentinels --json-out build/ctest-inventory.json
           python -c "import json; from pathlib import Path; d=json.loads(Path('build/ctest-inventory.json').read_text(encoding='utf-8')); fast=[t for t in d['tests'] if 'fast' in t['labels']]; unit=[t for t in fast if 'unit' in t['labels']]; print('fast/unit:',len(fast),len(unit)); assert (len(fast),len(unit)) == (16,13)"
 
@@ -428,7 +442,7 @@ jobs:
         run: |
           ctest --test-dir build -C Release --output-on-failure --output-junit "${GITHUB_WORKSPACE}/build/ctest-results.xml"
 
-      # The standard inventory is 220 Linux/macOS or 221 Windows. Separately
+      # The standard inventory is 222 Linux/macOS or 223 Windows. Separately
       # enable six real display-backed GUI CTests (4 scientific, Undo/Redo
       # and window placement); the main inventory excludes these six.
       - name: Install native Linux GUI display dependencies
@@ -631,6 +645,25 @@ jobs:
             export QT_QPA_PLATFORM=cocoa
             "${args[@]}"
           fi
+
+      # Unlike payload acceptance, this executes binarycreator's installer
+      # and the installed MaintenanceTool on the disposable hosted VM.
+      - name: Require actual Windows IFW registration and uninstall
+        id: windows_ifw_registration
+        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
+        timeout-minutes: 35
+        shell: pwsh
+        run: |
+          python tests/integration/installation/run_windows_ifw_registration.py --output-dir build/tests/windows_ifw_registration
+          if ($LASTEXITCODE -ne 0) { throw "Windows IFW registration acceptance failed" }
+
+      - name: Upload Windows IFW registration evidence
+        if: ${{ always() && runner.os == 'Windows' && (steps.windows_ifw_registration.outcome == 'success' || steps.windows_ifw_registration.outcome == 'failure') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-ifw-registration
+          path: build/tests/windows_ifw_registration/
+          if-no-files-found: warn
 
       - name: Upload build artifacts
         if: ${{ always() && steps.changes.outputs.docs_only != 'true' }}

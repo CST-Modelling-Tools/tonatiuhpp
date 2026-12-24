@@ -35,6 +35,7 @@ set(HEADERS
     core/GuiTraceSessionExecution.h
     core/TonatiuhCore.h
     headless/HeadlessScriptFluxBackend.h
+    desktop/DesktopFileOpenRequests.h
     main/CustomSplashScreen.h
     main/Document.h
     main/LineEditPlaceHolder.h
@@ -476,8 +477,14 @@ endif()
 
 # Keep on-disk name as "tonatiuhpp" except for the macOS app bundle.
 if(APPLE)
+    target_sources(${ProjectName} PRIVATE desktop/Tonatiuh.icns)
+    set_source_files_properties(desktop/Tonatiuh.icns PROPERTIES
+        MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(${ProjectName} PROPERTIES
         OUTPUT_NAME "tonatiuhpp-gui"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/desktop/Info.plist.in"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "org.cst-modelling-tools.tonatiuhpp"
+        MACOSX_BUNDLE_ICON_FILE "Tonatiuh.icns"
         MACOSX_BUNDLE_BUNDLE_NAME "TonatiuhPP"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${ProjectVersion}"
         MACOSX_BUNDLE_BUNDLE_VERSION "${ProjectVersion}"
@@ -543,6 +550,15 @@ install(TARGETS ${ProjectName}
   LIBRARY DESTINATION "${GLOBAL_INSTALL_BIN_DIR}"
   ARCHIVE DESTINATION "${GLOBAL_INSTALL_BIN_DIR}"
 )
+
+if(UNIX AND NOT APPLE)
+    # IFW registers these assets in the user's XDG data directory. Archive
+    # users may invoke the same helper explicitly after extraction.
+    install(FILES desktop/Tonatiuh.png desktop/tonatiuhpp-mime.xml
+        DESTINATION share/tonatiuhpp/desktop)
+    install(PROGRAMS desktop/register-linux-desktop.sh
+        DESTINATION share/tonatiuhpp/desktop)
+endif()
 
 # Explicit opt-in; production/release and ordinary test builds contain no
 # graphics benchmark code or frame timers.

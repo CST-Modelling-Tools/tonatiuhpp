@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleExecutable</key><string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+    <key>CFBundleIdentifier</key><string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
+    <key>CFBundleName</key><string>${MACOSX_BUNDLE_BUNDLE_NAME}</string>
+    <key>CFBundleDisplayName</key><string>Tonatiuh++</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
+    <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+    <key>CFBundleIconFile</key><string>Tonatiuh.icns</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Tonatiuh++ project</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Default</string>
+            <key>CFBundleTypeIconFile</key><string>Tonatiuh.icns</string>
+            <key>LSItemContentTypes</key><array><string>org.cst-modelling-tools.tonatiuhpp.project</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Tonatiuh++ script</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Default</string>
+            <key>CFBundleTypeIconFile</key><string>Tonatiuh.icns</string>
+            <key>LSItemContentTypes</key><array><string>org.cst-modelling-tools.tonatiuhpp.script</string></array>
+        </dict>
+    </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.cst-modelling-tools.tonatiuhpp.project</string>
+            <key>UTTypeDescription</key><string>Tonatiuh++ project</string>
+            <key>UTTypeIconFile</key><string>Tonatiuh.icns</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>tnhpp</string></array>
+                <key>public.mime-type</key><string>application/x-tonatiuhpp-project</string>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.cst-modelling-tools.tonatiuhpp.script</string>
+            <key>UTTypeDescription</key><string>Tonatiuh++ script</string>
+            <key>UTTypeIconFile</key><string>Tonatiuh.icns</string>
+            <key>UTTypeConformsTo</key><array><string>public.plain-text</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key><array><string>tnhpps</string></array>
+                <key>public.mime-type</key><string>application/x-tonatiuhpp-script</string>
+            </dict>
+        </dict>
+    </array>
+</dict>
+</plist>

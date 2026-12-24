@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE_ID = "com.tonatiuhpp.app"
@@ -137,6 +138,59 @@ def find_macos_app_bundle(staging_dir: Path) -> Path:
     return app_bundles[0]
 
 
+DESKTOP_BUNDLE_ID = "org.cst-modelling-tools.tonatiuhpp"
+DESKTOP_TYPES = {
+    "tnhpp": ("project", "application/x-tonatiuhpp-project"),
+    "tnhpps": ("script", "application/x-tonatiuhpp-script"),
+}
+
+
+def validate_macos_document_types(info: dict, contents_dir: Path) -> None:
+    if info.get("CFBundleIdentifier") != DESKTOP_BUNDLE_ID:
+        raise SystemExit("Incorrect macOS application bundle identifier.")
+    icon = contents_dir / "Resources" / "Tonatiuh.icns"
+    if (info.get("CFBundleIconFile") != icon.name or not icon.is_file()
+            or icon.read_bytes()[:4] != b"icns"):
+        raise SystemExit("macOS application icon is missing or invalid.")
+    exported = {item.get("UTTypeIdentifier"): item
+                for item in info.get("UTExportedTypeDeclarations", [])}
+    documents = info.get("CFBundleDocumentTypes", [])
+    for extension, (kind, mime) in DESKTOP_TYPES.items():
+        uid = f"{DESKTOP_BUNDLE_ID}.{kind}"
+        declaration = exported.get(uid, {})
+        tags = declaration.get("UTTypeTagSpecification", {})
+        if (tags.get("public.filename-extension") != [extension]
+                or tags.get("public.mime-type") != mime
+                or declaration.get("UTTypeIconFile") != icon.name
+                or not any(uid in doc.get("LSItemContentTypes", [])
+                           and doc.get("CFBundleTypeRole") == "Editor"
+                           and doc.get("CFBundleTypeIconFile") == icon.name
+                           for doc in documents)):
+            raise SystemExit(f"macOS document registration is incomplete: {extension}")
+
+
+def verify_linux_desktop_assets(staging_dir: Path) -> None:
+    desktop = staging_dir / "share" / "tonatiuhpp" / "desktop"
+    helper = desktop / "register-linux-desktop.sh"
+    icon = desktop / "Tonatiuh.png"
+    mime = desktop / "tonatiuhpp-mime.xml"
+    if not helper.is_file() or not os.access(helper, os.X_OK):
+        raise SystemExit(f"Linux desktop registration helper missing/not executable: {helper}")
+    if not icon.is_file() or icon.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
+        raise SystemExit(f"Linux desktop icon missing or invalid: {icon}")
+    ns = "{http://www.freedesktop.org/standards/shared-mime-info}"
+    try:
+        root = ET.parse(mime).getroot()
+    except (OSError, ET.ParseError) as exc:
+        raise SystemExit(f"Linux desktop MIME definition invalid: {mime}: {exc}") from exc
+    for extension, (_, mime_type) in DESKTOP_TYPES.items():
+        if not any(node.get("type") == mime_type
+                   and any(glob.get("pattern") == f"*.{extension}"
+                           for glob in node.findall(ns + "glob"))
+                   for node in root.findall(ns + "mime-type")):
+            raise SystemExit(f"Linux MIME registration is incomplete: {extension}")
+
+
 def validate_macos_app_bundle(app_bundle: Path) -> None:
     contents_dir = app_bundle / "Contents"
     info_plist = contents_dir / "Info.plist"
@@ -152,6 +206,8 @@ def validate_macos_app_bundle(app_bundle: Path) -> None:
         info = plistlib.loads(info_plist.read_bytes())
     except Exception as exc:
         raise SystemExit(f"macOS Info.plist is not readable: {info_plist}: {exc}") from exc
+
+    validate_macos_document_types(info, contents_dir)
 
     executable_name = info.get("CFBundleExecutable")
     if not executable_name:
@@ -356,6 +412,7 @@ def verify_linux_qt_plugin_versions(plugin_files: list[Path], qt_version: str) -
 
 
 def verify_linux_bundling(staging_dir: Path, verbose: bool = False) -> None:
+    verify_linux_desktop_assets(staging_dir)
     bin_dir = staging_dir / "bin"
     lib_dir = staging_dir / "lib"
     gui_binary = bin_dir / "tonatiuhpp-gui"

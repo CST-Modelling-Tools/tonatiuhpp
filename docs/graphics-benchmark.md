@@ -306,3 +306,17 @@ python -m pip install -r requirements-build.txt
 ```
 
 The requirements file is shared by local development, CI and release workflows. These build dependencies are separate from the external Python automation package's runtime dependencies.
+
+
+## v0.1.8.32 forced native scene-cache experiment (reverted)
+
+The temporary Coin selectable-subtree ON versus AUTO render-cache experiment was tested on the maintainer's Windows laptop with the real planar-mirror viewer fixture, 30 orbit frames and two repetitions for each size/shadow/policy combination. Mean of the two frame-time medians:
+
+| Mirrors | Shadows | AUTO (ms) | ON (ms) |
+| ---: | --- | ---: | ---: |
+| 10000 | On | 16.57 | 129.67 |
+| 10000 | Off | 16.61 | 16.61 |
+| 70000 | On | 54.77 | 915.43 |
+| 70000 | Off | 59.40 | 62.63 |
+
+With shadows enabled, forcing caching was 7.8x and 16.7x slower. Without shadows there was no useful improvement; peak sampled private memory also increased. The temporary code, benchmark option and tooling changes were reversed by the maintainer. The normal Coin renderer and AUTO policy remain unchanged; no production hardware instancing or rendering speedup is claimed. Production instancing remains a later-cycle milestone requiring full-viewer, scientific, visual, interaction and portability acceptance.

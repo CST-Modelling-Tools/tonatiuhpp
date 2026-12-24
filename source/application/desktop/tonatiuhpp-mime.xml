@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+    <mime-type type="application/x-tonatiuhpp-project">
+        <comment>Tonatiuh++ project</comment>
+        <glob pattern="*.tnhpp"/>
+    </mime-type>
+    <mime-type type="application/x-tonatiuhpp-script">
+        <comment>Tonatiuh++ script</comment>
+        <sub-class-of type="text/plain"/>
+        <glob pattern="*.tnhpps"/>
+    </mime-type>
+</mime-info>

@@ -41,12 +41,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           submodules: recursive
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -54,7 +54,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.6.3"
-          tools: "tools_ifw"
+          tools: "tools_ifw,qt.tools.ifw.47"
           cache: true
 
       - name: Export Qt prefix (macOS/Linux)
@@ -200,7 +200,7 @@ jobs:
           echo "macOS release architecture: ${TONATIUHPP_MACOS_ARCH}"
 
       - name: Cache third-party deps
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             third_party/_install
@@ -345,6 +345,16 @@ jobs:
             fi
           done < <(find "${APP_BUNDLE_PATH}/Contents/Frameworks" "${APP_BUNDLE_PATH}/Contents/MacOS/plugins" -type f -print0 2>/dev/null)
 
+          python - "${APP_BUNDLE_PATH}" <<'PY'
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "installer")
+          from prepare_ifw_payload import validate_macos_app_bundle
+
+          validate_macos_app_bundle(Path(sys.argv[1]))
+          PY
+
           echo "Validated macOS artifact: ${APP_BUNDLE_PATH}"
 
       - name: Pack
@@ -448,14 +458,14 @@ jobs:
           PY
 
       - name: Upload IFW repository artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ifw-repository-${{ matrix.ifw_platform }}
           path: installer/repositories/${{ matrix.ifw_platform }}/
 
       - name: Upload Linux artifact
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: asset-${{ runner.os }}
           path: |
@@ -465,7 +475,7 @@ jobs:
 
       - name: Upload macOS arm64 artifact
         if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: asset-macos-${{ matrix.asset_arch }}
           path: |
@@ -478,12 +488,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           submodules: recursive
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -494,7 +504,7 @@ jobs:
         with:
           version: "6.10.1"
           arch: "win64_msvc2022_64"
-          tools: "tools_ifw"
+          tools: "tools_ifw,qt.tools.ifw.47"
           cache: true
 
       - name: Set up MSVC dev environment
@@ -625,7 +635,7 @@ jobs:
           "TONATIUH_EIGEN_ROOT=$eigenRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Cache third-party deps
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             third_party/_install
@@ -696,7 +706,7 @@ jobs:
           [System.IO.File]::WriteAllText("$asset.sha256", "$hash  $assetName`n", [System.Text.Encoding]::ASCII)
 
       - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: asset-windows
           path: |
@@ -704,7 +714,7 @@ jobs:
             installer/output/TonatiuhPP-${{ steps.project_version.outputs.version }}-windows-x64.exe.sha256
 
       - name: Upload Windows IFW repository artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ifw-repository-windows
           path: installer/repositories/windows/
@@ -721,7 +731,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Resolve release metadata
         shell: bash
@@ -736,13 +746,13 @@ jobs:
           echo "TONATIUHPP_VERSION=${version}" >> "$GITHUB_ENV"
 
       - name: Download release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: assets
           pattern: asset-*
 
       - name: Download IFW repositories
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: ifw-repositories
           pattern: ifw-repository-*
@@ -787,19 +797,19 @@ jobs:
           done
 
       - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: pages
 
       - name: Deploy GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
       - name: Publish GitHub release assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: Tonatiuh++ v${{ env.TONATIUHPP_VERSION }}
           body_path: docs/release-notes-v${{ env.TONATIUHPP_VERSION }}.md
