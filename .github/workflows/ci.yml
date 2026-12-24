@@ -83,6 +83,10 @@ jobs:
         shell: bash
         run: python -m unittest discover -s tests/tooling -p 'test_*.py' -v
 
+      - name: Test desktop installer registration operations
+        shell: bash
+        run: node tests/tooling/test_windows_installer_registration.js
+
       # Enforce the production lambda policy on every PR/push, including
       # documentation-only diffs. This is read-only and requires no build.
       - name: Audit production C++ lambda expressions
@@ -417,8 +421,8 @@ jobs:
         if: ${{ steps.changes.outputs.docs_only != 'true' }}
         shell: bash
         run: |
-          expected=220
-          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=221; fi
+          expected=222
+          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=223; fi
           python scripts/ctest_inventory.py --build-dir build --config Release --expect-count "$expected" --require-sentinels --json-out build/ctest-inventory.json
           python -c "import json; from pathlib import Path; d=json.loads(Path('build/ctest-inventory.json').read_text(encoding='utf-8')); fast=[t for t in d['tests'] if 'fast' in t['labels']]; unit=[t for t in fast if 'unit' in t['labels']]; print('fast/unit:',len(fast),len(unit)); assert (len(fast),len(unit)) == (16,13)"
 
@@ -428,7 +432,7 @@ jobs:
         run: |
           ctest --test-dir build -C Release --output-on-failure --output-junit "${GITHUB_WORKSPACE}/build/ctest-results.xml"
 
-      # The standard inventory is 220 Linux/macOS or 221 Windows. Separately
+      # The standard inventory is 222 Linux/macOS or 223 Windows. Separately
       # enable six real display-backed GUI CTests (4 scientific, Undo/Redo
       # and window placement); the main inventory excludes these six.
       - name: Install native Linux GUI display dependencies

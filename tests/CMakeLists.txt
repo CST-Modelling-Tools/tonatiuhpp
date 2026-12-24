@@ -90,6 +90,33 @@ add_test(NAME headless.update_commands
 set_tests_properties(headless.update_commands PROPERTIES
   LABELS "headless;fast;smoke" TIMEOUT 45)
 
+# Exercise the shared updater against a controlled subprocess, without network
+# access or a real installation. The regular app still discovers MaintenanceTool.
+add_executable(tonatiuhpp_update_service_tests
+  integration/cli/IfwUpdateServiceTests.cpp
+  ../source/application/updater/IfwUpdateService.cpp
+  ../source/application/updater/IfwUpdateService.h)
+set_target_properties(tonatiuhpp_update_service_tests PROPERTIES AUTOMOC ON)
+target_include_directories(tonatiuhpp_update_service_tests PRIVATE
+  ../source/application/updater)
+target_link_libraries(tonatiuhpp_update_service_tests PRIVATE Qt6::Core)
+add_test(NAME headless.update_service COMMAND tonatiuhpp_update_service_tests)
+set_tests_properties(headless.update_service PROPERTIES
+  LABELS "headless;regression" TIMEOUT 120
+  WORKING_DIRECTORY "$<TARGET_FILE_DIR:tonatiuhpp_update_service_tests>")
+
+# Native desktop file-open event classification requires QtGui types only;
+# no display, widgets, scientific kernel or SoQt initialization.
+add_executable(tonatiuhpp_desktop_file_open_tests
+  integration/desktop/DesktopFileOpenRequestsTests.cpp)
+target_include_directories(tonatiuhpp_desktop_file_open_tests PRIVATE
+  ../source/application/desktop)
+target_link_libraries(tonatiuhpp_desktop_file_open_tests PRIVATE Qt6::Gui)
+add_test(NAME desktop.file_open_requests COMMAND tonatiuhpp_desktop_file_open_tests)
+set_tests_properties(desktop.file_open_requests PROPERTIES
+  LABELS "regression" TIMEOUT 30
+  WORKING_DIRECTORY "$<TARGET_FILE_DIR:tonatiuhpp_desktop_file_open_tests>")
+
 # Real Qt/SoQt/OpenGL GUI workflows require an actual display. Keep the
 # accepted 180/179 default build-tree CTest inventory stable until each runner
 # has demonstrated native graphics support.

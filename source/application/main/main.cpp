@@ -1,6 +1,9 @@
 #include <QApplication>
-#ifdef TONATIUHPP_CONSTRUCTION_TIMING
 #include <QEvent>
+#include <QProcess>
+#include <QTimer>
+#include "desktop/DesktopFileOpenRequests.h"
+#ifdef TONATIUHPP_CONSTRUCTION_TIMING
 #include "view/GuiEventTiming.h"
 #endif
 #include <QCoreApplication>
@@ -81,10 +84,33 @@ TonatiuhGuiEventTiming::Kind eventKind(QEvent::Type type)
     }
 }
 
-class DiagnosticApplication final : public QApplication
+#endif
+
+class DesktopApplication final : public QApplication
 {
 public:
-    DiagnosticApplication(int& argc, char** argv) : QApplication(argc, argv) {}
+    DesktopApplication(int& argc, char** argv) : QApplication(argc, argv) {}
+
+    QStringList takeFileOpenRequests() { return m_requests.takePending(); }
+
+    void openIndependentDocuments(const QStringList& files)
+    {
+        for (const QString& file : files) {
+            // A Finder open during processEvents() in a running trace or
+            // script must not replace the live scene. Match Windows/Linux
+            // shell opening: start an independent GUI with a positional file.
+            if (!QProcess::startDetached(applicationFilePath(), QStringList{file}))
+                qWarning("Cannot start Tonatiuh++ to open %s", qPrintable(file));
+        }
+    }
+
+    void enableDesktopFileOpening()
+    {
+        m_ready = true;
+        scheduleFileOpenDispatch();
+    }
+
+#ifdef TONATIUHPP_CONSTRUCTION_TIMING
     bool notify(QObject* receiver, QEvent* event) override
     {
         if (!TonatiuhGuiEventTiming::active || !receiver || !event)
@@ -93,8 +119,40 @@ public:
             static_cast<int>(event->type()), receiver->metaObject()->className());
         return QApplication::notify(receiver, event);
     }
-};
 #endif
+
+protected:
+    bool event(QEvent* event) override
+    {
+        if (event->type() == QEvent::FileOpen &&
+            m_requests.enqueue(*static_cast<QFileOpenEvent*>(event))) {
+            if (m_ready)
+                scheduleFileOpenDispatch();
+            event->accept();
+            return true;
+        }
+        return QApplication::event(event);
+    }
+
+private:
+    void scheduleFileOpenDispatch()
+    {
+        if (m_dispatchScheduled)
+            return;
+        m_dispatchScheduled = true;
+        QTimer::singleShot(0, this, &DesktopApplication::dispatchFileOpenRequests);
+    }
+
+    void dispatchFileOpenRequests()
+    {
+        m_dispatchScheduled = false;
+        openIndependentDocuments(takeFileOpenRequests());
+    }
+
+    DesktopFileOpenRequests m_requests;
+    bool m_ready = false;
+    bool m_dispatchScheduled = false;
+};
 
 SoCamera* guiCameraForViewer(SoQtExaminerViewer* viewer)
 { return viewer->getCamera(); }
@@ -127,9 +185,8 @@ QString startupFileFromPositionalArguments(const QStringList& arguments, QString
 {
     QStringList startupFiles;
     for (const QString& argument : arguments) {
-        const QString suffix = QFileInfo(argument).suffix();
-        if (suffix.compare("tnhpp", Qt::CaseInsensitive) == 0 ||
-            suffix.compare("tnhpps", Qt::CaseInsensitive) == 0)
+        if (DesktopFileOpenRequests::isProject(argument) ||
+            DesktopFileOpenRequests::isScript(argument))
             startupFiles.append(argument);
     }
 
@@ -161,11 +218,7 @@ int main(int argc, char** argv)
     }
 
     // application
-#ifdef TONATIUHPP_CONSTRUCTION_TIMING
-    DiagnosticApplication app(argc, argv);
-#else
-    QApplication app(argc, argv);
-#endif
+    DesktopApplication app(argc, argv);
 #ifdef TONATIUHPP_NATIVE_GUI_TEST
     // The automated native-GUI harness must not write to a maintainer's
     // real registry/preferences. All Tonatiuh/Cyprus settings constructors
@@ -243,8 +296,7 @@ int main(int argc, char** argv)
         fileFromPositionalArgument = !fileName.isEmpty();
     }
 
-    QFileInfo fileInfo(fileName);
-    const bool isScriptFile = fileInfo.suffix().compare("tnhpps", Qt::CaseInsensitive) == 0;
+    const bool isScriptFile = DesktopFileOpenRequests::isScript(fileName);
     const bool openScriptWindow = isScriptFile && (fileFromPositionalArgument || parser.isSet(optionWindow));
     if (!isScriptFile || openScriptWindow)
     {
@@ -259,6 +311,15 @@ int main(int argc, char** argv)
 
         splash.setMessage("Creating window");
 
+        // Finder can deliver its initial QFileOpenEvent while the splash
+        // processes startup events. Prefer a single native document in the
+        // first window when no explicit command-line file was supplied.
+        QStringList nativeFiles = app.takeFileOpenRequests();
+        if (fileName.isEmpty() && !nativeFiles.isEmpty())
+            fileName = nativeFiles.takeFirst();
+        if (!fileName.isEmpty())
+            nativeFiles.removeAll(QFileInfo(fileName).absoluteFilePath());
+
         MainWindow mw(fileName, &splash);
         mw.show();
 #ifdef TONATIUHPP_NATIVE_GUI_TEST
@@ -267,8 +328,22 @@ int main(int argc, char** argv)
         splash.setFinishWindow();
         if (!startupWarning.isEmpty())
             QMessageBox::warning(&mw, "Tonatiuh", startupWarning);
-        if (isScriptFile)
+        if (DesktopFileOpenRequests::isScript(fileName))
             mw.openFileScript(fileName);
+
+        // Startup can also receive file events during MainWindow creation.
+        // Consume one in the empty first window; route the remaining ones
+        // through a separate process just as for subsequent Finder opens.
+        nativeFiles.append(app.takeFileOpenRequests());
+        if (fileName.isEmpty() && !nativeFiles.isEmpty()) {
+            fileName = nativeFiles.takeFirst();
+            mw.fileOpen(fileName);
+        }
+        if (!fileName.isEmpty())
+            nativeFiles.removeAll(QFileInfo(fileName).absoluteFilePath());
+        nativeFiles.removeDuplicates();
+        app.openIndependentDocuments(nativeFiles);
+        app.enableDesktopFileOpening();
 
         int code = app.exec();
         return code;

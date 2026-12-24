@@ -534,7 +534,8 @@ if(WIN32)
     list(APPEND _tonatiuhpp_p1_executables
       tonatiuhpp_scientific_equivalence_tests
       tonatiuhpp_math_tests tonatiuhpp_math_box2d_tests
-      tonatiuhpp_standard_random_tests)
+      tonatiuhpp_standard_random_tests tonatiuhpp_update_service_tests
+      tonatiuhpp_desktop_file_open_tests)
   endif()
 
   set(_tonatiuhpp_p1_runtime_dll_expressions)

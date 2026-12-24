@@ -20,6 +20,7 @@ public:
     Q_ENUM(Status)
 
     explicit IfwUpdateService(QObject* parent = nullptr);
+    explicit IfwUpdateService(const QString& maintenanceToolPath, QObject* parent = nullptr);
     ~IfwUpdateService();
 
     void checkForUpdates();
@@ -43,8 +44,6 @@ private:
     void failCheck(const QString& message, const QString& details = QString());
 
     static QString locateMaintenanceTool();
-    static bool outputIndicatesUpdates(const QString& output);
-    static bool outputIndicatesNoUpdates(const QString& output);
 
     QProcess* m_process;
     Status m_status;

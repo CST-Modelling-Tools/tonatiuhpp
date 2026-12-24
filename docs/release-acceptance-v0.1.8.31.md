@@ -1,6 +1,6 @@
-# Tonatiuh++ v0.1.8.31 — release acceptance record (candidate)
+# Tonatiuh++ v0.1.8.31 — release acceptance record
 
-**Proposed release:** v0.1.8.31, not published. **Previous published release:** v0.1.8.30, source `e94a906658da0c9e1c37db6af57cb7039b691438` (PR #78). **Scientifically tested engineering revision:** `a4e67728164ffa4d622e85847f677f371be12bcb`, branch `fix/camera-projection-windows-gui`. Versioned candidate commit, cross-platform CI, packaging and publication remain pending.
+**Published release:** v0.1.8.31, source `345e76b270f6d1f1b03c0350983d1d6fb57308aa` (PR #79). **Previous published release:** v0.1.8.30, source `e94a906658da0c9e1c37db6af57cb7039b691438` (PR #78). **Scientifically tested engineering revision:** `a4e67728164ffa4d622e85847f677f371be12bcb`, branch `fix/camera-projection-windows-gui`. The maintainer merged PR #79 after successful cross-platform CI and published v0.1.8.31. The production workflow succeeded (run #51449317976).
 
 ## Acceptance gates
 
@@ -16,9 +16,11 @@
 | Generated grid audit | PASS (local read-only) | All 10,000 CSV/binary cells bitwise identical, finite/nonnegative; independent statistics and historical numerical tolerances |
 | Controlled performance comparison | INCONCLUSIVE; explicit exception accepted | All three ABBA blocks favor the candidate, but stability criteria failed |
 | Versioned local validation | PASS (local) | 227/227 CTests (260.80 s); Python tooling 76 passed, three expected skips (59.000 s); zero production lambda findings across 458 files; immutable reference verifier PASS |
-| Windows/Linux/macOS CI | PENDING | Final candidate, including dependency changes |
-| Optimized packaging and installed-runtime validation | PENDING | Validate actual release artifacts and checksums |
-| Tag and production publication | NOT AUTHORIZED | Require explicit maintainer approval |
+| Windows/Linux/macOS CI | PASS | PR #79, all three jobs passed |
+| Optimized packaging | PASS (hosted) | Release run #51449317976; five packages and companion checksums published |
+| Independent installed-runtime and checksum verification | PENDING | Download/hash packages and validate installed runtime |
+| Previous-version GUI update check | FAIL | v0.1.8.29/.30 GUI rejects successful IFW XML response; direct MaintenanceTool check succeeds |
+| Tag and production publication | PASS | Maintainer authorized release; production run #51449317976 succeeded |
 
 ## Changes and graphics evidence
 
@@ -67,6 +69,6 @@ All three blocks favor the candidate, but all five stability checks exceeded the
 
 **Verdict: INCONCLUSIVE / UNSTABLE ENVIRONMENT.** On 2026-12-23 the maintainer explicitly accepted Option B: accept the residual uncertainty without lowering stability thresholds or claiming a performance PASS. No confirmed regression or controlled speedup is established. Preserve `v0.1.8.30-vs-v0.1.8.31-20261223-204955-206/report.md` and `report.json` in the external archive.
 
-## Remaining release gates
+## Post-publication follow-up
 
-Versioned normal Release validation passed locally. Review the branch diff and obtain cross-platform CI. Verify optimized packages/installer metadata and integrity on the supported platforms. Do not tag or publish without explicit maintainer authorization. Update this record and PROJECT_STATUS after verified integration/publication. No experimental renderer is shipped in normal binaries.
+Direct MaintenanceTool checks from the v0.1.8.18, v0.1.8.29 and v0.1.8.30 installations returned exit code 0 and valid update XML for v0.1.8.31. The older v0.1.8.29 and v0.1.8.30 GUI reports an unrecognized response because the common update service recognizes prose but not the XML. The source in v0.1.8.31 is unchanged. This establishes a response-classification defect, not failure to retrieve update metadata; it does not establish when the defect first became observable. Successful direct upgrade and independent package hash checks remain unreported. The corrective milestone is tracked in PROJECT_STATUS.md for v0.1.8.32; existing release artifacts and scientific reference remain unchanged.
