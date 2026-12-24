@@ -28,4 +28,6 @@ An initial native local file-open event can populate the first GUI window. Furth
 
 ## Native installer acceptance
 
+The Windows hosted CI transaction generates and runs a real IFW installer with an isolated local repository, checks the current-user registry and icon resource with the installed association checker, verifies no change to UserChoice or the system registration, and runs MaintenanceTool purge. The acceptance artifact contains the installation, registry and cleanup evidence. This automation is restricted to disposable GitHub-hosted Windows runners. It does not simulate Explorer interaction, replace a previously selected alternative or validate previous-version upgrades and elevated installation.
+
 Test in isolated desktop users or virtual machines. Install in a path containing spaces, verify the OS lists Tonatiuh++ as a supported handler, both file icons, both double-click paths, no automatic script execution, preservation of a previously selected alternative, and install/upgrade/uninstall. On Linux also test multiple installations and check MIME cache refresh; on macOS test both a fresh Finder launch and opening a second document while the application is running. Package metadata and tooling tests alone do not prove native installer or desktop acceptance.

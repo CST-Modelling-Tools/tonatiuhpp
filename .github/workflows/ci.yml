@@ -99,11 +99,21 @@ jobs:
         run: python scripts/ci_change_classifier.py --check-docs "$RUNNER_TEMP/tonatiuhpp-ci-changed-paths.z"
 
       # Qt: use same mechanism everywhere to reduce OS-specific packaging pain
-      - name: Install Qt
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
+      - name: Install Qt (Linux/macOS)
+        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os != 'Windows' }}
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.6.3"
+          cache: true
+
+      # Reuse the production Release payload below and test it through the
+      # same IFW tools selected by the Windows release workflow.
+      - name: Install Qt and Qt IFW (Windows)
+        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.6.3"
+          tools: "tools_ifw,qt.tools.ifw.47"
           cache: true
 
       # Make Qt discoverable for both CMake and your compile probes on macOS/Linux
@@ -635,6 +645,25 @@ jobs:
             export QT_QPA_PLATFORM=cocoa
             "${args[@]}"
           fi
+
+      # Unlike payload acceptance, this executes binarycreator's installer
+      # and the installed MaintenanceTool on the disposable hosted VM.
+      - name: Require actual Windows IFW registration and uninstall
+        id: windows_ifw_registration
+        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
+        timeout-minutes: 35
+        shell: pwsh
+        run: |
+          python tests/integration/installation/run_windows_ifw_registration.py --output-dir build/tests/windows_ifw_registration
+          if ($LASTEXITCODE -ne 0) { throw "Windows IFW registration acceptance failed" }
+
+      - name: Upload Windows IFW registration evidence
+        if: ${{ always() && runner.os == 'Windows' && (steps.windows_ifw_registration.outcome == 'success' || steps.windows_ifw_registration.outcome == 'failure') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-ifw-registration
+          path: build/tests/windows_ifw_registration/
+          if-no-files-found: warn
 
       - name: Upload build artifacts
         if: ${{ always() && steps.changes.outputs.docs_only != 'true' }}
