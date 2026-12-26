@@ -4,7 +4,7 @@ name: Filament prototype CI
 # exists on master. Do not trigger on master pushes or production PRs.
 on:
   push:
-    branches: [experiment/filament-ci]
+    branches: [experiment/filament-ci, experiment/filament-linux-ci]
     paths:
       - 'experiments/filament/**'
       - '.github/workflows/filament-prototype.yml'
@@ -17,17 +17,13 @@ jobs:
   build:
     name: Filament compile/test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.target == 'linux' && 90 || 30 }}
     strategy:
       fail-fast: false
+      # The corrective branch runs only Linux; normal experiment pushes
+      # retain the full three-platform matrix.
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux
-          - os: macos-15
-            target: mac
-          - os: windows-2022
-            target: windows
+        include: ${{ fromJSON(github.ref_name == 'experiment/filament-linux-ci' && '[{"os":"ubuntu-24.04","target":"linux"}]' || '[{"os":"ubuntu-24.04","target":"linux"},{"os":"macos-15","target":"mac"},{"os":"windows-2022","target":"windows"}]') }}
 
     steps:
       - uses: actions/checkout@v5
@@ -59,8 +55,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-17 libc++-17-dev libc++abi-17-dev ninja-build \
-            libgl1-mesa-dev libx11-xcb-dev libxkbcommon-dev libxcb-cursor0
+            clang-17 lld-17 libc++-17-dev libc++abi-17-dev ninja-build \
+            mesa-common-dev libgl1-mesa-dev libxi-dev libxxf86vm-dev \
+            libxrandr-dev libxinerama-dev libxcursor-dev libx11-xcb-dev \
+            libgbm-dev libdrm-dev libvulkan1 mesa-vulkan-drivers \
+            libxkbcommon-dev libxcb-cursor0
+          # Stay on CMake 3.x for the vendored upstream build while meeting
+          # the standalone prototype's CMake >= 3.28 requirement.
+          python -m pip install cmake==3.31.6
           echo "CC=clang-17" >> "$GITHUB_ENV"
           echo "CXX=clang++-17" >> "$GITHUB_ENV"
 
@@ -69,7 +71,20 @@ jobs:
         shell: pwsh
         run: ./scripts/setup_msvc_dev_environment.ps1
 
+      - name: Cache pinned Linux source-built SDK
+        if: runner.os == 'Linux'
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/filament-linux-sdk
+          key: filament-linux-ubuntu24.04-x64-clang17-cmake3.31.6-${{ hashFiles('experiments/filament/build_linux_sdk.sh', '.github/workflows/filament-prototype.yml') }}
+
+      - name: Build or verify Linux SDK against runner glibc
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash experiments/filament/build_linux_sdk.sh "$RUNNER_TEMP/filament-linux-sdk" filament-ci-evidence
+
       - name: Download and verify official Filament SDK
+        if: runner.os != 'Linux'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -148,5 +163,5 @@ jobs:
         if: always()
         shell: bash
         run: |
-          echo 'Native compile/link, SDK digest, geometry and tooling checks only.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Native compile/link, SDK provenance, geometry and tooling checks only.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Hardware rendering, shadow quality, GPU performance and scientific release acceptance: NOT ASSESSED.' >> "$GITHUB_STEP_SUMMARY"

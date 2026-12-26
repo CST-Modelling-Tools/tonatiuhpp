@@ -10,7 +10,7 @@ Coin fixture's Z-up coordinates. The display materials are illustrative.
 
 ## Dependencies and build
 
-Use the official [Filament v1.82.0 desktop SDK](https://github.com/google/filament/releases/tag/v1.82.0)
+Use the matching [Filament v1.82.0 desktop SDK](https://github.com/google/filament/releases/tag/v1.82.0)
 and the matching bundled material compiler. See the [pinned SDK linking
 instructions](https://github.com/google/filament/blob/v1.82.0/filament/README.md).
 Keep the SDK and build outside the source-controlled experiment. Record the
@@ -33,7 +33,8 @@ python experiments/filament/test_benchmark.py -v
 
 Use a single-config Release build. On macOS use the matching single-architecture
 SDK and Qt kit; Metal is the intended native backend. On Linux use the
-matching Clang/libc++ SDK and Qt xcb window (X11 or XWayland); direct Wayland
+matching Clang/libc++ SDK built on a compatible Linux baseline (see below)
+and Qt xcb window (X11 or XWayland); direct Wayland
 integration is not implemented. Windows uses OpenGL or Vulkan, not D3D11.
 The default backend is resolved by Filament; explicit options are
 `--backend opengl`, `--backend vulkan`, `--backend metal` as supported on the
@@ -276,27 +277,41 @@ were enabled. These are submission intervals, not GPU timings, and no
 universal backend preference is justified.
 
 The separate `Filament prototype CI` workflow builds the actual prototype
-against Qt 6.6.3 and the official v1.82.0 SDK on Windows 2022 x64,
-Ubuntu 24.04 x64 (Clang/libc++ 17, matching upstream) and macOS 15 arm64.
-It verifies the downloaded SDK against the per-asset published SHA-256
-digest and size, additionally pinning the maintainer's Windows archive
-hash. Linux and macOS digests are recorded in artifacts, not hardcoded;
-review the recorded values before changing the SDK or claiming a frozen
-dependency lock. The 17 Python tests and one geometry CTest are
-display-free; the offscreen `--help` check verifies Qt runtime startup,
-not creation of a Filament graphics device. Evidence includes SDK
-provenance, CMake configuration, JUnit and help output when available.
+against Qt 6.6.3 and Filament v1.82.0 on Windows 2022 x64,
+Ubuntu 24.04 x64 (Clang/libc++ 17) and macOS 15 arm64.
+Windows and macOS use the official SDK verified against published asset
+SHA-256 and size; Windows also pins the maintainer's accepted archive hash.
+
+Initial [run #52013069843](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/52013069843)
+passed on Windows and macOS. The Linux SDK download and prototype configuration
+passed, but the upstream prebuilt `matc` requires GLIBC_2.43 and cannot execute
+on Ubuntu 24.04. This is an SDK ABI compatibility failure, not a geometry or
+scientific test failure. Do not upgrade the system glibc or use a different
+runner baseline to conceal it.
+
+Linux now builds the upstream v1.82.0 commit
+`7784a775b8ccc6ef5c88570c405384dd13924970` on Ubuntu 24.04 with Clang/libc++ 17,
+OpenGL and Vulkan enabled. The script `build_linux_sdk.sh` uses upstream CMake
+install rules with samples and SDL2 disabled and requests tests disabled.
+CI caches only the installed SDK; it checks the revision, expected archives
+and executable material compiler on every use. The evidence records source
+revision, compiler, glibc, CMake and installed archive/compiler hashes (rather
+than the release archive digest). The Linux source-build acceptance is pending.
+
+The 17 Python tests and one geometry CTest are display-free; offscreen
+`--help` checks Qt startup, not graphics device creation. Evidence includes
+SDK provenance, configuration, JUnit and help output when available.
 No packages are published.
 
-Use the dedicated branch `experiment/filament-ci` for the initial CI push;
-the workflow has no production pull-request or master-push trigger.
-Manual dispatch becomes available after the workflow exists on the default
-branch. Keep the existing production CI unchanged. All native compile
-jobs are required for the compile gate; report failures and do not
-substitute a geometry-only build. Hosted runners do not establish native
-graphics acceptance. Physical Linux/macOS rendering checks (including
-selection, shadow quality and antialiasing) remain mandatory before
-production integration. No merge is implied by successful CI.
+Use `experiment/filament-linux-ci` for the corrective Linux-only push;
+`experiment/filament-ci` retains the full matrix. The workflow has no
+production pull-request or master-push trigger. Manual dispatch becomes
+available after the workflow exists on the default branch. The original
+Windows/macOS results remain applicable to the unchanged prototype and their
+unchanged SDK paths. Hosted runners do not establish native graphics
+acceptance. Physical Linux/macOS rendering checks (including selection,
+shadow quality and antialiasing) remain mandatory before production
+integration. No merge is implied by successful CI.
 
 ## Scaling diagnostics — after visual acceptance
 
