@@ -53,7 +53,11 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
     set(libdir "${FILAMENT_SDK}/lib/${CMAKE_SYSTEM_PROCESSOR}")
     find_package(Threads REQUIRED)
-    set(platform_libs Threads::Threads "${CMAKE_DL_LIBS}")
+    # The pinned official Linux release builds the WebGPU backend. Its
+    # native platform object directly references Xlib and XCB symbols.
+    # FindX11's imported targets retain platform paths and transitive deps.
+    find_package(X11 REQUIRED COMPONENTS xcb)
+    set(platform_libs X11::X11 X11::xcb Threads::Threads "${CMAKE_DL_LIBS}")
 else()
     message(FATAL_ERROR "Prototype targets Windows, Linux and macOS")
 endif()
@@ -68,6 +72,18 @@ endforeach()
 find_library(filament_zstd_path NAMES zstd libzstd zstd_static PATHS "${FILAMENT_LIBRARY_DIR}" NO_DEFAULT_PATH)
 if(filament_zstd_path)
     list(APPEND filament_libs "${filament_zstd_path}")
+endif()
+# Filament v1.82.0's official Linux release enables WebGPU and installs a
+# monolithic Dawn static archive. Keep it in the same RESCAN group as
+# backend, since backend references Dawn even when the viewer uses GL/Vulkan.
+# The historical local Linux source build disables WebGPU and has no Dawn.
+# The official SDK preparation step separately requires the Dawn archive.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_library(filament_dawn_path NAMES webgpu_dawn PATHS "${FILAMENT_LIBRARY_DIR}" NO_DEFAULT_PATH)
+    if(filament_dawn_path)
+        list(APPEND filament_libs "${filament_dawn_path}")
+        message(STATUS "Filament Linux WebGPU link dependency: ${filament_dawn_path}")
+    endif()
 endif()
 find_program(FILAMENT_MATC NAMES matc PATHS "${FILAMENT_SDK}/bin" NO_DEFAULT_PATH REQUIRED)
 set(material "${CMAKE_CURRENT_BINARY_DIR}/heliostat.filamat")

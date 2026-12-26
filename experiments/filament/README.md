@@ -301,11 +301,21 @@ now targets Ubuntu 26.04 LTS (glibc 2.43). It uses the official SDK and
 records the OS, compiler, glibc and successful matc version check before
 configuring the viewer. The older source-build helper is retained as a
 possible Ubuntu 24.04 compatibility path, not invoked by routine CI.
-The new Linux build is pending hosted validation. Production CI remains
+The [Ubuntu 26.04 run #52018880400](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/52018880400)
+verified the official SDK, executed matc, compiled the material and C++
+sources, but failed at final linking on `XGetWindowAttributes`
+(`libX11.so.6: DSO missing from command line`). The upstream Linux release
+build script enables WebGPU (`-W`), and its backend CMake links X11, XCB
+and the monolithic `webgpu_dawn` archive. The prototype now mirrors those
+dependencies: imported X11/XCB targets after the static link group, and
+Dawn inside the group. Official Linux SDK validation requires
+`libwebgpu_dawn.a`; the optional source-built non-WebGPU SDK remains
+supported by CMake. No new viewer backend or scientific behavior is enabled.
+Linux final link and startup are pending hosted validation. Production CI remains
 on Ubuntu 24.04; before renderer integration, explicitly validate support
 on that baseline or approve a revised minimum supported Linux distribution.
 
-The 18 Python tests and one geometry CTest are display-free; offscreen
+The 19 Python tests and one geometry CTest are display-free; offscreen
 `--help` checks Qt startup, not graphics device creation. Evidence includes
 SDK provenance, configuration, JUnit and help output when available.
 No packages are published.

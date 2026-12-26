@@ -57,7 +57,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang-21 libc++-21-dev libc++abi-21-dev ninja-build \
-            libgl-dev libglx-dev libegl-dev libx11-xcb-dev \
+            libgl-dev libglx-dev libegl-dev libx11-dev libxcb1-dev \
+            libx11-xcb-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0
           python -m pip install cmake==3.31.6
           echo "CC=clang-21" >> "$GITHUB_ENV"
@@ -85,6 +86,7 @@ jobs:
             getconf GNU_LIBC_VERSION
             clang++-21 --version
             cmake --version
+            ls -lh "$FILAMENT_CI_SDK/lib/x86_64"
             ldd "$FILAMENT_CI_SDK/bin/matc"
             "$FILAMENT_CI_SDK/bin/matc" --version
           } | tee filament-ci-evidence/linux-toolchain.txt

@@ -64,6 +64,12 @@ def sdk_root(extracted, target):
         matc = root / "bin" / "matc"
     if not library.is_file() or not matc.is_file():
         raise ValueError(f"Missing expected SDK library or compiler: {library}, {matc}")
+    if target == "linux":
+        # The pinned official Linux release is built with WebGPU enabled.
+        # Fail before CMake configuration rather than link a partial SDK.
+        dawn = lib / "libwebgpu_dawn.a"
+        if not dawn.is_file():
+            raise ValueError(f"Missing official Linux SDK Dawn archive: {dawn}")
     return root
 
 

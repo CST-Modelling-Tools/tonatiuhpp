@@ -52,10 +52,24 @@ class SdkTests(unittest.TestCase):
                     p = root / name
                     p.parent.mkdir(parents=True, exist_ok=True)
                     p.touch()
+                if target == "linux":
+                    (root / "lib/x86_64/libwebgpu_dawn.a").touch()
                 self.assertEqual(sdk_root(extracted, target), root.resolve())
                 (root / matc).unlink()
                 with self.assertRaises(ValueError):
                     sdk_root(extracted, target)
+
+    def test_linux_sdk_requires_dawn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            extracted = Path(tmp)
+            for name in ("include/filament/Engine.h", "lib/x86_64/libfilament.a", "bin/matc"):
+                p = extracted / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.touch()
+            with self.assertRaisesRegex(ValueError, "Missing official Linux SDK Dawn archive"):
+                sdk_root(extracted, "linux")
+            (extracted / "lib/x86_64/libwebgpu_dawn.a").touch()
+            self.assertEqual(sdk_root(extracted, "linux"), extracted.resolve())
 
 
 if __name__ == "__main__":
