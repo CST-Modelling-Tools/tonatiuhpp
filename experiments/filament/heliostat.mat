@@ -1,0 +1,17 @@
+material {
+    name : HeliostatPrototype,
+    shadingModel : lit,
+    doubleSided : true,
+    culling : none,
+    parameters : [
+        { type : float4, name : tint }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = materialParams.tint;
+        material.roughness = 0.8;
+        material.metallic = 0.0;
+    }
+}

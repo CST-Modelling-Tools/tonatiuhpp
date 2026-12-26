@@ -1,0 +1,2 @@
+# Optional standalone process-memory benchmark; not a production dependency.
+psutil==7.2.2
