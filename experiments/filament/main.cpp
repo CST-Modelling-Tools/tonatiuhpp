@@ -506,30 +506,40 @@ private:
         engine_->flushAndWait();
         const bool passed = builtInstances_==field_.panels.size() && pickVerified_ &&
                             view_->isShadowingEnabled()==options_.shadows && antialiasingConfigured();
-        const QJsonObject report{
-            {"schema","tonatiuhpp.filament-prototype.v2"},
-            {"status",passed ? "PASS" : "FAIL"},
-            {"mirror_count",int(builtInstances_)},
-            {"shadows_requested",options_.shadows},
-            {"shadowing_enabled",view_->isShadowingEnabled()},
-            {"aa_mode",options_.aa},
-            {"aa_configured",antialiasingConfigured()},
-            {"msaa_configured_samples",view_->getMultiSampleAntiAliasingOptions().enabled
-                ? int(view_->getMultiSampleAntiAliasingOptions().sampleCount) : 1},
-            {"fxaa_enabled",view_->getAntiAliasing()==View::AntiAliasing::FXAA},
-            {"taa_enabled",view_->getTemporalAntiAliasingOptions().enabled},
-            {"post_processing",view_->isPostProcessingEnabled()},
-            {"backend",backend_},{"qt_version",qVersion()},{"sdk_target","v1.82.0"},
-            {"shadow_map_size",options_.mapSize},{"shadow_cascades",options_.cascades},
-            {"stable_shadows",options_.stable},
-            {"batch_capacity",double(capacity_)},{"batch_count",double(instanceBuffers_.size())},
-            {"matrix_payload_bytes",double(builtInstances_*sizeof(mat4f))},
-            {"assembly_ms",assemblyMs_},{"first_submit_ms",firstFrameMs_},
-            {"width_px",int(w)},{"height_px",int(h)},
-            {"cpu_pick_verified",pickVerified_},{"skipped_begin_frame",double(skipped_)},
-            {"warmup_intervals",options_.warmup},{"frame_ns",samples_},
-            {"measurement","GUI interval between successful endFrame submissions; includes event pacing; not GPU time or display presentation"}
-        };
+        // Linux Qt is built with libstdc++, but Filament uses libc++.
+        // Avoid QJsonObject's initializer_list<std::pair<...>> constructor
+        // (its exported symbol depends on the standard library ABI).
+        QJsonObject report;
+        report.insert(QStringLiteral("schema"),"tonatiuhpp.filament-prototype.v2");
+        report.insert(QStringLiteral("status"),passed ? "PASS" : "FAIL");
+        report.insert(QStringLiteral("mirror_count"),int(builtInstances_));
+        report.insert(QStringLiteral("shadows_requested"),options_.shadows);
+        report.insert(QStringLiteral("shadowing_enabled"),view_->isShadowingEnabled());
+        report.insert(QStringLiteral("aa_mode"),options_.aa);
+        report.insert(QStringLiteral("aa_configured"),antialiasingConfigured());
+        report.insert(QStringLiteral("msaa_configured_samples"),view_->getMultiSampleAntiAliasingOptions().enabled
+                ? int(view_->getMultiSampleAntiAliasingOptions().sampleCount) : 1);
+        report.insert(QStringLiteral("fxaa_enabled"),view_->getAntiAliasing()==View::AntiAliasing::FXAA);
+        report.insert(QStringLiteral("taa_enabled"),view_->getTemporalAntiAliasingOptions().enabled);
+        report.insert(QStringLiteral("post_processing"),view_->isPostProcessingEnabled());
+        report.insert(QStringLiteral("backend"),backend_);
+        report.insert(QStringLiteral("qt_version"),qVersion());
+        report.insert(QStringLiteral("sdk_target"),"v1.82.0");
+        report.insert(QStringLiteral("shadow_map_size"),options_.mapSize);
+        report.insert(QStringLiteral("shadow_cascades"),options_.cascades);
+        report.insert(QStringLiteral("stable_shadows"),options_.stable);
+        report.insert(QStringLiteral("batch_capacity"),double(capacity_));
+        report.insert(QStringLiteral("batch_count"),double(instanceBuffers_.size()));
+        report.insert(QStringLiteral("matrix_payload_bytes"),double(builtInstances_*sizeof(mat4f)));
+        report.insert(QStringLiteral("assembly_ms"),assemblyMs_);
+        report.insert(QStringLiteral("first_submit_ms"),firstFrameMs_);
+        report.insert(QStringLiteral("width_px"),int(w));
+        report.insert(QStringLiteral("height_px"),int(h));
+        report.insert(QStringLiteral("cpu_pick_verified"),pickVerified_);
+        report.insert(QStringLiteral("skipped_begin_frame"),double(skipped_));
+        report.insert(QStringLiteral("warmup_intervals"),options_.warmup);
+        report.insert(QStringLiteral("frame_ns"),samples_);
+        report.insert(QStringLiteral("measurement"),"GUI interval between successful endFrame submissions; includes event pacing; not GPU time or display presentation");
         QSaveFile file(options_.output);
         const auto data = QJsonDocument(report).toJson();
         if (!file.open(QIODevice::WriteOnly) || file.write(data)!=data.size() || !file.commit()) {

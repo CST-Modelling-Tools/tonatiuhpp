@@ -17,13 +17,13 @@ jobs:
   build:
     name: Filament compile/test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.target == 'linux' && 90 || 30 }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       # The corrective branch runs only Linux; normal experiment pushes
       # retain the full three-platform matrix.
       matrix:
-        include: ${{ fromJSON(github.ref_name == 'experiment/filament-linux-ci' && '[{"os":"ubuntu-24.04","target":"linux"}]' || '[{"os":"ubuntu-24.04","target":"linux"},{"os":"macos-15","target":"mac"},{"os":"windows-2022","target":"windows"}]') }}
+        include: ${{ fromJSON(github.ref_name == 'experiment/filament-linux-ci' && '[{"os":"ubuntu-26.04","target":"linux"}]' || '[{"os":"ubuntu-26.04","target":"linux"},{"os":"macos-15","target":"mac"},{"os":"windows-2022","target":"windows"}]') }}
 
     steps:
       - uses: actions/checkout@v5
@@ -48,49 +48,46 @@ jobs:
           version: "6.6.3"
           cache: true
 
-      # Match Filament v1.82.0 build/common/versions (Clang 17).
+      # The official Linux SDK requires glibc 2.43. Ubuntu 26.04 supplies
+      # it; use the runner's Clang 21 with the matching libc++ development ABI.
       - name: Install Linux compiler and link dependencies
         if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-17 lld-17 libc++-17-dev libc++abi-17-dev ninja-build \
-            mesa-common-dev libgl1-mesa-dev libxi-dev libxxf86vm-dev \
-            libxrandr-dev libxinerama-dev libxcursor-dev libx11-xcb-dev \
-            libgbm-dev libdrm-dev libvulkan1 mesa-vulkan-drivers \
-            libxkbcommon-dev libxcb-cursor0
-          # Stay on CMake 3.x for the vendored upstream build while meeting
-          # the standalone prototype's CMake >= 3.28 requirement.
+            clang-21 libc++-21-dev libc++abi-21-dev ninja-build \
+            libgl-dev libglx-dev libegl-dev libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0
           python -m pip install cmake==3.31.6
-          echo "CC=clang-17" >> "$GITHUB_ENV"
-          echo "CXX=clang++-17" >> "$GITHUB_ENV"
+          echo "CC=clang-21" >> "$GITHUB_ENV"
+          echo "CXX=clang++-21" >> "$GITHUB_ENV"
 
       - name: Set up MSVC x64
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/setup_msvc_dev_environment.ps1
 
-      - name: Cache pinned Linux source-built SDK
-        if: runner.os == 'Linux'
-        uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/filament-linux-sdk
-          key: filament-linux-ubuntu24.04-x64-clang17-cmake3.31.6-${{ hashFiles('experiments/filament/build_linux_sdk.sh', '.github/workflows/filament-prototype.yml') }}
-
-      - name: Build or verify Linux SDK against runner glibc
-        if: runner.os == 'Linux'
-        shell: bash
-        run: bash experiments/filament/build_linux_sdk.sh "$RUNNER_TEMP/filament-linux-sdk" filament-ci-evidence
-
       - name: Download and verify official Filament SDK
-        if: runner.os != 'Linux'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           python experiments/filament/prepare_ci_sdk.py --target "${{ matrix.target }}" --destination "$env:RUNNER_TEMP/filament-v1.82.0" --evidence filament-ci-evidence
           if ($LASTEXITCODE -ne 0) { throw "SDK preparation failed" }
+
+      - name: Verify Linux SDK runtime and record toolchain
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          {
+            cat /etc/os-release
+            getconf GNU_LIBC_VERSION
+            clang++-21 --version
+            cmake --version
+            ldd "$FILAMENT_CI_SDK/bin/matc"
+            "$FILAMENT_CI_SDK/bin/matc" --version
+          } | tee filament-ci-evidence/linux-toolchain.txt
 
       - name: Configure standalone native prototype
         shell: pwsh

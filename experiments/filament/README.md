@@ -277,28 +277,35 @@ were enabled. These are submission intervals, not GPU timings, and no
 universal backend preference is justified.
 
 The separate `Filament prototype CI` workflow builds the actual prototype
-against Qt 6.6.3 and Filament v1.82.0 on Windows 2022 x64,
-Ubuntu 24.04 x64 (Clang/libc++ 17) and macOS 15 arm64.
-Windows and macOS use the official SDK verified against published asset
-SHA-256 and size; Windows also pins the maintainer's accepted archive hash.
+against Qt 6.6.3 and the official Filament v1.82.0 desktop SDK on Windows
+2022 x64, Ubuntu 26.04 x64 (Clang/libc++ 21) and macOS 15 arm64.
+All platforms verify the published SDK asset SHA-256 and size. Windows
+also pins the maintainer's accepted archive hash; Linux pins the archive
+verified in the initial run
+(`3812b82ed832a151c4011e3d18c5368e1572633a745fee1e06caea3ff08e1230`).
 
 Initial [run #52013069843](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/52013069843)
-passed on Windows and macOS. The Linux SDK download and prototype configuration
-passed, but the upstream prebuilt `matc` requires GLIBC_2.43 and cannot execute
-on Ubuntu 24.04. This is an SDK ABI compatibility failure, not a geometry or
-scientific test failure. Do not upgrade the system glibc or use a different
-runner baseline to conceal it.
+passed on Windows and macOS. On Ubuntu 24.04, the official SDK's matc
+required GLIBC_2.43 and could not start. The corrective
+[run #52014594688](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/52014594688)
+successfully built Filament from its pinned source revision on Ubuntu 24.04,
+compiled the material and C++ sources, then failed at final linking: the
+libc++ instantiation of the Qt QJsonObject initializer-list constructor
+could not resolve against the libstdc++ Qt binary. The report now uses
+Qt's native insert API, preserving all field names and values. This
+corrects the observed ABI boundary; it does not certify every possible
+future mixed-standard-library interface.
 
-Linux now builds the upstream v1.82.0 commit
-`7784a775b8ccc6ef5c88570c405384dd13924970` on Ubuntu 24.04 with Clang/libc++ 17,
-OpenGL and Vulkan enabled. The script `build_linux_sdk.sh` uses upstream CMake
-install rules with samples and SDL2 disabled and requests tests disabled.
-CI caches only the installed SDK; it checks the revision, expected archives
-and executable material compiler on every use. The evidence records source
-revision, compiler, glibc, CMake and installed archive/compiler hashes (rather
-than the release archive digest). The Linux source-build acceptance is pending.
+To avoid recompiling Filament for routine CI, the experimental Linux job
+now targets Ubuntu 26.04 LTS (glibc 2.43). It uses the official SDK and
+records the OS, compiler, glibc and successful matc version check before
+configuring the viewer. The older source-build helper is retained as a
+possible Ubuntu 24.04 compatibility path, not invoked by routine CI.
+The new Linux build is pending hosted validation. Production CI remains
+on Ubuntu 24.04; before renderer integration, explicitly validate support
+on that baseline or approve a revised minimum supported Linux distribution.
 
-The 17 Python tests and one geometry CTest are display-free; offscreen
+The 18 Python tests and one geometry CTest are display-free; offscreen
 `--help` checks Qt startup, not graphics device creation. Evidence includes
 SDK provenance, configuration, JUnit and help output when available.
 No packages are published.
@@ -306,10 +313,11 @@ No packages are published.
 Use `experiment/filament-linux-ci` for the corrective Linux-only push;
 `experiment/filament-ci` retains the full matrix. The workflow has no
 production pull-request or master-push trigger. Manual dispatch becomes
-available after the workflow exists on the default branch. The original
-Windows/macOS results remain applicable to the unchanged prototype and their
-unchanged SDK paths. Hosted runners do not establish native graphics
-acceptance. Physical Linux/macOS rendering checks (including selection,
+available after the workflow exists on the default branch. The prior
+Windows/macOS results predate the small cross-platform report fix; native
+Windows incremental report validation and final full-matrix verification
+remain required before integration. Hosted runners do not establish native
+graphics acceptance. Physical Linux/macOS rendering checks (including selection,
 shadow quality and antialiasing) remain mandatory before production
 integration. No merge is implied by successful CI.
 

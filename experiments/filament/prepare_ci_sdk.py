@@ -17,6 +17,7 @@ TARGETS = {
     "mac": ("Darwin", "arm64"),
     "windows": ("Windows", "x86_64"),
 }
+LINUX_VERIFIED_SHA = "3812b82ed832a151c4011e3d18c5368e1572633a745fee1e06caea3ff08e1230"
 WINDOWS_ACCEPTED_SHA = "acf6c7fe79226235b82bdfdcd507bffb3c0ef1ee807426085b1e646c03f8a8b3"
 
 
@@ -32,6 +33,8 @@ def release_asset(metadata, name):
         raise ValueError(f"Missing or invalid published digest for {name}")
     if name.endswith("-windows.tgz") and digest[7:] != WINDOWS_ACCEPTED_SHA:
         raise ValueError("Windows SDK differs from maintainer's accepted archive")
+    if name.endswith("-linux.tgz") and digest[7:] != LINUX_VERIFIED_SHA:
+        raise ValueError("Linux SDK differs from the previously verified archive")
     if type(asset.get("size")) is not int or asset["size"] <= 0:
         raise ValueError("Invalid asset size")
     return asset
