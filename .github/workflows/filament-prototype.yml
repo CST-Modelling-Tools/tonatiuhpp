@@ -7,6 +7,7 @@ on:
     branches: [experiment/filament-ci, experiment/filament-linux-ci]
     paths:
       - 'experiments/filament/**'
+      - 'experiments/renderer/**'
       - '.github/workflows/filament-prototype.yml'
   workflow_dispatch:
 
@@ -122,7 +123,7 @@ jobs:
           cmake --build build-filament-ci --parallel 3
           if ($LASTEXITCODE -ne 0) { throw "Prototype build failed" }
 
-      - name: Independent geometry test (display-free)
+      - name: Independent geometry and scene contract tests (display-free)
         shell: pwsh
         run: |
           ctest --test-dir build-filament-ci --output-on-failure --no-tests=error --output-junit "${{ github.workspace }}/filament-ci-evidence/geometry.xml"

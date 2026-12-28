@@ -1,0 +1,18 @@
+material {
+    name : SnapshotTransparent,
+    shadingModel : lit,
+    blending : fade,
+    doubleSided : true,
+    culling : none,
+    parameters : [
+        { type : float4, name : tint }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = float4(materialParams.tint.rgb * materialParams.tint.a, materialParams.tint.a);
+        material.roughness = 0.8;
+        material.metallic = 0.0;
+    }
+}

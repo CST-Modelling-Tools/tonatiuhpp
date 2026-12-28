@@ -1,0 +1,38 @@
+#Inventor V2.1 ascii
+
+TSceneKit {
+  version "2020"
+  world WorldKit {
+    terrain TerrainKit { grid GridNode { min 80 185 0 max 115 220 0 } }
+  }
+  group DEF Node TSeparatorKit {
+    transform TTransform {
+      translation 100 200 3
+      scale 2 3 4
+    }
+    group Group {
+      DEF First TSeparatorKit {
+        transform TTransform {
+          translation 1 2 3
+          rotation 0 0 1 90
+        }
+        group Group {
+          DEF Panel TShapeKit {
+            shapeRT ShapePlanar {}
+            profileRT ProfileBox { uSize 4 vSize 2 }
+            materialRT MaterialAbsorber {}
+            material MaterialGL {
+              diffuseColor 0.2 0.4 0.6
+              transparency 0.25
+            }
+          }
+          USE Panel
+        }
+      }
+      DEF Second TSeparatorKit {
+        transform TTransform { translation -4 0 1 }
+        group Group { USE Panel }
+      }
+    }
+  }
+}

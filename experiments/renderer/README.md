@@ -1,0 +1,434 @@
+# M3 — renderer-independent visualization architecture (experimental)
+
+Tonatiuh++ has one authoritative scientific scene and optical ray-tracing
+kernel. Its display renderer must be replaceable without changing scene
+geometry, optical materials, tracker state, physical shading/blocking,
+photon intersections, flux, ISPA, scripts or project files. This experiment
+does not modify the production application or Coin/SoQt dependency.
+
+## M3.1: value scene snapshot and first native consumer
+
+`SceneSnapshot.h` defines a read-only, owned C++20 value representation:
+
+| Data | Responsibility |
+|---|---|
+| World geometry | Right-handed metres, +X east, +Y north, +Z up |
+| Mesh | Shared local vertex positions, triangle indices and optional unit display normals |
+| Affine placement | Double-precision origin and three column basis vectors |
+| Instance | Stable occurrence ID, mesh/appearance references, selectability and visual shadow flags |
+| Appearance | Display RGBA, never optical material properties |
+| Ownership | No Qt, Coin, Filament or scientific-scene pointers |
+
+Snapshot construction rejects invalid indices, colors, non-finite or singular
+transforms, invalid resource references and duplicate occurrence IDs.
+Read-only access permits the renderer to own its own GPU resources while
+retaining no pointers into the scientific scene. IDs need not be sequential
+or tied to the array index; only the synthetic field assigns sequential
+H identifiers. Real scene extraction must supply the application's stable
+occurrence identity and define its lifetime across edits.
+
+The M3.1 producer in `../filament/FieldScene.h` builds exactly the previous
+synthetic field and ground with one shared mesh. It owns the snapshot and
+grid metadata; the original field is temporary. The Filament viewer maps
+world coordinates by (x,y,z) -> (x,z,-y), preserving handedness; it converts
+to GPU floats only at the native adapter. Mesh-local coordinates are not
+rotated a second time. Selection returns occurrence IDs, not GPU handles.
+Spatial batch membership and original submission order are preserved.
+The ground is a visual receiver, not a selectable mirror or shadow caster.
+The adapter presently supports just the planar fixture, not arbitrary
+production meshes, picking of curved geometry, dynamic edits or ray overlays.
+Its visual shadow flags do not calculate any scientific quantity.
+
+The renderer-independent CPU test compares the original M2 fixture
+against the snapshot/adapter for 1, 7, 1k, 10k, 70k and 100k panels and the
+three-panel analytic shadow fixture. It checks all panel transforms and
+corners, orientation/handedness, stable ID lookup, data validation,
+mesh sharing and topology, display colors and shadow flags, batch order
+and representative nearest picks. The original geometry CTest still
+checks the analytic shadow projection and 19.68 m² overlap. No GPU or Qt
+is necessary for either test. These are geometry/presentation contracts,
+not a new physical optical model. M3.1 local Windows tests and visual acceptance passed as reported by
+the maintainer. Quantitative performance parity and same-revision native
+cross-platform acceptance remain unverified. In particular snapshot construction has new memory
+and CPU costs; the existing report timer begins after fixture construction
+as before, and cannot measure that added cost. Measure snapshot transfer
+and memory separately during integration.
+
+## M3.2: presentation backend and session lifecycle
+
+`RendererBackend.h` has no Qt, Coin or Filament dependency. It defines
+typed backend configuration, a physical-pixel viewport, a canonical
+perspective camera, a normalized directional light (ray propagation
+direction, display intensities only), visual shadow state, selection
+by occurrence ID, frame submission outcomes, and typed capability and
+configuration reports. The session borrows an immutable snapshot, which
+must outlive it. It allows one initialization, defers empty viewports,
+rejects invalid camera/light/selection data and fails explicitly instead
+of silently changing API or scientific scene. Backend exceptions during
+initialization or commands cause shutdown before propagation. Shutdown
+is idempotent; this cannot recover from fatal driver errors.
+
+`../filament/FilamentBackend.cpp` owns the native graphics resources and
+coordinate conversion. The Qt window creates the adapter for its surface,
+owns the fixture and handles GUI input, benchmark timing and CPU picking.
+It no longer includes Filament SDK headers. The adapter is still limited
+to the existing planar fixture, not a general snapshot mesh consumer.
+Capabilities describe the functioning adapter and configured options, not
+physical shadow accuracy, effective device MSAA or GPU quality. Lighting
+is set at initialization, camera at frame submission. Orthographic
+projection, dynamic scene/light updates and production fallback are not
+yet implemented.
+
+The third independent CTest checks camera/pick-ray parity with the old
+Y-up formulas over multiple fields, angles, zooms and viewports. A fake
+backend verifies lifecycle, frame/defer semantics, typed option and light
+transfer, stable selection including zero ID, ground rejection, explicit
+API mismatch, failure cleanup, and unchanged snapshot flags. It is not
+a GPU test. The existing analytic fixture, selection, AA, shadows and
+benchmark report v2 remain the native acceptance checks.
+
+M3.2 local acceptance passed: 3 CTests, 19 Python tests, fixture and
+70k Vulkan visual checks, and 36 matched OpenGL/Vulkan 4x MSAA benchmark
+cases. No systematic local visualization regression was observed versus
+M2.3. Same-revision cross-platform and scientific release gates remain.
+
+## M3.3.1: extract real scene snapshots (opt-in)
+
+The `native/` experiment uses the existing production **loader, instance
+builder and transform preparation**, not a new parser or optical model.
+The console exporter loads a private scene using the normal headless
+factory registry. It processes delayed load sensors, builds the canonical
+occurrence tree, and runs its existing `updateTree(Transform::Identity)`
+on that private tree. It does not update trackers, edit the source file,
+trace rays, or export any optical material parameters. The extraction
+function consumes the prepared occurrence tree read-only.
+
+Coin's triangle callbacks capture the existing display geometry for
+SoQuadMesh and SoIndexedFaceSet backed by SoCoordinate3. Vertices are
+object-local, with any display-kit model transform applied once;
+the canonical occurrence affine is retained separately in Z-up metres.
+Display vertices originate as Coin floats; no claim of increased
+scientific precision is made. Mesh indices initially were deduplicated by coincident
+positions (M3.3.2 also preserves distinct normals), and repeated instances of one authored shape kit share a
+mesh/appearance. Distinct kits are not yet content-deduplicated. Each
+instance gets a unique, deterministic **snapshot-local** ID and a
+layout-relative child-row path, even if its URL is ambiguous. Neither IDs
+nor paths are guaranteed persistent across structural edits.
+
+The initial exporter wrote a new JSON file (`tonatiuhpp.visualization-snapshot.v1`; superseded by v2 below)
+containing meshes (positions, flat triangle indices), display RGBA,
+instances (string IDs, resource indices, affine origin and column bases),
+URL, row path, shape type, reverse-normal flag and visual flags. It is an
+experimental interchange format, not a new project file format. An
+existing output is refused. It lets Filament consume plain values in a
+separate process, avoiding cross-library C++ ABI mixing on Linux.
+
+Supported scope: frozen hierarchy of TSeparatorKit and TShapeKit,
+single-color MaterialGL, explicit coordinate-backed display meshes.
+Passive TrackerKit occurrences with empty `shape` fields are now
+accepted without creating a surface instance or consulting the target
+angles. Their saved primary/secondary transforms in the canonical
+hierarchy remain authoritative for display. The optional JSON metadata
+`tracker_policy: saved_transforms_no_solve` and `tracker_controls` record
+control URLs, original row paths and enabled flags. These diagnostic
+entries are never renderer instances. The extractor does not call
+`updateParents`, `updateTrackers` or tracker armature solvers. TrackerKit
+with an imported OBJ display representation is explicitly rejected; it
+is not a geometry-free control. Other layout nodes (including arrays),
+unsupported primitives, empty meshes or non-finite invalid snapshot
+data fail explicitly. Do not treat this as a full production scene exporter:
+per-face materials, texture mapping, terrain, overlays,
+special visibility and full lighting/material fidelity are not yet
+represented; reverseNormals is informational (see M3.3.2 for normals). Shadow/selectability
+flags are experimental display defaults, not scientific occlusion
+decisions. Saved tracker state is not solved. Coin remains a dependency
+of the canonical scene and ray preparation; the presentation boundary
+does not remove that dependency from the scientific application.
+
+### Build and test
+
+Enable `TONATIUHPP_ENABLE_RENDERER_EXTRACTION=ON` with BUILD_TESTING in
+the existing production build directory and build target
+`tonatiuhpp-scene-snapshot`. This is not linked into either production
+executable or installed. Run the new CTest `prototype.native_scene_extraction`.
+The Python oracle runs the exporter on an authored nested/shared planar
+fixture and the existing cylinder benchmark. It checks independent
+analytic transforms and mesh geometry, distinct IDs despite duplicate
+URLs, shared resources, display color, repeated deterministic extraction,
+original source SHA-256, refusal to overwrite and empty-scene rejection.
+The maintainer confirmed the initial Windows native test passed
+(6.73 seconds).
+
+The additional opt-in CTest `prototype.native_heliostat_field_extraction`
+checks two saved heliostat poses with enabled/disabled trackers and
+intentionally conflicting target angles. It verifies the original row
+paths, shared panel geometry, deterministic results and explicit
+rejection of imported tracker display meshes. It then extracts
+`examples/benchmarks/benchmark_heliostat_field_v1.tnhpp` and compares
+the complete multiset of shape occurrence URLs against the existing
+production CLI `list-surfaces` catalog. This includes shapes that are
+optically transparent but visually present, e.g. pylons. The oracle
+also checks the saved H030 facet origin/basis, its curved mesh, and
+its cylindrical pylon transform, and confirms the authored file
+SHA-256 is unchanged. The test target builds the existing CLI and the
+official MaterialSpecular and SunBuie plugins. This does not certify
+physical shadow maps, ray tracing or all possible tracker representations.
+The maintainer confirmed both native extraction CTests passed, closing M3.3.1 locally.
+
+## M3.3.2: real scene rendering (opt-in)
+
+The updated exporter adds `normals` to each mesh in the v1 JSON. Normals
+come from the original Coin display vertices, are transformed by the
+inverse transpose of internal display placement, and normalized. Vertex
+sharing respects distinct normals. Re-export earlier snapshots; the new
+reader rejects missing normals rather than guessing curved shading.
+The native tests now verify normal count, finite unit length, planar
+alignment and cylindrical radial alignment, in addition to the earlier
+independent geometry and source integrity checks.
+
+The standalone Filament viewer accepts `--snapshot <export.json>`.
+The reader checks types, indices, normals, affine matrices, string IDs
+and row-path uniqueness; no Coin or scientific data handles cross the
+process boundary. Each occurrence gets its own renderable; shared meshes
+share GPU buffers. Local tangents encode the original display normals.
+World placement is rebased around the bounds for GPU conversion only;
+canonical CPU geometry remains in double precision. Camera orbit opens
+around those bounds. CPU picking uses the nearest rendered triangle,
+ignores zero-opacity surfaces and respects nonselectable occlusion.
+Selected occurrence ID and URL are displayed; the original appearance
+is restored when deselected. Coin material appearance is approximated
+with diffuse RGBA and a fixed lit material, not exact Coin lighting or
+physical reflectance. Alpha blending is supported as a display effect;
+translucent surfaces do not cast visual shadows in this prototype, and
+selection uses an opaque highlight. Sorting of overlapping transparent
+surfaces is not certified. The initial implementation had no ground and fixed light direction;
+the World correction below supersedes these limitations. No tracker state or scientific
+data can be modified. This is not a full scene renderer (file-backed terrain,
+textures, imported tracker meshes, arrays, ray overlays and live
+edits remain outside scope).
+
+Four independent C++ tests cover the original fixture, scene contract,
+backend lifecycle, and native snapshot bounds/picking including reflected
+nonuniform transforms, large offsets, zero IDs and malformed normals.
+The full standalone build adds a display-free Qt JSON parser CTest.
+Native GPU validation requires the shared fixture (two coincident
+occurrences plus a separate one), the cylinder and actual heliostat
+field. Validate both native extraction CTests after rebuilding the
+exporter. The synthetic benchmark v2 remains isolated; do not compare
+one-renderable-per-occurrence native performance with the instanced
+synthetic benchmark as if they were equivalent. Initial native automated acceptance passed (two extraction and five
+Filament CTests); visual acceptance remains pending as described below.
+
+### M3.3.2 corrective extension: World and material appearance
+
+The maintainer observed missing terrain/shadows and almost-black heliostats
+in the real field (3,944 authored occurrences). The native snapshot schema
+was extended to **v2** (superseded by v3 below). `world.sun` records the saved
+azimuth, elevation, DNI and canonical propagation direction (negative
+`SunPosition::getSunVector()`). The renderer uses the saved direction without
+solving trackers, converting only at its Y-up adapter. Fixed display lux and
+ambient settings are not a physical conversion of DNI; zero DNI or a Sun
+at/below the horizon disables direct display light.
+
+`world.terrain` stores the flat GridNode fill/grid flags, bounds, steps
+and divisions. Using production GridNode3D's outward snapping and mean Z,
+the viewer creates a filled nonselectable display receiver if enabled,
+and independent minor/major/axis line overlays if enabled. No manufactured
+terrain if fill is off; line grids do not receive shadows. The terrain is
+separate from the original occurrence catalog and is not ray-trace geometry.
+The camera fits the authored surfaces, not unrelated grid extents.
+The grid's tiny depth offset is presentation-only; the ground stays at its
+authored Z. External OBJ terrain is explicitly rejected, not substituted
+with a plane. Grid sizes are bounded to avoid excessive allocations.
+
+The original snapshot recorded only diffuse color: e.g. H030 has diffuse
+(0.05,0.05,0.05), ambient (0.65,0.72,0.79). Export ambient, specular,
+emissive and shininess alongside the unmodified RGBA. The native PBR viewer
+uses a deliberately approximate 75% ambient + 25% diffuse base color,
+retaining alpha. This adapts the legacy Coin appearance without pretending
+to reproduce its separate ambient/specular lighting model, or any optical
+material. Specular/emissive/shininess are preserved but not yet used by
+the shader. The synthetic field continues to use its original tint.
+Translucent display materials still do not cast shadows. Visual shadow maps
+are not scientific shading/blocking results.
+
+The native shadow fixture `native/world-shadow.tnhpp` has three shared
+opaque 6 x 4.28 m panels, Sun azimuth 0/elevation 45, filled grid snapped to
+[-16,16] on each axis at Z=0. H0's ground shadow is centered at (0,0,0),
+its projected overlap with H1 is 19.68 m² (76.64%), and H2 is unshaded
+by the other panels. The native oracle verifies these geometric constants,
+saved colors, and failure on unsupported OBJ terrain. The existing field
+test also checks the actual saved Sun (180°,67°), ground extents
+[-344,344] x [0,360] and H030 ambient and diffuse appearance. A new
+toolkit-independent World CTest checks the grid and fill settings, snapped
+bounds, Sun direction and legacy color mapping. The full standalone viewer
+had six CTests. The maintainer confirmed both native extraction and all six
+Filament CTests passed, and the shadows looked correct. The actual field
+still lacked a mirror-like finish.
+
+### M3.3.2 corrective extension: reflective display materials
+
+Snapshot **v3** includes an explicit `finish` (matte or mirror) in every
+display material. Re-export v1/v2 snapshots. The native exporter marks an
+opaque surface whose optical type is exactly MaterialSpecular as a mirror
+display candidate; it neither reads the optical reflectivity/slope error
+for shading nor modifies scientific data. Other types and translucent
+surfaces retain their prior display treatment. The test fixture
+`native/reflective-display.tnhpp` covers opaque planar/curved mirrors,
+a matte absorber and a translucent specular surface, with shared display
+colors. The field oracle also checks the actual mirror and pylon hints.
+
+The independent reflection test checks cubemap face orientation, seams,
+roughness levels, finite radiance and finish/opacity rules. There are now
+seven standalone CTests. The environment is an illustrative, CPU-generated
+sky and ground with no Sun disk, not a reconstruction of actual sky
+radiance or reflections of nearby scene objects. See the [viewer
+instructions](../filament/README.md) for matte comparison. The production
+scientific solver, tracker state and native file formats remain untouched.
+The maintainer confirmed two native extraction and all seven Filament
+CTests passed, the reflective comparison fixture passed visually and the
+actual heliostat field passed visual checks on Vulkan and OpenGL.
+M3.3.2 is closed locally; final integration gates remain open.
+
+## M3.3.3.1: snapshot revisions and camera projections
+
+The isolated viewer can reload a complete v3 snapshot on request (L).
+The source application remains authoritative: the viewer does not edit
+native scenes, solve trackers, change optical properties or trace rays.
+Its current snapshot remains owned and immutable until the candidate
+parses, validates bounds and camera state, and resolves correspondence.
+CPU validation failure leaves the existing scene and selection intact.
+After validation, the old engine/swapchain is closed before creating
+another for the same window and resolved graphics API. New GPU assembly
+uses the new geometry, materials, saved Sun and terrain. A GPU failure
+after teardown exits explicitly; there is no GPU rollback claim.
+
+Selection correspondence uses an exact, case-sensitive full URL unique
+in both snapshots, matching native shape type, and pickable opacity and
+flags. It never uses the previous ordinal or sibling index as persistent
+identity. A renamed, removed, ambiguous or nonpickable occurrence clears
+selection. Replacing an object with another of identical name/type cannot
+be recognized from this contract; durable canonical IDs remain a future
+integration requirement. Terrain and tracker controls are never candidates.
+
+P toggles perspective/orthographic in the native viewer. Orthographic
+vertical height matches the perspective frustum at its target plane,
+with parallel picking rays and an eye kept outside the fitting sphere.
+The native viewport uses rounded device-pixel dimensions in picking.
+Reload retains orbit, elevation, relative zoom and projection while
+reframing around the new authored bounds. It also retains shadow and
+mirror-finish controls. The synthetic benchmark remains perspective-only
+and retains the original camera and reporting format.
+
+The new independent CTest checks projection framing, parallel rays,
+portrait and landscape aspect ratios, clipping, and conservative selection
+mapping, including ordinal zero, reorder, removal, duplicates, changed
+types and visibility. The native extraction oracle compares the
+original world-shadow scene with sync-after.tnhpp: H0's ID and placement
+change, H1 is removed, H3/H4 are added and the saved Sun and terrain
+change. Source hashes are checked. The complete standalone build has
+eight CTests. Maintainer confirmed both native extraction CTests and all eight
+Filament CTests passed, and Vulkan/OpenGL fixture and real-field visual
+validation passed. M3.3.3.1 is closed locally. See the [interactive
+validation instructions](../filament/README.md).
+
+## M3.3.3.2: production camera parity
+
+The v4 snapshot adds `world.camera`: saved TCameraKit position, azimuth
+and elevation in degrees, perspective flag, angle and orthographic height
+in metres, or explicit null if the native part is absent. The native
+exporter reads these fields without constructing a GUI camera. The v3
+reader remains supported for orbit viewing, but requires re-export to
+obtain native camera metadata. Malformed camera values fail closed.
+
+The neutral `SavedCamera` derives the forward and up basis using the same
+Rx(elevation+90), Rz(-azimuth) convention as TPerspectiveCamera. Explicit
+up preserves orientation at the poles. The vertical field is unchanged
+for landscape views; in portrait, conversion expands the longer
+dimension as in production picking. Camera position and direction are
+never changed to fit the field. Clipping is derived from conservative
+surface bounds including the filled terrain, not saved in TCameraKit;
+pixel-identical rendering and clipping are not claimed. A new independent
+CTest compares the camera basis and perspective/orthographic pick rays
+against separately implemented production rotation formulas, including
+portrait windows and poles. The native fixture and field oracles check
+the actual authored fields.
+
+C switches between saved-camera (fixed view, click-to-select) and free
+orbit. L updates the saved pose and projection when following a saved
+camera, and rejects a camera-less candidate before tearing down the old
+scene. Orbit settings remain independently available. This is read-only
+and one-way; no camera is written into the production scene.
+
+## Next milestones (not implemented)
+
+**End goal:** replace the existing Coin3D visualization scene and its
+functionality with a comparable Filament scene inside Tonatiuh++.
+Temporary standalone validation is not the final product.
+
+- **M3.3.3.3:** live read-only scene/camera bridge, authoritative revision
+  notifications, saved tracker pose updates and stable occurrence identity;
+  no independent scientific scene owner or tracker solver in the renderer.
+- **M3.3.4:** opt-in embedded renderer integration with Coin fallback;
+  interaction, edit notifications, native camera navigation, all supported
+  scene geometry/appearance, selection, photon/ray overlays and tool parity.
+- **M3.3.5:** scientific, performance and cross-platform acceptance, then
+  replace the production visualization path only when parity is established.
+  Removing Coin from canonical scene ownership, file loading and scientific
+  preparation is a separate subsequent migration, not accomplished by
+  switching the renderer.
+- **Integration gates:** exact cross-platform compile/test of updated
+  sources; actual GPU visual interaction and shadow checks on each OS;
+  Ubuntu 24.04 compatibility or explicitly approved baseline change;
+  matched large-field responsiveness and memory checks; production scientific
+  regression and canonical acceptance. No shipping dependency until approved.
+
+The intention is that either Filament or another renderer can consume the
+same representation. Filament's active development and Apache-2.0 licensing
+are encouraging but not a promise of future maintenance. Keep the contract
+backend-neutral, isolate platform integration, pin dependencies, and retain
+Coin as the production renderer until the replacement satisfies the gates.
+
+### M3.3.3.3: opt-in live application bridge
+
+M3.3.3.2 was accepted locally on both Windows Vulkan and OpenGL,
+including the actual field and comparison with the production Coin viewer.
+The live experiment now connects the *running application*, rather than
+repeatedly loading saved project files. Configure the normal test build
+with `TONATIUHPP_ENABLE_RENDERER_EXTRACTION=ON` and
+`TONATIUHPP_ENABLE_LIVE_SNAPSHOT=ON`. The latter option is off by default.
+Set `TONATIUHPP_LIVE_SNAPSHOT` to a new JSON filename in a new private
+directory before starting the built GUI with a supported scene. The
+publisher is deliberately GUI-thread-only; it observes layout, terrain and
+Sun notifications, reads the authoritative camera values, and uses the
+same temporary instance tree and display extraction as the CLI. It does
+not call the tracker solver or write the project. During modal dialogs
+and guarded GUI tracing/analysis it defers publication. After opening or
+editing a scene, the latest complete state is committed with QSaveFile.
+Camera-only changes reuse the last extracted display snapshot. The
+publication includes an opaque document token (not a durable occurrence ID).
+If unsupported geometry or invalid data is encountered, a separate error
+record replaces the JSON; no partial scene is represented as valid.
+
+Launch the standalone viewer with `--snapshot PATH --follow --camera saved`.
+It polls the file and a SHA-256 digest; the complete candidate is validated
+before any resources are retired. If non-camera data is identical, the
+existing renderer and picking scene are retained. For all other revisions
+selection is cleared rather than guessing identity; full resources are
+recreated. Invalid data keeps the last valid view with LIVE STALE status.
+Use C to inspect independent orbit or return to the saved/native camera.
+The file is a disposable local transport, not a document or scientific
+data export. Close both processes and remove the private directory when
+finished. A stopped producer leaves its final snapshot; no heartbeat is
+implemented. Partial-scene fallback, persistent identities, incremental
+geometry updates, bidirectional controls and embedded presentation remain
+future work. No production installer or default build enables this bridge.
+
+The display-free `prototype.native_live_snapshot_publication` CTest
+uses the actual publisher and native loaded fixture to check camera-only
+changes, terrain/transform notifications, suspended publication,
+rejection/recovery and document replacement without modifying the input.
+Native visual acceptance requires the running GUI on the actual field,
+including unsaved edits, tracker updates produced by the existing GUI,
+camera moves/projection switching and opening another document. Confirm
+that scientific regression tests and source document hashes remain intact.

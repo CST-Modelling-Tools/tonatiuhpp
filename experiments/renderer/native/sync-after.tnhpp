@@ -1,0 +1,51 @@
+#Inventor V2.1 ascii
+
+# Edited revision of world-shadow.tnhpp: H0 moves and changes ordinal,
+# H1 is removed, H3/H4 are added, and saved Sun/terrain change.
+TSceneKit {
+  version "2020"
+  world WorldKit {
+    camera TCameraKit { position 2 1 25 rotation 30 -90 angle 55 perspective FALSE orthographicHeight 36 }
+    sun SunKit { position SunPosition { azimuth 180 elevation 45 } }
+    terrain TerrainKit {
+      grid GridNode {
+        min -20.2 -20.2 0
+        max 20.2 20.2 0
+        steps 1 1 1
+        divisions 5 5 5
+      }
+    }
+  }
+  group DEF Node TSeparatorKit {
+    group Group {
+      DEF H2 TSeparatorKit {
+        transform TTransform { translation 10 2 2 }
+        group Group {
+          DEF Panel TShapeKit {
+            shapeRT ShapePlanar {}
+            profileRT ProfileBox { uSize 6 vSize 4.28 }
+            materialRT MaterialAbsorber {}
+            material MaterialGL {
+              ambientColor 0.65 0.72 0.79
+              diffuseColor 0.05 0.05 0.05
+              specularColor 0.3 0.25 0.2
+              shininess 0.5
+            }
+          }
+        }
+      }
+      DEF H3 TSeparatorKit {
+        transform TTransform { translation -8 -4 3 }
+        group Group { USE Panel }
+      }
+      DEF H0 TSeparatorKit {
+        transform TTransform { translation 0 7 5 }
+        group Group { USE Panel }
+      }
+      DEF H4 TSeparatorKit {
+        transform TTransform { translation 8 -6 3 }
+        group Group { USE Panel }
+      }
+    }
+  }
+}

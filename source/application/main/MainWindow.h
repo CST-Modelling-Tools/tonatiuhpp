@@ -298,6 +298,8 @@ private:
 
     void ShowRaysIn3DView();
     void UpdateLightSize();
+    // Defined only in the opt-in renderer experiment build.
+    bool liveSnapshotMayPublish() const;
 
 private:
     Ui::MainWindow* ui;

@@ -127,3 +127,12 @@ option(TONATIUHPP_GUI_ACCEPTANCE_USE_XVFB
 if(TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE)
   include("${TONATIUHPP_TESTS_ROOT}/integration/gui/CTest.cmake")
 endif()
+
+# Opt-in M3.3.1 extraction experiment. No production binary or installer
+# links this target; the normal CTest inventory remains unchanged.
+option(TONATIUHPP_ENABLE_RENDERER_EXTRACTION
+  "Build the experimental read-only scene snapshot exporter and tests" OFF)
+if(TONATIUHPP_ENABLE_RENDERER_EXTRACTION)
+  add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../experiments/renderer/native"
+                   "${CMAKE_CURRENT_BINARY_DIR}/renderer-native")
+endif()

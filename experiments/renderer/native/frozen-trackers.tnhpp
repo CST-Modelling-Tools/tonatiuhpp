@@ -1,0 +1,61 @@
+#Inventor V2.1 ascii
+
+# The saved transforms intentionally differ from the target angles.
+# Extraction must not run tracker solving, even for an enabled tracker.
+TSceneKit {
+  version "2020"
+  group DEF Node TSeparatorKit {
+    group Group {
+      DEF EnabledHeliostat TSeparatorKit {
+        transform TTransform { translation 10 20 0 }
+        group Group {
+          DEF Tracker TrackerKit {
+            enabled TRUE
+            armature TrackerArmature2A {}
+            target TrackerTarget {
+              aimingPoint 300 500 20
+              angles -60 80
+            }
+          }
+          DEF primary TSeparatorKit {
+            transform TTransform { translation 0 0 2.5 }
+            group Group {
+              DEF secondary TSeparatorKit {
+                transform TTransform { rotation 0 1 0 30 }
+                group Group {
+                  DEF Panel TShapeKit {
+                    shapeRT ShapePlanar {}
+                    profileRT ProfileBox { uSize 4 vSize 2 }
+                    materialRT MaterialAbsorber {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      DEF DisabledHeliostat TSeparatorKit {
+        transform TTransform { translation -15 5 0 }
+        group Group {
+          DEF Tracker TrackerKit {
+            enabled FALSE
+            armature TrackerArmature2A {}
+            target TrackerTarget {
+              aimingPoint 300 500 20
+              angles 70 15
+            }
+          }
+          DEF primary TSeparatorKit {
+            transform TTransform { translation 0 0 4 }
+            group Group {
+              DEF secondary TSeparatorKit {
+                transform TTransform { rotation 1 0 0 -45 }
+                group Group { USE Panel }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

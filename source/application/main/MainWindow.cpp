@@ -1,4 +1,8 @@
 #include "MainWindow.h"
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+#include "LiveSnapshotPublisher.h"
+#include <QApplication>
+#endif
 #include "libraries/ConstructionTiming.h"
 #include "script/ScriptPhotonExportConfig.h"
 #include "script/ScriptRunRequest.h"
@@ -396,10 +400,22 @@ MainWindow::MainWindow(QString fileName, CustomSplashScreen* splash, QWidget* pa
             this, &MainWindow::onUpdateStatusChanged);
     updateUpdatesAction();
     QTimer::singleShot(1500, m_updateService, &IfwUpdateService::checkForUpdates);
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+    const auto livePath=qEnvironmentVariable("TONATIUHPP_LIVE_SNAPSHOT");
+    if (!livePath.isEmpty())
+        (new native_extraction::LiveSnapshotPublisher(
+            this,std::bind(&MainWindow::getSceneKit,this),livePath,true,
+            std::bind(&MainWindow::liveSnapshotMayPublish,this)))->setObjectName(
+                QStringLiteral("tonatiuhppExperimentalLiveSnapshot"));
+#endif
 }
 
 MainWindow::~MainWindow()
 {
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+    // Detach sensors before destroying the scene. The object is GUI-owned.
+    delete findChild<QObject*>(QStringLiteral("tonatiuhppExperimentalLiveSnapshot"),Qt::FindDirectChildrenOnly);
+#endif
     delete m_surfacePowerDialog;
     m_surfacePowerDialog = nullptr;
     // Finish borrowed-buffer lifetime before releasing its exporter; both
@@ -415,6 +431,16 @@ MainWindow::~MainWindow()
     // Release scene/plugin consumers before unloading plugin factories.
     delete m_pluginManager;
 }
+
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+bool MainWindow::liveSnapshotMayPublish() const
+{
+    // Do not inspect Coin display geometry during modal operations or
+    // while the modeless scientific analysis owns the active scene.
+    return isEnabled() && !QApplication::activeModalWidget() &&
+        (!m_surfacePowerDialog || !m_surfacePowerDialog->isBusy());
+}
+#endif
 
 TSceneKit* MainWindow::getSceneKit()
 {
@@ -2020,6 +2046,9 @@ QJSValue MainWindow::getScene()
 
 QJSValue MainWindow::FindInterception(QJSValue surface, QJSValue rays, QJSValue show)
 {
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+    native_extraction::LiveSnapshotPause pause(this);
+#endif
 //    m_graphicView[0]->render();
 //    double ans = findInterception(surface.toString(), rays.toUInt(), this);
 //    return ans;
@@ -2216,6 +2245,9 @@ void MainWindow::fileOpen(QString fileName)
  */
 void MainWindow::Run()
 {
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+    native_extraction::LiveSnapshotPause pause(this);
+#endif
     // Phase 3B2B1: an early return, cancellation or failed export is NEVER
     // reported to the shared script facade as a completed Run.
     m_scriptRunLastAccepted = false;
@@ -2521,6 +2553,9 @@ void MainWindow::Run()
 bool MainWindow::runScriptFluxAnalysisFromFacade(const ScriptFluxAnalysisRequest& request,
                                                  QString* error)
 {
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+    native_extraction::LiveSnapshotPause pause(this);
+#endif
     TSceneKit* sceneKit = m_document ? m_document->getSceneKit() : nullptr;
     if (!sceneKit || !m_modelScene) {
         if (error) *error = "tn.RunFluxAnalysis: GUI scene is unavailable.";
@@ -3648,6 +3683,9 @@ SimulationConfig MainWindow::scriptInterceptionConfiguration(ulong rays) const
 bool MainWindow::displayScriptInterceptionRays(const QString& surface, uint rays,
                                                 std::uint64_t seed, QString* error)
 {
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+    native_extraction::LiveSnapshotPause pause(this);
+#endif
     // Explicit presentation-only exception for the historical show=true call.
     // The scientific return value is always obtained from the shared service.
     // FluxAnalysis remains only to provide its existing photon-ray visualization
@@ -3671,6 +3709,9 @@ bool MainWindow::displayScriptInterceptionRays(const QString& surface, uint rays
 
 double findInterception(QString surface, uint rays, MainWindow* mw)
 {
+#ifdef TONATIUHPP_LIVE_SNAPSHOT
+    native_extraction::LiveSnapshotPause pause(mw);
+#endif
     const std::uint64_t interceptionSeed = GuiTraceSeed::resolve(
         mw->m_fixedGuiMasterSeed, resolvedGuiMasterSeed);
     FluxAnalysis fa(mw->m_document->getSceneKit(), mw->m_modelScene, mw->m_raysGridWidth, mw->m_raysGridHeight, interceptionSeed);

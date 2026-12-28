@@ -311,11 +311,16 @@ dependencies: imported X11/XCB targets after the static link group, and
 Dawn inside the group. Official Linux SDK validation requires
 `libwebgpu_dawn.a`; the optional source-built non-WebGPU SDK remains
 supported by CMake. No new viewer backend or scientific behavior is enabled.
-Linux final link and startup are pending hosted validation. Production CI remains
-on Ubuntu 24.04; before renderer integration, explicitly validate support
+[Run #52019738409](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/52019738409)
+subsequently passed the official SDK and matc checks, native compile/link,
+19 Python tests, geometry CTest and offscreen CLI help. M2.3 compile
+feasibility is closed; Windows/macOS passed earlier revisions and still
+require same-revision confirmation before production integration.
+Production CI remains on Ubuntu 24.04; before renderer integration, explicitly validate support
 on that baseline or approve a revised minimum supported Linux distribution.
 
-The 19 Python tests and one geometry CTest are display-free; offscreen
+M3.1 adds a second CTest for the renderer-independent scene contract;
+the 19 Python tests and both CTests are display-free; offscreen
 `--help` checks Qt startup, not graphics device creation. Evidence includes
 SDK provenance, configuration, JUnit and help output when available.
 No packages are published.
@@ -330,6 +335,30 @@ remain required before integration. Hosted runners do not establish native
 graphics acceptance. Physical Linux/macOS rendering checks (including selection,
 shadow quality and antialiasing) remain mandatory before production
 integration. No merge is implied by successful CI.
+
+## M3.1 — renderer-independent scene data
+
+See [architecture contract](../renderer/README.md). The prototype now
+builds the same synthetic field as a canonical Z-up value snapshot, then
+maps it to Filament Y-up only at the graphics boundary. Stable H IDs,
+positions, triangle topology, visual colors, shadow flags, batching and
+nearest picks are preserved by CPU regression tests. The original field
+generator and tests remain as the oracle. The benchmark report schema,
+camera, light, shadow and AA settings are unchanged. The maintainer accepted the M3.1 Windows build, both CTests, 19 Python
+tests and visual checks. Same-revision cross-platform testing remains open.
+
+## M3.2 — native backend boundary
+
+The toolkit-independent session and native Filament adapter separate GPU
+resource lifetime, camera, light, shadow and selection configuration from
+Qt input and benchmark reporting. There are now three independent CTests
+and the same 19 Python tooling tests. The report schema and CLI are
+unchanged. See [the presentation contract](../renderer/README.md) for
+limits and ownership rules. Validate a fresh native benchmark report with
+1k panels, both shadow settings and Vulkan 4x MSAA, then inspect the
+three-panel fixture and 70k field (orbit, wheel, select and clear, S, R,
+close). These remain visual tests, not evidence of physical optical
+equivalence.
 
 ## Scaling diagnostics — after visual acceptance
 
@@ -367,3 +396,142 @@ selection, undo/redo, editing and scripting. Retain Coin/SoQt as the production
 renderer until validated. Before any production integration run the normal
 cross-platform builds and regression suites plus the canonical 500M exact
 scientific grid acceptance against the unchanged frozen reference.
+
+
+## M3.3.2 — existing Tonatiuh++ scenes
+
+Build the opt-in native extractor described in [renderer/README.md](../renderer/README.md).
+Export an existing supported scene to a new JSON file with the updated
+extractor, then run:
+
+```powershell
+.\build-filament\tonatiuhpp-filament.exe --snapshot "C:\path\scene.json" --backend vulkan --shadows on --aa msaa4
+```
+
+The snapshot option is interactive only and cannot be combined with
+`--count`, `--fixture` or `--output`. Drag to orbit, wheel to zoom, click
+to highlight the nearest selectable occurrence, click empty space to
+clear, S to toggle visual shadows and R to reset. Exact coincident
+occurrences may be visually indistinguishable; their IDs remain distinct.
+The viewer opens the JSON read-only, needs no Coin or application plugin
+libraries, and uses the SDK-matched opaque and transparent material packages
+built beside it. The v3 snapshot provides the saved Sun direction, authored flat World
+terrain and display finish; old v1/v2 JSON files must be re-exported. The lighting intensity and
+legacy color mapping are approximate display settings, not physical quantities. Native scene animation, full appearance fidelity,
+large-scene instancing and performance comparisons remain future work.
+The existing synthetic benchmark commands and report schema are retained.
+
+
+### M3.3.2 World correction visual checks
+
+Re-export `experiments/renderer/native/world-shadow.tnhpp` and the real
+field using the updated native extractor. Open them with Vulkan and MSAA4,
+then repeat with OpenGL. The analytic scene should show three panels, a
+filled ground with grid and cast shadows, partial H1 shading (19.68 m²)
+and unshaded H2. Press S to compare identical camera positions with shadows
+on/off; inspect several viewpoints for unstable artifacts. The field should
+display 3,944 authored surfaces, mirrors, pylons and the
+authored planar terrain. Clicking terrain clears selection. The viewer logs
+saved solar angles and terrain geometry. A grid-only scene has no filled
+shadow receiver; translucent surfaces do not cast shadows. External OBJ
+terrain is not supported. No scientific inference is made from the GPU
+shadow-map appearance.
+
+
+### M3.3.2 reflective mirror correction
+
+Native snapshots default to `--mirror-finish reflective`: opaque mirror
+candidates use a lightly tinted metallic material (metallic 0.90, roughness
+0.12). Other display materials retain their original treatment. An
+illustrative sky and ground cubemap is generated deterministically on the
+CPU, prefiltered with GGX, and uploaded with five roughness mips. No image
+download, cmgen tool, or additional dependency is required. The same
+environment is used in `--mirror-finish matte` for direct comparison, when
+supported. If RGBA16F is unsupported, the reflective mode reports the
+limitation and matte mode uses constant ambient light.
+
+Export `experiments/renderer/native/reflective-display.tnhpp` and open its
+v3 snapshot using Vulkan and MSAA4, then OpenGL. The console should report
+two mirror display candidates. Orbit to observe changing sky reflections
+on the planar and curved mirrors; the absorber and translucent surface
+must not acquire that finish. Compare with `--mirror-finish matte`, check
+selection restoration and use S to toggle visual shadows. Repeat with
+the actual field after this fixture passes. The procedural environment
+represents distant sky/ground only, not local scene reflections nor
+calibrated solar radiance; directional Sun shadows are preserved, but
+environmental reflection is not occluded by local geometry. Use matte
+comparison for clear inspection of direct visual shadowing. Optical
+reflectivity, slope error, actual mutual shading/blocking and power
+remain the responsibility of the scientific ray tracer. Synthetic
+fixtures and benchmark settings are unchanged.
+
+
+### M3.3.3.1 — snapshot reload and projection validation
+
+The native viewer now also supports P (toggle perspective/orthographic)
+and L (load the current snapshot file again). The title reports the
+projection and accepted revision number. The camera retains its angle
+and relative zoom when a new revision changes the authored bounds;
+shadows and mirror-finish selection are retained. R resets the orbit and
+zoom, not the projection. Synthetic benchmark controls are unchanged.
+
+For the first test, export `native/world-shadow.tnhpp` to a new snapshot
+and `native/sync-after.tnhpp` to a separate file. Start the viewer with
+the initial snapshot. Test picking, resize and zoom in both projections;
+select H0, and replace the initial JSON with the separately exported
+edited JSON (after the writer has finished). Press L. Four authored
+surfaces replace three, H0 moves and keeps its selection despite the
+changed ordinal, H1 disappears, H3/H4 appear, and the saved Sun/terrain
+change. The viewer reports the new revision. Repeat with H1 selected
+in the original revision; its selection clears. Test an invalid JSON
+candidate: L must report rejection without changing the displayed revision.
+Restore a valid file and verify another L succeeds. Never change the native
+scene in the renderer; export a new snapshot through the existing extractor.
+
+Run on Vulkan and OpenGL. A full rebuild is intentional for this proof
+of concept; a failure after old GPU resource teardown exits visibly.
+Selection matching is by unique authored URL and shape type, not a
+permanent object ID. Live tracking, ray overlays and native camera
+synchronization are not yet implemented.
+
+
+### M3.3.3.2 — saved native camera
+
+Re-export a native project to obtain the v4 snapshot (optional
+`world.camera`). Existing v3 snapshots can still be opened in orbit
+mode, but contain no saved camera. Start the new snapshot using
+`--camera saved`. The console logs the saved native values. C alternates
+between saved and free orbit modes; while following the saved camera,
+drag/wheel, P and R do not change that camera. Click selection and S/L
+remain available. This is intentionally a fixed authored view, not live
+production camera navigation.
+
+The original world-shadow fixture has a saved oblique perspective camera
+(position 5,-25,25; rotation 0,-45; angle 45). Its edited sync-after
+revision uses a top-down orthographic camera with azimuth 30, height 36
+and position 2,1,25. Export both to separate v4 files; open the first in
+saved mode and reload the revised snapshot with L. Verify the change in
+view and projection, preserved or cleared selection as appropriate, and
+switch back and forth with C. Resize to portrait and landscape and check
+picking. A missing camera during a saved-mode reload is rejected; switch
+to orbit before intentionally loading a camera-less snapshot. Repeat
+with the actual field on Vulkan and OpenGL, compare with the production
+Coin viewport using a similar aspect ratio (not pixel-identical shading
+or clipping). The geometry, tracking and physics remain authoritative
+in the production scene. The standalone viewer is only an integration
+test; the planned production viewport will replace Coin visualization.
+
+### Live application bridge (M3.3.3.3)
+
+With the optional native GUI publisher described in
+[the renderer contract](../renderer/README.md), open its complete JSON
+using `--snapshot PATH --follow --camera saved`. The window now follows
+published changes automatically, displays the accepted revision and LIVE
+or LIVE STALE status, and preserves GPU resources for camera-only changes.
+In independent orbit mode the latest saved camera is still available via C.
+Live full-scene changes clear selection conservatively and reinitialize the
+same resolved backend. Manual L remains available. Do not confuse this
+developer-only two-process bridge with the final embedded viewport; there
+is still a complete CPU parse of each accepted update, and scene/World
+changes require full GPU reassembly. It does not publish photons or ray
+overlays or calculate scientific shadows.
