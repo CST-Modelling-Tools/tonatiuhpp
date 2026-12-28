@@ -37,13 +37,22 @@ set_tests_properties(prototype.native_heliostat_field_extraction PROPERTIES
 # Only this separately enabled, developer-only GUI build publishes snapshots.
 # Keep the normal production configuration and Filament ABI entirely separate.
 option(TONATIUHPP_ENABLE_LIVE_SNAPSHOT "Enable the experimental GUI live snapshot publisher" OFF)
-if(TONATIUHPP_ENABLE_LIVE_SNAPSHOT)
+option(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT "Enable the experimental in-process Filament viewport" OFF)
+if(TONATIUHPP_ENABLE_LIVE_SNAPSHOT OR TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
   target_sources(tonatiuhpp-gui PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/SceneExtraction.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/SnapshotExport.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/LiveSnapshotPublisher.cpp")
   target_include_directories(tonatiuhpp-gui PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
+endif()
+if(TONATIUHPP_ENABLE_LIVE_SNAPSHOT)
   target_compile_definitions(tonatiuhpp-gui PRIVATE TONATIUHPP_LIVE_SNAPSHOT)
+endif()
+if(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
+  target_sources(tonatiuhpp-gui PRIVATE
+    ../embedded/EmbeddedFilamentController.cpp ../../filament/SnapshotFile.cpp RayOverlayExtraction.cpp)
+  target_include_directories(tonatiuhpp-gui PRIVATE ../embedded)
+  target_compile_definitions(tonatiuhpp-gui PRIVATE TONATIUHPP_EMBEDDED_FILAMENT)
 endif()
 
 add_executable(renderer-live-publication-test
@@ -60,3 +69,32 @@ add_test(NAME prototype.native_live_snapshot_publication
 set_tests_properties(prototype.native_live_snapshot_publication PROPERTIES
   LABELS "experiment;regression" TIMEOUT 120
   WORKING_DIRECTORY "$<TARGET_FILE_DIR:renderer-live-publication-test>")
+
+if(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
+  add_executable(renderer-occurrence-mapping-test ../embedded/test_occurrence_mapping.cpp)
+  target_link_libraries(renderer-occurrence-mapping-test PRIVATE Qt6::Core Qt6::Gui)
+  if(NOT WIN32)
+    set_target_properties(renderer-occurrence-mapping-test PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/application")
+  endif()
+  add_test(NAME prototype.native_embedded_occurrence_mapping
+    COMMAND "$<TARGET_FILE:renderer-occurrence-mapping-test>")
+  set_tests_properties(prototype.native_embedded_occurrence_mapping PROPERTIES
+    LABELS "experiment;regression" TIMEOUT 30
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:renderer-occurrence-mapping-test>")
+endif()
+
+if(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
+  add_executable(renderer-ray-overlay-extraction-test test_ray_overlay.cpp RayOverlayExtraction.cpp
+      "${_repo}/source/application/view/trf.cpp")
+  target_link_libraries(renderer-ray-overlay-extraction-test PRIVATE TonatiuhSimulation)
+  if(NOT WIN32)
+    set_target_properties(renderer-ray-overlay-extraction-test PROPERTIES
+      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/application")
+  endif()
+  add_test(NAME prototype.native_ray_overlay_extraction
+    COMMAND "$<TARGET_FILE:renderer-ray-overlay-extraction-test>")
+  set_tests_properties(prototype.native_ray_overlay_extraction PROPERTIES
+    LABELS "experiment;regression" TIMEOUT 30
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:renderer-ray-overlay-extraction-test>")
+endif()

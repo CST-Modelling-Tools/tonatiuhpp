@@ -432,3 +432,65 @@ Native visual acceptance requires the running GUI on the actual field,
 including unsaved edits, tracker updates produced by the existing GUI,
 camera moves/projection switching and opening another document. Confirm
 that scientific regression tests and source document hashes remain intact.
+
+
+### M3.3.4.1: optional embedded viewport
+
+Build with `BUILD_TESTING=ON`, `TONATIUHPP_ENABLE_RENDERER_EXTRACTION=ON` and
+`TONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON`. Separately build the Filament
+prototype with `TONATIUHPP_FILAMENT_EMBEDDED_MODULE=ON`. Set the absolute
+path to the resulting bridge library in `TONATIUHPP_FILAMENT_BRIDGE` and
+optionally set `TONATIUHPP_FILAMENT_BACKEND` (`auto`, `vulkan`, `opengl`,
+`metal`) before starting the developer GUI. The SDK-matched `.filamat` files
+must be adjacent to the bridge library and Qt runtime must be available.
+Use **View > Filament viewport (experimental)** to switch the same primary
+view between Coin and Filament. The scene tree and property editor remain
+the original ones. Click a rendered surface to select; Ctrl+click toggles;
+click empty space to clear. Tree selection of a parent highlights its
+visible descendants. Left drag orbits, Ctrl+drag rotates in place,
+Shift+drag pans, wheel zooms, P toggles projection. Camera parameters use
+the same native World camera fields; no changes to scientific variables.
+
+The embedded renderer uses the same validated snapshot export/parser in
+memory through a versioned C interface, not the live file follower. Row
+paths are revision-scoped and validated against persistent Qt model indices,
+not names or URL uniqueness. A stale revision cannot be picked. Full
+geometry/World revisions rebuild the renderer; camera changes do not.
+Unsupported data and recoverable renderer errors return to Coin, and ray
+presentation restored Coin in M3.3.4.1; superseded by M3.3.4.2 below.
+Fatal driver errors are not recoverable by this mechanism.
+The existing scientific model, file formats, tracker solve, scripts and
+normal Coin default are retained. The test target `prototype.native_embedded_occurrence_mapping`
+checks occurrence paths, ancestor selection and stale index invalidation.
+Native integration, OS-specific child surface handling, Linux xcb, macOS
+Metal, remaining viewer commands, overlays, scene coverage and performance
+require validation before any production rollout.
+
+
+### M3.3.4.2: ray and photon presentation
+
+Rebuild both the GUI and bridge together (C ABI v2; a v1 bridge is rejected).
+The embedded viewer now renders existing GUI ray results without switching to
+Coin3D. The original DrawRays routine is unchanged: read-only extraction of
+its generated Coin display graph preserves the exact sampled coordinates,
+ray partitions, existing screen-ray cap, and actual Rays/Photons switches.
+No synthetic paths, re-tracing, export changes or photon-buffer reads are
+introduced. Use **View > Rays** and **View > Photons** to toggle the same
+original visibility actions as the Coin context menu. Run tracing in the
+normal GUI, with retained photons and no surface-filtered export, before
+comparing both viewports. Switching renderers retains the existing graph.
+Existing script interception display uses that same graph. A new trace
+replaces the graph, and existing clear/document replacement semantics apply.
+The scientific pause guard prevents partial graph capture during tracing.
+The GPU overlay uses independent line segments (no cross-ray connections)
+and one point per recorded display sample; it is unlit, depth-tested,
+non-pickable, does not cast/receive shadows and does not change scientific
+coordinates. Native point rasterization is backend-dependent, not a claim
+of Coin's exact 3-pixel markers. Only overlay GPU resources are replaced
+if display geometry changes. Visibility-only updates reuse them. The
+clipping interval includes visible overlay bounds; the camera pose and
+zoom remain unchanged. The existing display-free extraction CTest
+`prototype.native_ray_overlay_extraction` exercises DrawRays itself with
+known photons; the independent `prototype.native_ray_overlay_contract`
+checks partition and clipping invariants. Native rendering and scientific
+regression remain acceptance gates.

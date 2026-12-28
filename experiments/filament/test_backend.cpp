@@ -62,6 +62,9 @@ struct Trace {
     CameraState camera;
     Viewport size{};
     std::optional<OccurrenceId> selection;
+    std::vector<OccurrenceId> multiple;
+    RayOverlay overlay;
+    int overlayCalls=0;
     GraphicsApi api=GraphicsApi::Vulkan;
 };
 class FakeBackend final : public RendererBackend {
@@ -80,7 +83,9 @@ public:
         if (t_.failFrame) throw std::runtime_error("frame");
         return t_.defer ? FrameResult::Deferred : FrameResult::Submitted;
     }
-    void setSelection(std::optional<OccurrenceId> id) override { ++t_.selections; t_.selection=id; }
+    void setSelection(std::optional<OccurrenceId> id) override { ++t_.selections; t_.selection=id; t_.multiple.clear(); }
+    void setSelections(const std::vector<OccurrenceId>& ids) override { t_.multiple=ids; ++t_.selections; }
+    void setRayOverlay(const RayOverlay& overlay) override { t_.overlay=overlay; ++t_.overlayCalls; }
     void setShadows(bool b) override { t_.shadows=b; }
     void flush() override { ++t_.flushed; }
     void shutdown() noexcept override { ++t_.stopped; t_.scene=nullptr; }
@@ -126,6 +131,23 @@ void lifecycle()
         rejects<std::invalid_argument>([&]{ session.setSelection(999); });
         session.setSelection(std::nullopt);
         require(!t.selection && t.selections==3,"selection clearing");
+        session.setSelections({0,2});
+        require(t.multiple==std::vector<OccurrenceId>{0,2},"multiple occurrence highlights");
+        rejects<std::invalid_argument>([&]{ session.setSelections({0,0}); });
+        rejects<std::invalid_argument>([&]{ session.setSelections({0,999}); });
+        rejects<std::invalid_argument>([&]{ session.setSelections({0,fixture.ground().id}); });
+        require(t.selections==4 && session.state()==SessionState::Ready,"invalid selection not forwarded");
+        session.setSelections({});
+        require(t.multiple.empty() && !t.selection,"multiple highlights cleared");
+        RayOverlay display{{{0,0,1},{0,1,0},{5,5,5}}, {2,1},true,false};
+        session.setRayOverlay(display);
+        require(t.overlayCalls==1 && t.overlay.rays && !t.overlay.photons &&
+                t.overlay.lineIndices()==std::vector<uint32_t>{0,1},"Ray overlay transfer");
+        display.lengths={3,1};
+        rejects<std::invalid_argument>([&]{ session.setRayOverlay(display); });
+        require(t.overlayCalls==1 && session.state()==SessionState::Ready,"Invalid overlay reached backend");
+        session.setRayOverlay({});
+        require(t.overlayCalls==2 && t.overlay.points.empty(),"Overlay clear");
         session.setShadows(false);
         require(!session.report().shadowingEnabled,"shadow state");
         session.flush();

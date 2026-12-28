@@ -32,6 +32,8 @@ public:
     SbViewportRegion getViewportRegion() const;
     SoCamera* getCamera() const;
     void showRays();
+    QAction* rayDisplayAction() const { return actionShowRays; }
+    QAction* photonDisplayAction() const { return actionShowPhotons; }
     void render();
     void requestSelectionRedraw();
     void syncSkyCamera();

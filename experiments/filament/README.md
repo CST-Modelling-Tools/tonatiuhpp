@@ -535,3 +535,37 @@ developer-only two-process bridge with the final embedded viewport; there
 is still a complete CPU parse of each accepted update, and scene/World
 changes require full GPU reassembly. It does not publish photons or ray
 overlays or calculate scientific shadows.
+
+
+### M3.3.4.1: developer embedded bridge module
+
+Configure the existing standalone Release build with
+`-DTONATIUHPP_FILAMENT_EMBEDDED_MODULE=ON`. Build the same pinned SDK,
+materials, and `tonatiuhpp-filament-bridge` shared library. The module
+exports only its versioned C entry point (no SDK or Qt object ABI crosses
+the host/module boundary); it owns all engine resources and destroys them
+before the host releases the native surface. The normal executable and
+geometry-only build remain available. On Linux the official SDK and module
+use Clang/libc++; the Qt host retains its existing compiler/ABI. Shared-library
+linkage and native child-window rendering still require native verification
+on each OS. Linux xcb is required; Wayland native embedding is not supported
+in this experiment.
+
+`prototype.embedded_camera_contract` checks C camera/API conversion and
+navigation math without graphics dependencies.
+`prototype.filament_bridge_module` verifies the compiled library export,
+ABI, missing-session validation and exception containment without a GPU.
+These checks do not replace the real embedded visual and scientific gates.
+See `../renderer/README.md` for the opt-in GUI flags, environment and controls.
+
+
+### M3.3.4.2: bridge ABI v2
+
+Rebuild the bridge whenever updating the embedded GUI to this milestone.
+The v2 table adds a validated ray-overlay transfer (world points, per-ray
+lengths and two visibility bits). The module generates separate line and
+point index buffers using the existing SDK-matched unlit `grid.filamat`;
+no new material package or external dependency is required. Visibility
+changes reuse uploaded geometry, and overlay resources are destroyed
+independently of scene meshes. Point rasterization and line visibility
+require actual GPU visual validation on each backend.

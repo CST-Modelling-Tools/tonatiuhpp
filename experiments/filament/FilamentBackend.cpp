@@ -27,11 +27,10 @@
 #include <math/mat4.h>
 #include <utils/EntityManager.h>
 
-#include <QCoreApplication>
+#include <QDir>
 #include <QDebug>
 #include <QFile>
-#include <QGuiApplication>
-#include <QWindow>
+
 
 using namespace filament;
 using namespace filament::math;
@@ -81,10 +80,10 @@ struct Vertex {
 class FilamentBackend final : public visualization::RendererBackend
 {
 public:
-    FilamentBackend(QWindow& window,const field_scene::FieldScene& field)
-        : window_(window),field_(&field) {}
-    FilamentBackend(QWindow& window,visualization::Vec3 origin,const visualization::TerrainGeometry& terrain,bool reflectiveMirrors)
-        : window_(window),origin_(origin),terrain_(&terrain),reflectiveMirrors_(reflectiveMirrors) {}
+    FilamentBackend(FilamentSurface surface,const field_scene::FieldScene& field)
+        : surface_(std::move(surface)),field_(&field) {}
+    FilamentBackend(FilamentSurface surface,visualization::Vec3 origin,const visualization::TerrainGeometry& terrain,bool reflectiveMirrors)
+        : surface_(std::move(surface)),origin_(origin),terrain_(&terrain),reflectiveMirrors_(reflectiveMirrors) {}
     ~FilamentBackend() override { shutdown(); }
 private:
     utils::Entity entity()
@@ -151,13 +150,10 @@ public:
             throw std::invalid_argument("Filament fixture adapter requires its own scene snapshot");
         options_=options;
         snapshot_=&snapshot;
-        // Keep native window integration confined to Qt public APIs. The
-        // pinned Filament WGL/Vulkan Win32 implementations accept HWND;
-        // Linux xcb/native XID; macOS Metal accepts NSView.
-#if defined(Q_OS_LINUX)
-        if (QGuiApplication::platformName() != "xcb")
-            throw std::runtime_error("M2 Linux native window requires QT_QPA_PLATFORM=xcb (Wayland/XWayland may use xcb)");
-#endif
+        // The host validates its platform and owns the exposed native surface.
+        if (!surface_.handle) throw std::invalid_argument("Missing native surface provider");
+        void* nativeWindow=surface_.handle();
+        if (!nativeWindow) throw std::runtime_error("Missing native window handle");
         Engine::Backend requested = Engine::Backend::DEFAULT;
         switch (options_.api) {
         case visualization::GraphicsApi::OpenGL: requested=Engine::Backend::OPENGL; break;
@@ -169,7 +165,7 @@ public:
         if (!engine_) throw std::runtime_error("Cannot initialize Filament engine");
         backend_ = resolvedApi(engine_->getBackend());
         if (backend_==visualization::GraphicsApi::Unknown) throw std::runtime_error("Unsupported resolved graphics backend");
-        swap_ = engine_->createSwapChain(reinterpret_cast<void*>(window_.winId()));
+        swap_ = engine_->createSwapChain(nativeWindow);
         renderer_ = engine_->createRenderer();
         scene_ = engine_->createScene();
         view_ = engine_->createView();
@@ -186,7 +182,7 @@ public:
         clear.clear = true;
         renderer_->setClearOptions(clear);
 
-        QFile file(QCoreApplication::applicationDirPath()+"/heliostat.filamat");
+        QFile file(QDir(surface_.materialDirectory).filePath("heliostat.filamat"));
         if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Cannot open heliostat.filamat beside executable");
         const auto package = file.readAll();
         material_ = Material::Builder().package(package.constData(),std::size_t(package.size())).build(*engine_);
@@ -323,7 +319,7 @@ private:
     {
         // One renderable per authored occurrence; mesh/index resources are
         // shared. Native-field instancing is a later optimization.
-        QFile file(QCoreApplication::applicationDirPath()+"/transparent.filamat");
+        QFile file(QDir(surface_.materialDirectory).filePath("transparent.filamat"));
         if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Cannot open transparent.filamat");
         const auto package=file.readAll();
         transparent_=Material::Builder().package(package.constData(),std::size_t(package.size())).build(*engine_);
@@ -332,7 +328,7 @@ private:
         hasMirrors_=std::any_of(snapshot.appearances().begin(),snapshot.appearances().end(),
                                 [](const auto& a){return visualization::reflectiveFinish(a);});
         if (hasMirrors_ && reflectiveMirrors_) {
-            QFile mirrorFile(QCoreApplication::applicationDirPath()+"/mirror.filamat");
+            QFile mirrorFile(QDir(surface_.materialDirectory).filePath("mirror.filamat"));
             if (!mirrorFile.open(QIODevice::ReadOnly)) throw std::runtime_error("Cannot open mirror.filamat");
             const auto bytes=mirrorFile.readAll();
             mirrorMaterial_=Material::Builder().package(bytes.constData(),std::size_t(bytes.size())).build(*engine_);
@@ -402,7 +398,7 @@ private:
     {
         if (!terrain_ || (terrain_->lines[0].empty() && terrain_->lines[1].empty() && terrain_->lines[2].empty()))
             return;
-        QFile file(QCoreApplication::applicationDirPath()+"/grid.filamat");
+        QFile file(QDir(surface_.materialDirectory).filePath("grid.filamat"));
         if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Cannot open grid.filamat");
         const auto package=file.readAll();
         gridMaterial_=Material::Builder().package(package.constData(),std::size_t(package.size())).build(*engine_);
@@ -507,18 +503,7 @@ public:
         if (id && (!instance || !instance->selectable))
             throw std::invalid_argument("Unknown visualization occurrence");
         if (!field_) {
-            auto& rm=engine_->getRenderableManager();
-            if (realSelection_) {
-                const auto k=*realSelection_;
-                rm.setMaterialInstanceAt(rm.getInstance(realEntities_[k]),0,
-                    realMaterials_[snapshot_->instances()[k].appearance]);
-                realSelection_.reset();
-            }
-            if (instance) {
-                const auto k=std::size_t(instance-snapshot_->instances().data());
-                rm.setMaterialInstanceAt(rm.getInstance(realEntities_[k]),0,selectionMat_);
-                realSelection_=k;
-            }
+            setSelections(id ? std::vector<visualization::OccurrenceId>{*id} : std::vector<visualization::OccurrenceId>{});
             return;
         }
         if (selectionVisible_) {
@@ -533,6 +518,130 @@ public:
         }
     }
 
+    void setSelections(const std::vector<visualization::OccurrenceId>& ids) override
+    {
+        if (field_) { visualization::RendererBackend::setSelections(ids); return; }
+        std::unordered_set<visualization::OccurrenceId> remaining(ids.begin(),ids.end());
+        if (remaining.size()!=ids.size()) throw std::invalid_argument("Duplicate selection occurrence");
+        std::vector<std::size_t> next;
+        const auto& instances=snapshot_->instances();
+        for (std::size_t k=0;k<instances.size();++k)
+            if (instances[k].selectable && remaining.erase(instances[k].id)) next.push_back(k);
+        if (!remaining.empty()) throw std::invalid_argument("Unknown visualization occurrence");
+        auto& rm=engine_->getRenderableManager();
+        for (auto k:realSelection_) {
+            if (!std::binary_search(next.begin(),next.end(),k))
+                rm.setMaterialInstanceAt(rm.getInstance(realEntities_[k]),0,
+                    realMaterials_[instances[k].appearance]);
+        }
+        for (auto k:next) {
+            if (!std::binary_search(realSelection_.begin(),realSelection_.end(),k))
+                rm.setMaterialInstanceAt(rm.getInstance(realEntities_[k]),0,selectionMat_);
+        }
+        realSelection_=std::move(next);
+    }
+
+    void setRayOverlay(const visualization::RayOverlay& data) override
+    {
+        data.validate();
+        const bool same=data.lengths==overlayData_.lengths && data.points.size()==overlayData_.points.size() &&
+            std::equal(data.points.begin(),data.points.end(),overlayData_.points.begin(),
+                [](auto a,auto b){return a.x==b.x && a.y==b.y && a.z==b.z;});
+        if (!same) {
+            // Fence outstanding uploads before releasing their CPU storage.
+            engine_->flushAndWait();
+            clearOverlayGeometry();
+            overlayData_=data;
+            if (!data.points.empty()) buildOverlayGeometry(data);
+        }
+        setOverlayVisible(overlayLines_,data.rays);
+        setOverlayVisible(overlayPoints_,data.photons);
+    }
+
+private:
+    struct OverlayDraw {
+        utils::Entity entity;
+        bool allocated=false,visible=false;
+        IndexBuffer* buffer=nullptr;
+        std::vector<uint32_t> indices;
+    };
+    void setOverlayVisible(OverlayDraw& draw,bool visible)
+    {
+        if (!draw.allocated || draw.visible==visible) return;
+        if (visible) scene_->addEntity(draw.entity); else scene_->remove(draw.entity);
+        draw.visible=visible;
+    }
+    void clearOverlayGeometry() noexcept
+    {
+        for (auto* draw:{&overlayLines_,&overlayPoints_}) {
+            if (draw->allocated) {
+                if (draw->visible) scene_->remove(draw->entity);
+                engine_->destroy(draw->entity);
+                utils::EntityManager::get().destroy(draw->entity);
+            }
+            if (draw->buffer) engine_->destroy(draw->buffer);
+            *draw=OverlayDraw{};
+        }
+        if (overlayVertices_) engine_->destroy(overlayVertices_);
+        overlayVertices_=nullptr;
+        overlayUpload_.clear();
+    }
+    void buildOverlayGeometry(const visualization::RayOverlay& data)
+    {
+        if (!overlayMaterial_) {
+            // Same SDK-matched unlit, depth-tested, non-depth-writing
+            // material as the existing World grid; no new shader dependency.
+            QFile file(QDir(surface_.materialDirectory).filePath("grid.filamat"));
+            if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Cannot open overlay material");
+            const auto package=file.readAll();
+            overlayMaterial_=Material::Builder().package(package.constData(),std::size_t(package.size())).build(*engine_);
+            if (!overlayMaterial_) throw std::runtime_error("Cannot load overlay material");
+            overlayRayMat_=overlayMaterial_->createInstance();
+            overlayPhotonMat_=overlayMaterial_->createInstance();
+            if (!overlayRayMat_ || !overlayPhotonMat_) throw std::runtime_error("Cannot allocate overlay colors");
+            overlayRayMat_->setParameter("tint",float4{1,1,0.8f,1});
+            overlayPhotonMat_->setParameter("tint",float4{1,1,0,1});
+        }
+        visualization::Bounds bounds;
+        overlayUpload_.reserve(data.points.size());
+        for (const auto& p:data.points) {
+            const auto world=visualization::toYUp(p-origin_);
+            constexpr auto max=std::numeric_limits<float>::max()/4;
+            if (!visualization::finite(world) || std::max({std::abs(world.x),std::abs(world.y),std::abs(world.z)})>max)
+                throw std::invalid_argument("Ray overlay outside renderer coordinate range");
+            bounds.add(world);
+            overlayUpload_.push_back({float(world.x),float(world.y),float(world.z),0,0,0,1});
+        }
+        const auto center=bounds.center(),half=(bounds.hi-bounds.lo)*0.5;
+        const Box box{{float(center.x),float(center.y),float(center.z)},
+                      {float(half.x+0.001),float(half.y+0.001),float(half.z+0.001)}};
+        overlayVertices_=VertexBuffer::Builder().vertexCount(uint32_t(overlayUpload_.size())).bufferCount(1)
+            .attribute(VertexAttribute::POSITION,0,VertexBuffer::AttributeType::FLOAT3,0,sizeof(Vertex))
+            .attribute(VertexAttribute::TANGENTS,0,VertexBuffer::AttributeType::FLOAT4,offsetof(Vertex,tx),sizeof(Vertex))
+            .build(*engine_);
+        if (!overlayVertices_) throw std::runtime_error("Cannot allocate overlay vertex buffer");
+        overlayVertices_->setBufferAt(*engine_,0,VertexBuffer::BufferDescriptor(overlayUpload_.data(),overlayUpload_.size()*sizeof(Vertex)));
+        overlayLines_.indices=data.lineIndices();
+        overlayPoints_.indices.resize(data.points.size());
+        std::iota(overlayPoints_.indices.begin(),overlayPoints_.indices.end(),uint32_t(0));
+        auto build=[&](OverlayDraw& draw,RenderableManager::PrimitiveType type,MaterialInstance* material) {
+            if (draw.indices.empty()) return;
+            draw.buffer=IndexBuffer::Builder().indexCount(uint32_t(draw.indices.size())).bufferType(IndexBuffer::IndexType::UINT).build(*engine_);
+            if (!draw.buffer) throw std::runtime_error("Cannot allocate overlay index buffer");
+            draw.buffer->setBuffer(*engine_,IndexBuffer::BufferDescriptor(draw.indices.data(),draw.indices.size()*sizeof(uint32_t)));
+            // Separate from the scientific scene entity table: never pickable,
+            // no shadow casting or reception; opaque plant geometry occludes it.
+            draw.entity=utils::EntityManager::get().create(); draw.allocated=true;
+            engine_->getTransformManager().create(draw.entity,{},mat4f{});
+            const auto result=RenderableManager::Builder(1).boundingBox(box)
+                .geometry(0,type,overlayVertices_,draw.buffer).material(0,material)
+                .castShadows(false).receiveShadows(false).build(*engine_,draw.entity);
+            if (result!=RenderableManager::Builder::Success) throw std::runtime_error("Cannot build ray overlay");
+        };
+        build(overlayLines_,RenderableManager::PrimitiveType::LINES,overlayRayMat_);
+        build(overlayPoints_,RenderableManager::PrimitiveType::POINTS,overlayPhotonMat_);
+    }
+public:
     void setShadows(bool enabled) override { view_->setShadowingEnabled(enabled); }
     visualization::Capabilities capabilities() const override
     {
@@ -573,6 +682,10 @@ public:
     {
         if (!engine_) return;
         engine_->flushAndWait();
+        clearOverlayGeometry();
+        if (overlayRayMat_) engine_->destroy(overlayRayMat_);
+        if (overlayPhotonMat_) engine_->destroy(overlayPhotonMat_);
+        if (overlayMaterial_) engine_->destroy(overlayMaterial_);
         if (view_) engine_->destroy(view_);
         if (scene_) engine_->destroy(scene_);
         for (auto e : entities_) {
@@ -608,7 +721,13 @@ public:
     }
 
 private:
-    QWindow& window_;
+    visualization::RayOverlay overlayData_;
+    OverlayDraw overlayLines_,overlayPoints_;
+    VertexBuffer* overlayVertices_=nullptr;
+    std::vector<Vertex> overlayUpload_;
+    Material* overlayMaterial_=nullptr;
+    MaterialInstance *overlayRayMat_=nullptr,*overlayPhotonMat_=nullptr;
+    FilamentSurface surface_;
     const field_scene::FieldScene* field_=nullptr;
     const visualization::SceneSnapshot* snapshot_=nullptr;
     visualization::Vec3 origin_{};
@@ -623,7 +742,7 @@ private:
     std::vector<MeshBuffers> realMeshes_;
     std::vector<MaterialInstance*> realMaterials_;
     std::vector<utils::Entity> realEntities_;
-    std::optional<std::size_t> realSelection_;
+    std::vector<std::size_t> realSelection_;
     Material* transparent_=nullptr;
     visualization::RenderOptions options_;
     visualization::GraphicsApi backend_=visualization::GraphicsApi::Unknown;
@@ -650,14 +769,14 @@ private:
 } // namespace
 
 std::unique_ptr<visualization::RendererBackend>
-makeFilamentBackend(QWindow& window,const field_scene::FieldScene& field)
+makeFilamentBackend(FilamentSurface surface,const field_scene::FieldScene& field)
 {
-    return std::make_unique<FilamentBackend>(window,field);
+    return std::make_unique<FilamentBackend>(std::move(surface),field);
 }
 
 std::unique_ptr<visualization::RendererBackend>
-makeFilamentBackend(QWindow& window,visualization::Vec3 displayOrigin,
+makeFilamentBackend(FilamentSurface surface,visualization::Vec3 displayOrigin,
                     const visualization::TerrainGeometry& terrain,bool reflectiveMirrors)
 {
-    return std::make_unique<FilamentBackend>(window,displayOrigin,terrain,reflectiveMirrors);
+    return std::make_unique<FilamentBackend>(std::move(surface),displayOrigin,terrain,reflectiveMirrors);
 }

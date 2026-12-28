@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QJsonObject>
 #include <QTimer>
+#include <QVariant>
 #include <Inventor/sensors/SoNodeSensor.h>
 #include <functional>
 
@@ -38,13 +39,22 @@ private:
 class LiveSnapshotPause {
 public:
     explicit LiveSnapshotPause(QObject* owner)
-        : publisher_(static_cast<LiveSnapshotPublisher*>(owner->findChild<QObject*>(
+        : owner_(owner),publisher_(static_cast<LiveSnapshotPublisher*>(owner->findChild<QObject*>(
               QString::fromLatin1(LiveSnapshotPublisher::publisherName),Qt::FindDirectChildrenOnly)))
-    { if (publisher_) publisher_->pause(); }
-    ~LiveSnapshotPause() { if (publisher_) publisher_->resume(); }
+    {
+        owner_->setProperty("tonatiuhppExperimentalSceneReadPauses",
+            owner_->property("tonatiuhppExperimentalSceneReadPauses").toUInt()+1);
+        if (publisher_) publisher_->pause();
+    }
+    ~LiveSnapshotPause() {
+        if (publisher_) publisher_->resume();
+        owner_->setProperty("tonatiuhppExperimentalSceneReadPauses",
+            owner_->property("tonatiuhppExperimentalSceneReadPauses").toUInt()-1);
+    }
     LiveSnapshotPause(const LiveSnapshotPause&)=delete;
     LiveSnapshotPause& operator=(const LiveSnapshotPause&)=delete;
 private:
+    QObject* owner_;
     LiveSnapshotPublisher* publisher_;
 };
 }

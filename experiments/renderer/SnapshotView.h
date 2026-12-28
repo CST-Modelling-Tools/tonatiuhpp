@@ -80,16 +80,18 @@ public:
         validateCamera(c);
         return c;
     }
-    CameraState savedCamera(const SavedCamera& saved,Viewport viewport) const {
+    CameraState savedCamera(const SavedCamera& saved,Viewport viewport,const Bounds* overlay=nullptr) const {
         // Automatic depth planes are presentation-only. Include all rendered
         // bounds (even terrain); never move the authored eye or aim at center.
         const auto f=saved.forward();
         double nearest=INFINITY, farthest=-INFINITY;
         // Eight corners of the conservative union AABB bound all depth
         // values; no per-frame traversal even in a large heliostat field.
-        for (double x:{rendered_.lo.x,rendered_.hi.x})
-            for (double y:{rendered_.lo.y,rendered_.hi.y})
-                for (double z:{rendered_.lo.z,rendered_.hi.z}) {
+        auto bounds=rendered_;
+        if (overlay) { bounds.add(overlay->lo); bounds.add(overlay->hi); }
+        for (double x:{bounds.lo.x,bounds.hi.x})
+            for (double y:{bounds.lo.y,bounds.hi.y})
+                for (double z:{bounds.lo.z,bounds.hi.z}) {
                     const double depth=dot(Vec3{x,y,z}-saved.position,f);
                     if (!std::isfinite(depth)) throw std::invalid_argument("Saved camera depth overflow");
                     nearest=std::min(nearest,depth);

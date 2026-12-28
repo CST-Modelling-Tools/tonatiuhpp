@@ -1,0 +1,96 @@
+#pragma once
+#include "../FilamentBridge.h"
+#include "../SnapshotView.h"
+#include "../../filament/SnapshotFile.h"
+#include "OccurrenceMapping.h"
+#include "Navigation.h"
+#include <QObject>
+#include <QElapsedTimer>
+#include <QLibrary>
+#include <QTimer>
+#include <QPointF>
+#include <Inventor/sensors/SoNodeSensor.h>
+#include <functional>
+#include <memory>
+
+class QMainWindow;
+class QFrame;
+class QWidget;
+class QAction;
+class QItemSelectionModel;
+class QWindow;
+class SceneTreeModel;
+class TSceneKit;
+class GraphicRoot;
+
+namespace embedded_filament {
+class ViewportWindow;
+class Controller final : public QObject {
+public:
+    using Ready=std::function<bool()>;
+    using Pick=std::function<void(const QModelIndex&,bool)>;
+    Controller(QMainWindow* owner,QFrame* view,SceneTreeModel* model,QItemSelectionModel* selection,GraphicRoot* graphics,
+               Ready ready,Pick pick);
+    ~Controller() override;
+    static constexpr const char* controllerName="tonatiuhppEmbeddedFilament";
+private:
+    friend class ViewportWindow;
+    void toggle(bool checked);
+    void stop(const QString& message={});
+    void tick();
+    void releaseSurface() noexcept;
+    void invalidate();
+    void selectionChanged();
+    void refreshScene();
+    void applySelection();
+    void applyRayOverlay();
+    void surfaceChanged();
+    bool canInteract() const;
+    visualization::Viewport viewport() const;
+    std::optional<visualization::SavedCamera> camera() const;
+    void writeCamera(const visualization::SavedCamera& camera);
+    void press(const QPointF& point,Qt::KeyboardModifiers modifiers);
+    void move(const QPointF& point);
+    void release(const QPointF& point);
+    void wheel(double steps);
+    void projection();
+    QString backendName() const;
+    static void notified(void* data,SoSensor*);
+    static void overlayNotified(void* data,SoSensor*);
+    static bool attach(SoNodeSensor& sensor,SoNode* node);
+
+    QMainWindow* owner_;
+    QFrame* host_;
+    SceneTreeModel* model_;
+    QItemSelectionModel* selection_;
+    GraphicRoot* graphics_;
+    Ready ready_;
+    Pick pick_;
+    QAction* action_=nullptr;
+    QWidget* coin_=nullptr;
+    QWidget* container_=nullptr;
+    ViewportWindow* window_=nullptr; // owned by container
+    QLibrary library_;
+    const TppFilamentBridgeV2* api_=nullptr;
+    void* session_=nullptr;
+    uint32_t requestedApi_=TPP_API_AUTO,resolvedApi_=TPP_API_AUTO;
+    QByteArray materialPath_;
+    QTimer timer_;
+    QElapsedTimer sinceRefresh_;
+    SoNodeSensor layout_,sun_,terrain_,overlaySensor_;
+    bool overlayDirty_=true;
+    std::optional<visualization::Bounds> overlayBounds_;
+    TSceneKit* lastScene_=nullptr; // equality only; never dereferenced
+    bool dirty_=true,selectionDirty_=true,dragged_=false;
+    std::unique_ptr<SnapshotFile> snapshot_;
+    std::unique_ptr<visualization::SnapshotView> presentation_;
+    std::vector<OccurrenceMapping> mapping_;
+    std::vector<uint64_t> highlighted_;
+    QModelIndex root() const;
+    QPointF pressed_;
+    Qt::KeyboardModifiers modifiers_{};
+    std::optional<visualization::SavedCamera> gesture_;
+    std::optional<visualization::CameraState> displayedCamera_;
+    visualization::Viewport displayedViewport_{0,0};
+};
+}

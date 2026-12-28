@@ -300,6 +300,7 @@ private:
     void UpdateLightSize();
     // Defined only in the opt-in renderer experiment build.
     bool liveSnapshotMayPublish() const;
+    void applyScenePick(const QModelIndex& index,bool toggle);
 
 private:
     Ui::MainWindow* ui;

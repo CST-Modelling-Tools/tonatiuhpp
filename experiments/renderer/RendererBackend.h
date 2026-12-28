@@ -3,6 +3,7 @@
 // Experimental presentation boundary. No toolkit, native surface or SDK
 // types cross this interface; all world data use SceneSnapshot coordinates.
 #include "SceneSnapshot.h"
+#include "RayOverlay.h"
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -134,6 +135,11 @@ public:
     virtual FrameResult submit(const CameraState&,Viewport)=0;
     virtual void setShadows(bool)=0;
     virtual void setSelection(std::optional<OccurrenceId>)=0;
+    virtual void setSelections(const std::vector<OccurrenceId>& ids) {
+        if (ids.size()>1) throw std::invalid_argument("Multiple highlights unsupported");
+        setSelection(ids.empty() ? std::nullopt : std::optional<OccurrenceId>(ids.front()));
+    }
+    virtual void setRayOverlay(const RayOverlay&) { throw std::logic_error("Ray overlays unsupported"); }
     virtual void flush()=0;
     virtual void shutdown() noexcept=0;
 };
@@ -200,6 +206,25 @@ public:
             if (!i || !i->selectable) throw std::invalid_argument("Unknown or nonselectable occurrence");
         }
         try { backend_->setSelection(id); }
+        catch (...) { fail(); throw; }
+    }
+    void setSelections(const std::vector<OccurrenceId>& ids)
+    {
+        ready();
+        if (ids.size()<=1) { setSelection(ids.empty() ? std::nullopt : std::optional<OccurrenceId>(ids.front())); return; }
+        std::unordered_set<OccurrenceId> remaining(ids.begin(),ids.end());
+        if (remaining.size()!=ids.size()) throw std::invalid_argument("Duplicate selection occurrence");
+        for (const auto& instance:scene_->instances())
+            if (instance.selectable) remaining.erase(instance.id);
+        if (!remaining.empty()) throw std::invalid_argument("Unknown or nonselectable occurrence");
+        try { backend_->setSelections(ids); }
+        catch (...) { fail(); throw; }
+    }
+    void setRayOverlay(const RayOverlay& overlay)
+    {
+        ready();
+        overlay.validate();
+        try { backend_->setRayOverlay(overlay); }
         catch (...) { fail(); throw; }
     }
     void flush()

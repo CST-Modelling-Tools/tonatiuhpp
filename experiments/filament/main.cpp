@@ -84,7 +84,7 @@ public:
               options_.fixture ? field_scene::FieldScene::fixture() : field_scene::FieldScene::grid(options_.count)) : std::nullopt),
           native_(options_.snapshot.isEmpty() ? nullptr : std::make_unique<SnapshotFile>(readSnapshot(options_.snapshot))),
           snapshotView_(native_ ? std::make_unique<SnapshotView>(native_->scene,native_->authoredCount) : nullptr),
-          session_(std::make_unique<RendererSession>(field_ ? makeFilamentBackend(*this,*field_) : makeFilamentBackend(*this,snapshotView_->center(),native_->terrain,options_.reflectiveMirrors))),
+          session_(std::make_unique<RendererSession>(field_ ? makeFilamentBackend(surface(),*field_) : makeFilamentBackend(surface(),snapshotView_->center(),native_->terrain,options_.reflectiveMirrors))),
           shadows_(options_.shadows), savedMode_(options_.savedCamera)
     {
         resize(1103,750);
@@ -233,6 +233,9 @@ protected:
     }
 
 private:
+    FilamentSurface surface() {
+        return {[this]{ return reinterpret_cast<void*>(winId()); },QCoreApplication::applicationDirPath()};
+    }
     bool benchmark() const { return !options_.output.isEmpty(); }
     void updateTitle()
     {
@@ -330,7 +333,7 @@ private:
             if (!options_.follow)
                 nextSelection=remapSelection(native_->scene,native_->hints,next->scene,next->hints,selected_);
             nextSession=std::make_unique<RendererSession>(
-                makeFilamentBackend(*this,nextView->center(),next->terrain,options_.reflectiveMirrors));
+                makeFilamentBackend(surface(),nextView->center(),next->terrain,options_.reflectiveMirrors));
         } catch (const std::exception& error) {
             if (options_.follow) {
                 if (!read) observedDigest_.clear();
@@ -612,6 +615,10 @@ int main(int argc,char** argv)
     else if (backend=="metal") options.backend = GraphicsApi::Metal;
     else if (backend!="auto") parser.showHelp(2);
     try {
+#if defined(Q_OS_LINUX)
+    if (QGuiApplication::platformName()!="xcb")
+        throw std::runtime_error("Filament native window requires QT_QPA_PLATFORM=xcb");
+#endif
     Viewer viewer(options);
     if (!options.output.isEmpty())
         QTimer::singleShot(600000,&app,&QCoreApplication::quit);

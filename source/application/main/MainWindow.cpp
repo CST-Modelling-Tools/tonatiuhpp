@@ -1,7 +1,10 @@
 #include "MainWindow.h"
-#ifdef TONATIUHPP_LIVE_SNAPSHOT
+#if defined(TONATIUHPP_LIVE_SNAPSHOT) || defined(TONATIUHPP_EMBEDDED_FILAMENT)
 #include "LiveSnapshotPublisher.h"
 #include <QApplication>
+#endif
+#ifdef TONATIUHPP_EMBEDDED_FILAMENT
+#include "EmbeddedFilamentController.h"
 #endif
 #include "libraries/ConstructionTiming.h"
 #include "script/ScriptPhotonExportConfig.h"
@@ -408,10 +411,18 @@ MainWindow::MainWindow(QString fileName, CustomSplashScreen* splash, QWidget* pa
             std::bind(&MainWindow::liveSnapshotMayPublish,this)))->setObjectName(
                 QStringLiteral("tonatiuhppExperimentalLiveSnapshot"));
 #endif
+#ifdef TONATIUHPP_EMBEDDED_FILAMENT
+    new embedded_filament::Controller(this,m_graphicView[0],m_modelScene,m_modelSelection,m_graphicsRoot,
+        std::bind(&MainWindow::liveSnapshotMayPublish,this),
+        std::bind(&MainWindow::applyScenePick,this,std::placeholders::_1,std::placeholders::_2));
+#endif
 }
 
 MainWindow::~MainWindow()
 {
+#ifdef TONATIUHPP_EMBEDDED_FILAMENT
+    delete findChild<QObject*>(QString::fromLatin1(embedded_filament::Controller::controllerName),Qt::FindDirectChildrenOnly);
+#endif
 #ifdef TONATIUHPP_LIVE_SNAPSHOT
     // Detach sensors before destroying the scene. The object is GUI-owned.
     delete findChild<QObject*>(QStringLiteral("tonatiuhppExperimentalLiveSnapshot"),Qt::FindDirectChildrenOnly);
@@ -432,12 +443,13 @@ MainWindow::~MainWindow()
     delete m_pluginManager;
 }
 
-#ifdef TONATIUHPP_LIVE_SNAPSHOT
+#if defined(TONATIUHPP_LIVE_SNAPSHOT) || defined(TONATIUHPP_EMBEDDED_FILAMENT)
 bool MainWindow::liveSnapshotMayPublish() const
 {
     // Do not inspect Coin display geometry during modal operations or
     // while the modeless scientific analysis owns the active scene.
     return isEnabled() && !QApplication::activeModalWidget() &&
+        property("tonatiuhppExperimentalSceneReadPauses").toUInt()==0 &&
         (!m_surfacePowerDialog || !m_surfacePowerDialog->isBusy());
 }
 #endif
@@ -1317,6 +1329,12 @@ void MainWindow::onScenePicked(const SoPath* path, bool toggle)
     QModelIndex index;
     if (path && path->containsNode(m_document->getSceneKit()))
         index = m_modelScene->indexFromPath(*static_cast<const SoNodeKitPath*>(path));
+    applyScenePick(index,toggle);
+}
+
+void MainWindow::applyScenePick(const QModelIndex& index,bool toggle)
+{
+    if (m_syncingSelection) return;
     {
         QScopedValueRollback<bool> syncing(m_syncingSelection, true);
         if (index.isValid()) {
@@ -2046,7 +2064,7 @@ QJSValue MainWindow::getScene()
 
 QJSValue MainWindow::FindInterception(QJSValue surface, QJSValue rays, QJSValue show)
 {
-#ifdef TONATIUHPP_LIVE_SNAPSHOT
+#if defined(TONATIUHPP_LIVE_SNAPSHOT) || defined(TONATIUHPP_EMBEDDED_FILAMENT)
     native_extraction::LiveSnapshotPause pause(this);
 #endif
 //    m_graphicView[0]->render();
@@ -2245,7 +2263,7 @@ void MainWindow::fileOpen(QString fileName)
  */
 void MainWindow::Run()
 {
-#ifdef TONATIUHPP_LIVE_SNAPSHOT
+#if defined(TONATIUHPP_LIVE_SNAPSHOT) || defined(TONATIUHPP_EMBEDDED_FILAMENT)
     native_extraction::LiveSnapshotPause pause(this);
 #endif
     // Phase 3B2B1: an early return, cancellation or failed export is NEVER
@@ -2553,7 +2571,7 @@ void MainWindow::Run()
 bool MainWindow::runScriptFluxAnalysisFromFacade(const ScriptFluxAnalysisRequest& request,
                                                  QString* error)
 {
-#ifdef TONATIUHPP_LIVE_SNAPSHOT
+#if defined(TONATIUHPP_LIVE_SNAPSHOT) || defined(TONATIUHPP_EMBEDDED_FILAMENT)
     native_extraction::LiveSnapshotPause pause(this);
 #endif
     TSceneKit* sceneKit = m_document ? m_document->getSceneKit() : nullptr;
@@ -3683,7 +3701,7 @@ SimulationConfig MainWindow::scriptInterceptionConfiguration(ulong rays) const
 bool MainWindow::displayScriptInterceptionRays(const QString& surface, uint rays,
                                                 std::uint64_t seed, QString* error)
 {
-#ifdef TONATIUHPP_LIVE_SNAPSHOT
+#if defined(TONATIUHPP_LIVE_SNAPSHOT) || defined(TONATIUHPP_EMBEDDED_FILAMENT)
     native_extraction::LiveSnapshotPause pause(this);
 #endif
     // Explicit presentation-only exception for the historical show=true call.
@@ -3709,7 +3727,7 @@ bool MainWindow::displayScriptInterceptionRays(const QString& surface, uint rays
 
 double findInterception(QString surface, uint rays, MainWindow* mw)
 {
-#ifdef TONATIUHPP_LIVE_SNAPSHOT
+#if defined(TONATIUHPP_LIVE_SNAPSHOT) || defined(TONATIUHPP_EMBEDDED_FILAMENT)
     native_extraction::LiveSnapshotPause pause(mw);
 #endif
     const std::uint64_t interceptionSeed = GuiTraceSeed::resolve(
