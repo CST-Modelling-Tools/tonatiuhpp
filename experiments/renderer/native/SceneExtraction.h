@@ -31,5 +31,6 @@ void validateLayout(const InstanceNode& layout);
 
 // The caller owns a frozen, already prepared canonical occurrence tree.
 // No tracker update, scene writes, physics calls, or renderer resources here.
-Extraction extract(const InstanceNode& layout);
+// Empty layout is accepted only when the embedded editor explicitly opts in.
+Extraction extract(const InstanceNode& layout,bool allowEmpty=false);
 }

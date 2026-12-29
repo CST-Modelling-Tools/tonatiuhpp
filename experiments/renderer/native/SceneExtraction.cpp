@@ -84,7 +84,9 @@ struct Collector {
 
 Mesh captureMesh(const TShapeKit& kit)
 {
-    auto* display=kit.m_shapeKit;
+    // The raw cache can refer to a destroyed constructor child after
+    // SoNode::copy(true), before the delayed field sensors repair it.
+    auto* display=kit.displayShapeKit();
     if (!display) throw std::runtime_error("Missing native display kit");
     auto* shape=display->getPart("shape",false);
     auto* coordinates=dynamic_cast<SoCoordinate3*>(display->getPart("coordinate3",false));
@@ -196,12 +198,12 @@ void validateLayout(const InstanceNode& node)
     }
 }
 
-Extraction extract(const InstanceNode& layout)
+Extraction extract(const InstanceNode& layout,bool allowEmpty)
 {
     Builder b;
     std::vector<int> rows;
     b.visit(layout,rows);
-    if (b.instances.empty()) throw std::runtime_error("No displayable shape occurrences");
+    if (!allowEmpty && b.instances.empty()) throw std::runtime_error("No displayable shape occurrences");
     return {SceneSnapshot(std::move(b.meshes),std::move(b.appearances),std::move(b.instances)),
             std::move(b.occurrences),std::move(b.trackerControls)};
 }

@@ -31,7 +31,7 @@ std::array<float,3> rgb(QJsonValue v) {
 }
 bool flag(QJsonValue v) { require(v.isBool(),"Expected snapshot boolean"); return v.toBool(); }
 }
-SnapshotFile parseSnapshot(const QByteArray& bytes)
+SnapshotFile parseSnapshot(const QByteArray& bytes,bool allowEmpty)
 {
     using namespace visualization;
     QJsonParseError err;
@@ -134,7 +134,7 @@ SnapshotFile parseSnapshot(const QByteArray& bytes)
             flag(o.value("selectable")),flag(o.value("casts_shadows")),flag(o.value("receives_shadows"))});
         urls.append(url);
     }
-    require(!instances.empty(),"Empty snapshot");
+    require(allowEmpty || !instances.empty(),"Empty snapshot");
     // Validate authored references *before* adding presentation-only ground
     // resources, so invalid authored indices cannot accidentally become valid.
     for (const auto& i:instances)

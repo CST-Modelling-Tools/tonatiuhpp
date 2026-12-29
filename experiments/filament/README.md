@@ -569,3 +569,15 @@ no new material package or external dependency is required. Visibility
 changes reuse uploaded geometry, and overlay resources are destroyed
 independently of scene meshes. Point rasterization and line visibility
 require actual GPU visual validation on each backend.
+
+### M3.4: bridge ABI v3
+
+The embedded bridge exports `tpp_filament_bridge_v3`; host and module
+must be rebuilt together. Material/mesh/combined rendering and aim state
+are forwarded without changing snapshot geometry or tracing. The bridge
+uses the additional SDK-matched `hud.filamat` (built automatically with
+the other materials). The new independent viewport parity test checks
+navigation, wire topology, screen-space indicator placement and empty
+scene bounds. See the [native validation checklist](../renderer/README.md#m34-native-viewport-functional-parity-candidate).
+Windows CTest discovers Qt from its configured imported target. Manual
+GUI launch still uses the application's build-local runtime PATH helper.

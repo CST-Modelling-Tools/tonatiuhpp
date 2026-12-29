@@ -494,3 +494,78 @@ zoom remain unchanged. The existing display-free extraction CTest
 known photons; the independent `prototype.native_ray_overlay_contract`
 checks partition and clipping invariants. Native rendering and scientific
 regression remain acceptance gates.
+
+### M3.4: native viewport functional parity candidate
+
+Rebuild the GUI and the bridge together. ABI v3 adds the display mode and
+navigation indicator state; mismatched older modules are rejected. The
+new `hud.filamat` must accompany the existing four SDK-matched materials.
+The native scene tree, file format, camera properties and ray display
+actions are shared with Coin. Right-click inside the Filament viewport to
+open the existing Camera, Show and Rendering menus. Default uses the
+original native command; Selected aims the authoritative saved camera at
+the original native selection target (coincident target falls back to All).
+All frames the authored surface bounds in the actual viewport, with terrain
+as the fallback for an empty document. All is a recovery command: after a
+horizontal or upward view it adopts a downward elevation, preserving
+azimuth and projection. East/North/Zenith and Sun to/from use native
+angles; a scene-facing direction that would exclude the entire authored
+bounds automatically frames those bounds. A valid anchored command keeps
+the center hit (or world Z=0 intersection); without an anchor it fits the
+scene in the requested direction. Zenith and Sun (to) deliberately look
+up, and may show only sky; exact horizontal/underneath views can also be
+edge-on or terrain-occluded. The status bar identifies upward views.
+Camera commands use current saved camera data and validated bounds rather
+than requiring a freshly submitted frame. Coin behavior is unchanged.
+The original Ctrl shortcuts and Ctrl+Tab draw-mode cycle are retained.
+Plain left drag retains the previously accepted orbit gesture; Alt drag
+orbits as in Coin, Ctrl drag rotates, Shift drag pans. In perspective,
+Alt+Shift and Ctrl+Shift preserve an off-center picked point/ray when the
+constraint is solvable. Wheel zooms at cursor; Ctrl-wheel at center;
+Shift-wheel recenters in perspective. P switches projection. Orthographic
+zoom preserves the cursor point. A small red/east, green/north, blue/up
+orientation indicator and modifier-active aim brackets are display-only.
+The Sun disk is drawn by the Filament skybox using a visual SUN light;
+its direction follows the saved Sun, and its visual angular radius is
+0.265 degrees. This does not substitute for Tonatiuh++'s scientific sunshape.
+
+Rendering modes share the native action group: Material, Mesh, Material +
+Mesh. GPU line indices come from the already extracted triangle mesh, with
+shared index pairs deduplicated. A triangulation diagonal can be visible
+which is not shown on a Coin quad. Wire geometry is allocated lazily and
+reused while switching modes; selected occurrences keep their highlight.
+The world grid/fill and ray/photons do not change with the plant draw mode.
+Wireframe still selects using the triangle surface, not line pixel hits.
+In mesh-only mode plant filled geometry and its visual shadows are removed.
+None of these operations change the optical model.
+
+An intentionally empty editor is supported (including grid-only or no
+terrain fill); the standalone extractor and file follower retain their
+strict empty-scene rejection. Add/remove the last shape without switching
+back to Coin. Unsupported imported tracker OBJ meshes, file-backed terrain
+and unsupported layout primitives still explicitly restore Coin rather than
+silently omit geometry. Native geometry coverage, appearance differences,
+right-Shift-specific Coin gestures and any backend-dependent HUD/line
+rasterization limitations must be assessed before declaring full production
+parity. This is a functional candidate, not an accepted default renderer.
+
+Validation: run the existing native regression suite and the 13 Filament
+CTests (11 independent + two Qt-dependent in the embedded-module build).
+`prototype.native_viewport_parity` covers CPU mesh topology, pick depth,
+framing at both aspect orientations/projections, anchored navigation,
+empty-scene bounds, screen-plane indicators and style ABI validation.
+Existing native publication and Qt snapshot-file tests also exercise
+explicit empty-editor extraction and parsing. Run the following in the
+same GUI session for the analytical world-shadow fixture and the actual
+heliostat-field project on Vulkan and OpenGL:
+- right-click menus, camera default/selected/all, all cardinal and Sun
+  views including anchored variants, shortcuts, projection and portrait
+  resize; compare commands and camera fields with Coin;
+- orbit/rotate/pan, anchored modifiers, cursor and center wheel zoom,
+  orientation arrows, aim brackets, Sun visibility looking toward Sun;
+- all three draw modes, selected/parent/multiple highlights, terrain and
+  ray/photons visibility, switching back to Coin and back to Filament;
+- new empty document, toggling grid/fill, inserting and deleting the last
+  shape, and opening another project; no stale picks or unexpected fallback.
+- verify saved camera and ordinary scene editing, and unchanged scientific
+  regression. Check unsupported scenes restore Coin with a diagnostic.

@@ -13,10 +13,11 @@ namespace {
 struct State {
     // All objects and their destruction stay in the module's C++ runtime.
     SnapshotFile snapshot;
+    Bounds fallback;
     SnapshotView view;
     RendererSession session;
     State(SnapshotFile scene,void* nativeWindow,QString materials,GraphicsApi api)
-        : snapshot(std::move(scene)),view(snapshot.scene,snapshot.authoredCount),
+        : snapshot(std::move(scene)),fallback(snapshot.editorBounds()),view(snapshot.scene,snapshot.authoredCount,&fallback),
           session(makeFilamentBackend({[nativeWindow]{return nativeWindow;},std::move(materials)},
                     view.center(),snapshot.terrain,true))
     {
@@ -51,7 +52,7 @@ void* create(void* window,const char* materials,const char* data,uint64_t length
             length>uint64_t(std::numeric_limits<qsizetype>::max()))
             throw std::invalid_argument("Invalid native window, materials or snapshot bytes");
         const auto requested=apiFromBridge(api);
-        auto parsed=parseSnapshot(QByteArray(data,qsizetype(length)));
+        auto parsed=parseSnapshot(QByteArray(data,qsizetype(length)),true);
         result=new State(std::move(parsed),window,QString::fromUtf8(materials),requested);
         return 1;
     });
@@ -102,16 +103,24 @@ int overlay(void* handle,const TppOverlayPoint* points,uint64_t count,const uint
         return 1;
     });
 }
+int style(void* handle,uint32_t mode,uint32_t aim,char* error,uint64_t capacity) noexcept
+{
+    return protect(error,capacity,[&]{
+        if (!handle || aim>1) throw std::invalid_argument("Invalid display style ABI payload");
+        static_cast<State*>(handle)->session.setStyle(drawModeFromBridge(mode),bool(aim));
+        return 1;
+    });
+}
 void destroy(void* handle) noexcept { delete static_cast<State*>(handle); }
-const TppFilamentBridgeV2 apiTable{TPP_FILAMENT_BRIDGE_VERSION,sizeof(TppFilamentBridgeV2),
-                                   create,resolved,render,select,destroy,overlay};
+const TppFilamentBridgeV3 apiTable{TPP_FILAMENT_BRIDGE_VERSION,sizeof(TppFilamentBridgeV3),
+                                   create,resolved,render,select,destroy,overlay,style};
 }
 #if defined(_WIN32)
 #define TPP_BRIDGE_EXPORT __declspec(dllexport)
 #else
 #define TPP_BRIDGE_EXPORT __attribute__((visibility("default")))
 #endif
-extern "C" TPP_BRIDGE_EXPORT const TppFilamentBridgeV2* tpp_filament_bridge_v2() noexcept
+extern "C" TPP_BRIDGE_EXPORT const TppFilamentBridgeV3* tpp_filament_bridge_v3() noexcept
 {
     return &apiTable;
 }

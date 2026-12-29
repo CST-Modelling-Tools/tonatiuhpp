@@ -21,6 +21,15 @@ inline CameraState cameraFromBridge(const TppFilamentCamera& c)
     validateCamera(result);
     return result;
 }
+inline DrawMode drawModeFromBridge(uint32_t mode)
+{
+    switch(mode) {
+    case TPP_DRAW_MATERIAL: return DrawMode::Material;
+    case TPP_DRAW_MESH: return DrawMode::Mesh;
+    case TPP_DRAW_BOTH: return DrawMode::Both;
+    default: throw std::invalid_argument("Invalid C bridge draw mode");
+    }
+}
 inline GraphicsApi apiFromBridge(uint32_t api)
 {
     switch(api) {

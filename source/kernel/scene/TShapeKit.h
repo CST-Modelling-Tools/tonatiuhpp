@@ -24,6 +24,10 @@ public:
     SoSFNode materialRT;
     SoSFNode material;
 
+    // Resolve the display child from the owning graph, not the sensor cache.
+    // Coin copy() can replace topSeparator before delayed field sensors run.
+    SoShapeKit* displayShapeKit() const;
+
     SoShapeKit* m_shapeKit;
 
 protected:

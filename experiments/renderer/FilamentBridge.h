@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-enum { TPP_FILAMENT_BRIDGE_VERSION = 2 };
+enum { TPP_FILAMENT_BRIDGE_VERSION = 3 };
 enum { TPP_API_AUTO = 0, TPP_API_OPENGL = 1, TPP_API_VULKAN = 2, TPP_API_METAL = 3 };
 enum { TPP_FRAME_ERROR = 0, TPP_FRAME_SUBMITTED = 1, TPP_FRAME_DEFERRED = 2 };
 
@@ -21,8 +21,9 @@ typedef struct TppFilamentCamera {
 
 typedef struct TppOverlayPoint { double x, y, z; } TppOverlayPoint;
 enum { TPP_SHOW_RAYS = 1, TPP_SHOW_PHOTONS = 2 };
+enum { TPP_DRAW_MATERIAL = 0, TPP_DRAW_MESH = 1, TPP_DRAW_BOTH = 2 };
 
-typedef struct TppFilamentBridgeV2 {
+typedef struct TppFilamentBridgeV3 {
     uint32_t version, struct_size;
     /* All calls must run on the same GUI thread, while native_window is alive.
      * material_directory_utf8 is NUL-terminated. snapshot_utf8 is length-delimited.
@@ -40,9 +41,11 @@ typedef struct TppFilamentBridgeV2 {
     int (*overlay)(void* session, const TppOverlayPoint* points, uint64_t point_count,
                    const uint32_t* ray_lengths, uint64_t ray_count, uint32_t flags,
                    char* error, uint64_t error_capacity);
-} TppFilamentBridgeV2;
+    int (*style)(void* session, uint32_t mode, uint32_t aim,
+                 char* error, uint64_t error_capacity);
+} TppFilamentBridgeV3;
 
-typedef const TppFilamentBridgeV2* (*TppFilamentBridgeEntryV2)(void);
+typedef const TppFilamentBridgeV3* (*TppFilamentBridgeEntryV2)(void);
 
 #ifdef __cplusplus
 }

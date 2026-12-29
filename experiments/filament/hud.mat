@@ -1,0 +1,15 @@
+material {
+    name : ViewportIndicators,
+    shadingModel : unlit,
+    blending : transparent,
+    culling : none,
+    depthWrite : false,
+    depthTest : false,
+    parameters : [ { type : float4, name : tint } ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = materialParams.tint;
+    }
+}

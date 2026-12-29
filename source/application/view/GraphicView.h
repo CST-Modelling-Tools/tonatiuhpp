@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QAbstractItemView>
+#include <functional>
+#include <utility>
 #include <Inventor/SoPath.h>
 
 class GraphicRoot;
@@ -32,6 +34,14 @@ public:
     SbViewportRegion getViewportRegion() const;
     SoCamera* getCamera() const;
     void showRays();
+    // Optional presentation-only callbacks. Empty in the normal Coin viewer.
+    void setAlternateCameraCommands(std::function<void()> fit,
+        std::function<void(double,double,bool)> orient,
+        std::function<void(double,double,double)> aim) {
+        alternateFit_=std::move(fit); alternateOrient_=std::move(orient); alternateAim_=std::move(aim);
+    }
+    unsigned viewportDrawMode() const;
+    bool triggerViewportShortcut(QKeyEvent* event);
     QAction* rayDisplayAction() const { return actionShowRays; }
     QAction* photonDisplayAction() const { return actionShowPhotons; }
     void render();
@@ -97,6 +107,9 @@ private:
     void attachViewerCameraSensor(SoCamera* camera);
     void pickScene(const QPointF& point, const QSize& viewport, bool toggle);
 
+    std::function<void()> alternateFit_;
+    std::function<void(double,double,bool)> alternateOrient_;
+    std::function<void(double,double,double)> alternateAim_;
     GraphicRoot* m_graphicRoot;
     SoQtExaminerViewer* m_viewer;
     SoNodeSensor* m_viewerCameraSensor;

@@ -1,4 +1,8 @@
 #include "LiveSnapshotPublisher.h"
+#include "SceneExtraction.h"
+#include "SnapshotExport.h"
+#include "core/SceneInstanceBuilder.h"
+#include "kernel/run/InstanceNode.h"
 #include "core/CorePluginRegistry.h"
 #include "core/SceneLoader.h"
 #include "core/TonatiuhCore.h"
@@ -6,6 +10,8 @@
 #include "kernel/scene/TCameraKit.h"
 #include "kernel/scene/GridNode.h"
 #include "kernel/scene/TSeparatorKit.h"
+#include "kernel/scene/TShapeKit.h"
+#include <QScopedValueRollback>
 #include <Inventor/nodes/SoGroup.h>
 #include <Inventor/fields/SoField.h>
 #include <Inventor/SbString.h>
@@ -127,6 +133,83 @@ int main(int argc,char** argv)
         native_extraction::LiveSnapshotPublisher refused(nullptr,[&]{return active;},path,false);
         refused.poll();
         require(read(path)==reopened,"Existing file overwritten by second publisher");
+        // Reproduce GUI Paste Copy: Coin deep-copies a separator, including
+        // its TShapeKit display children, then inserts it in the layout.
+        // Extract immediately, without processing delayed field sensors.
+        auto* panelGroup=dynamic_cast<SoGroup*>(firstPanel->getPart("group",false));
+        require(panelGroup && panelGroup->getNumChildren()==1,"Missing source panel");
+        auto* sourcePanel=dynamic_cast<TShapeKit*>(panelGroup->getChild(0));
+        require(sourcePanel && sourcePanel->displayShapeKit(),"Missing source display kit");
+        auto* copied=dynamic_cast<TSeparatorKit*>(firstPanel->copy(true));
+        require(copied,"Copy of separator failed");
+        copied->ref(); // command-like lifetime across removal and reinsertion
+        group->addChild(copied);
+        auto* copyGroup=dynamic_cast<SoGroup*>(copied->getPart("group",false));
+        require(copyGroup && copyGroup->getNumChildren()==1,"Missing copied panel group");
+        auto* copyPanel=dynamic_cast<TShapeKit*>(copyGroup->getChild(0));
+        require(copyPanel && copyPanel!=sourcePanel && copyPanel->displayShapeKit() &&
+                copyPanel->displayShapeKit()!=sourcePanel->displayShapeKit(),
+                "Deep copy does not own its own display kit");
+        // Use the same frozen occurrence preparation as the embedded GUI.
+        const auto capture=[&] {
+            auto tree=SceneInstanceBuilder::build(first.get());
+            native_extraction::validateLayout(*tree.layoutRoot);
+            tree.layoutRoot->updateTree(Transform::Identity);
+            return native_extraction::snapshotJson(native_extraction::extract(*tree.layoutRoot,true),*first.get());
+        };
+        const auto copiedSnapshot=capture(); // actual immediate copy path
+        const auto copyInstances=copiedSnapshot.value("instances").toArray();
+        require(copyInstances.size()==4,"Copied occurrence missing");
+        auto originalInstance=copyInstances.at(0).toObject();
+        auto copiedInstance=copyInstances.at(3).toObject();
+        const auto meshes=copiedSnapshot.value("meshes").toArray();
+        const auto appearances=copiedSnapshot.value("appearances").toArray();
+        const auto styles=copiedSnapshot.value("display_materials").toArray();
+        require(meshes.at(originalInstance.value("mesh").toInt())==
+                meshes.at(copiedInstance.value("mesh").toInt()) &&
+                appearances.at(originalInstance.value("appearance").toInt())==
+                appearances.at(copiedInstance.value("appearance").toInt()) &&
+                styles.at(originalInstance.value("appearance").toInt())==
+                styles.at(copiedInstance.value("appearance").toInt()) &&
+                originalInstance.value("affine")==copiedInstance.value("affine"),
+                "Copied display geometry, material or placement differs");
+        // Deterministic check even if a particular Coin build refreshes the
+        // legacy cache synchronously: extraction must not depend on it.
+        {
+            QScopedValueRollback<SoShapeKit*> cache(copyPanel->m_shapeKit,nullptr);
+            require(capture()==copiedSnapshot,"Extraction depends on transient display cache");
+        }
+        settle();
+        require(capture()==copiedSnapshot,"Copy changed after delayed sensor processing");
+        group->removeChild(copied);
+        require(capture().value("instances").toArray().size()==3,"Removal not reflected");
+        group->addChild(copied);
+        require(capture()==copiedSnapshot,"Reinserted copy differs");
+        group->removeChild(copied);
+        copied->unref();
+        group->addChild(firstPanel); // Paste Link: shared Coin identity, distinct occurrence
+        const auto linked=capture().value("instances").toArray();
+        require(linked.size()==4 &&
+                linked.at(0).toObject().value("mesh")==linked.at(3).toObject().value("mesh"),
+                "Linked occurrence missing or not shared");
+        group->removeChild(group->getNumChildren()-1);
+        require(capture().value("instances").toArray().size()==3,"Linked removal not reflected");
+        // The embedded editor accepts an intentionally empty document,
+        // unlike the standalone extractor and historical file publisher.
+        group->removeAllChildren();
+        settle();
+        const auto tree=SceneInstanceBuilder::build(first.get());
+        require(tree.layoutRoot!=nullptr,"Empty editor layout root missing");
+        native_extraction::validateLayout(*tree.layoutRoot);
+        tree.layoutRoot->updateTree(Transform::Identity);
+        bool rejected=false;
+        try { (void)native_extraction::extract(*tree.layoutRoot); }
+        catch (const std::runtime_error&) { rejected=true; }
+        require(rejected,"Standalone empty-scene rejection changed");
+        const auto blank=native_extraction::extract(*tree.layoutRoot,true);
+        require(blank.snapshot.instances().empty() && blank.occurrences.empty(),"Empty editor extraction incorrect");
+        require(native_extraction::snapshotJson(blank,*first.get()).value("instances").toArray().isEmpty(),
+                "Empty editor snapshot has authored instances");
         require(bytes(fixture)==original,"Fixture changed on disk");
         qInfo() << "PASS: initial publication, camera-only revision, terrain and layout sensors, suspended publication, error and recovery, document replacement, source preserved";
     } catch (const std::exception& e) {

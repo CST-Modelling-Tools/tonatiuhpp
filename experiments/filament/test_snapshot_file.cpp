@@ -2,6 +2,9 @@
 #include "../renderer/SnapshotView.h"
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
 #include <iostream>
 
 void check(bool value) { if (!value) throw std::runtime_error("Snapshot JSON test failed"); }
@@ -75,6 +78,27 @@ int main(int argc,char** argv)
     const auto parsedGrid=parseSnapshot(gridOnly);
     check(parsedGrid.scene.instances().size()==parsedGrid.authoredCount && !parsedGrid.terrain.fill &&
           !parsedGrid.terrain.lines[0].empty());
+    auto empty=QJsonDocument::fromJson(valid).object();
+    for (const auto* key:{"meshes","appearances","display_materials","instances"})
+        empty.insert(QString::fromLatin1(key),QJsonArray{});
+    const auto bytes=QJsonDocument(empty).toJson();
+    bool emptyRejected=false;
+    try { (void)parseSnapshot(bytes); } catch (const std::invalid_argument&) { emptyRejected=true; }
+    check(emptyRejected);
+    auto editor=parseSnapshot(bytes,true);
+    auto fallback=editor.editorBounds();
+    check(editor.authoredCount==0 && editor.scene.instances().size()==1);
+    visualization::SnapshotView terrainOnly(editor.scene,0,&fallback);
+    check(!terrainOnly.pick({{10,10,100},{0,0,-1}}));
+    auto world=empty.value("world").toObject();
+    auto terrain=world.value("terrain").toObject();
+    terrain["fill"]=false; terrain["grid"]=false;
+    world["terrain"]=terrain; empty["world"]=world;
+    auto trulyEmpty=parseSnapshot(QJsonDocument(empty).toJson(),true);
+    check(trulyEmpty.scene.instances().empty());
+    const auto emptyBounds=trulyEmpty.editorBounds();
+    visualization::SnapshotView emptyView(trulyEmpty.scene,0,&emptyBounds);
+    check(!emptyView.pick({{0,0,10},{0,0,-1}}));
     auto reflective=valid;
     reflective.replace("0.6,0.75","0.6,1.0");
     reflective.replace("\"finish\":\"matte\"","\"finish\":\"mirror\"");

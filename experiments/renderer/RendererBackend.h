@@ -13,6 +13,7 @@ namespace visualization {
 enum class GraphicsApi { Auto, OpenGL, Vulkan, Metal, Unknown };
 enum class Antialiasing { None, Msaa4, Msaa8, Post, Fxaa, Taa };
 enum class Projection { Perspective, Orthographic };
+enum class DrawMode { Material, Mesh, Both };
 enum class FrameResult { Submitted, Deferred };
 enum class SessionState { Fresh, Ready, Failed, Closed };
 
@@ -140,6 +141,7 @@ public:
         setSelection(ids.empty() ? std::nullopt : std::optional<OccurrenceId>(ids.front()));
     }
     virtual void setRayOverlay(const RayOverlay&) { throw std::logic_error("Ray overlays unsupported"); }
+    virtual void setStyle(DrawMode,bool) { throw std::logic_error("Display styles unsupported"); }
     virtual void flush()=0;
     virtual void shutdown() noexcept=0;
 };
@@ -225,6 +227,14 @@ public:
         ready();
         overlay.validate();
         try { backend_->setRayOverlay(overlay); }
+        catch (...) { fail(); throw; }
+    }
+    void setStyle(DrawMode mode,bool aim)
+    {
+        ready();
+        if (mode!=DrawMode::Material && mode!=DrawMode::Mesh && mode!=DrawMode::Both)
+            throw std::invalid_argument("Invalid display mode");
+        try { backend_->setStyle(mode,aim); }
         catch (...) { fail(); throw; }
     }
     void flush()

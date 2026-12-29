@@ -2,6 +2,7 @@
 #include "FieldScene.h"
 #include "../renderer/SnapshotView.h"
 #include "../renderer/SkyEnvironment.h"
+#include "../renderer/ViewportPresentation.h"
 #include <math/mat3.h>
 #include <array>
 #include <cstddef>
@@ -248,8 +249,9 @@ public:
         sh.shadowNearHint = 0;
         sh.shadowFarHint = std::numeric_limits<float>::infinity();
         // Set the light and leave the geometry's cast/receive flags intact.
-        LightManager::Builder(LightManager::Type::DIRECTIONAL)
-            .direction(sun).intensity(illumination.direct).castShadows(illumination.direct>0).shadowOptions(sh)
+        auto lightBuilder=LightManager::Builder(field_ ? LightManager::Type::DIRECTIONAL : LightManager::Type::SUN);
+        if (!field_) lightBuilder.sunAngularRadius(0.265f).sunHaloSize(1.f);
+        lightBuilder.direction(sun).intensity(illumination.direct).castShadows(illumination.direct>0).shadowOptions(sh)
             .build(*engine_,light);
         scene_->addEntity(light);
         // Constant diffuse ambient illumination for visual contrast only.
@@ -272,6 +274,12 @@ public:
         }
         if (!ambient_) throw std::runtime_error("Cannot allocate indirect visual light");
         scene_->setIndirectLight(ambient_);
+        if (!field_ && !skybox_) {
+            skybox_=Skybox::Builder().color(float4{0.09f,0.14f,0.22f,1.f})
+                .showSun(true).build(*engine_);
+            if (!skybox_) throw std::runtime_error("Cannot allocate native sky");
+            scene_->setSkybox(skybox_);
+        }
 
     }
 
@@ -279,9 +287,10 @@ private:
 
     struct MeshBuffers {
         std::vector<Vertex> upload;
-        std::vector<std::uint32_t> indexUpload;
+        std::vector<std::uint32_t> indexUpload,edgeUpload;
         VertexBuffer* vertices=nullptr;
         IndexBuffer* indices=nullptr;
+        IndexBuffer* edges=nullptr;
         Box box;
     };
 
@@ -309,7 +318,7 @@ private:
                                                    Texture::Format::RGBA,Texture::Type::FLOAT));
             }
         }
-        skybox_=Skybox::Builder().environment(skyTexture_).showSun(false).build(*engine_);
+        skybox_=Skybox::Builder().environment(skyTexture_).showSun(true).build(*engine_);
         if (!skybox_) throw std::runtime_error("Cannot allocate visual skybox");
         scene_->setSkybox(skybox_);
         qInfo() << "Procedural reflection environment: 128x128, five GGX mips";
@@ -394,6 +403,112 @@ private:
         }
     }
 
+    Material* loadMaterial(const char* name)
+    {
+        QFile file(QDir(surface_.materialDirectory).filePath(QString::fromLatin1(name)));
+        if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Missing SDK-matched display material");
+        const auto package=file.readAll();
+        auto* mat=Material::Builder().package(package.constData(),std::size_t(package.size())).build(*engine_);
+        if (!mat) throw std::runtime_error("Cannot load SDK-matched display material");
+        return mat;
+    }
+    void buildWireMeshes()
+    {
+        if (wireMaterial_) return;
+        wireMaterial_=loadMaterial("grid.filamat");
+        wireMat_=wireMaterial_->createInstance();
+        selectedWireMat_=wireMaterial_->createInstance();
+        if (!wireMat_ || !selectedWireMat_) throw std::runtime_error("Cannot allocate wire colors");
+        wireMat_->setParameter("tint",float4{0,0.5f,0.5f,1});
+        selectedWireMat_->setParameter("tint",float4{1,0.7f,0.02f,1});
+        const auto& instances=snapshot_->instances();
+        wireEntities_.resize(instances.size());
+        for (std::size_t k=0;k<instances.size();++k) {
+            const auto& i=instances[k];
+            // World terrain/grid, invisible surfaces and ray overlay are not
+            // affected by plant drawing mode.
+            if (!i.selectable || snapshot_->appearances()[i.appearance].rgba[3]==0) continue;
+            auto& m=realMeshes_[i.mesh];
+            if (!m.edges) {
+                m.edgeUpload=visualization::meshEdges(snapshot_->meshes()[i.mesh]);
+                if (m.edgeUpload.empty()) continue;
+                m.edges=IndexBuffer::Builder().indexCount(uint32_t(m.edgeUpload.size()))
+                    .bufferType(IndexBuffer::IndexType::UINT).build(*engine_);
+                if (!m.edges) throw std::runtime_error("Cannot allocate wire indices");
+                m.edges->setBuffer(*engine_,IndexBuffer::BufferDescriptor(
+                    m.edgeUpload.data(),m.edgeUpload.size()*sizeof(uint32_t)));
+            }
+            const auto e=entity();
+            wireEntities_[k]=e;
+            engine_->getTransformManager().create(e,{},transform(i,0,origin_));
+            const bool selected=std::binary_search(realSelection_.begin(),realSelection_.end(),k);
+            const auto result=RenderableManager::Builder(1).boundingBox(m.box)
+                .geometry(0,RenderableManager::PrimitiveType::LINES,m.vertices,m.edges)
+                .material(0,selected ? selectedWireMat_ : wireMat_)
+                .castShadows(false).receiveShadows(false).build(*engine_,e);
+            if (result!=RenderableManager::Builder::Success)
+                throw std::runtime_error("Cannot build wire occurrence");
+        }
+    }
+    void addIndicator(std::size_t index,const std::vector<visualization::Vec3>& lines,float4 color)
+    {
+        auto& m=hudMeshes_[index];
+        for (auto point:lines) {
+            m.indexUpload.push_back(uint32_t(m.upload.size()));
+            m.upload.push_back({float(point.x),float(point.y),float(point.z),0,0,0,1});
+        }
+        m.vertices=VertexBuffer::Builder().vertexCount(uint32_t(m.upload.size())).bufferCount(1)
+            .attribute(VertexAttribute::POSITION,0,VertexBuffer::AttributeType::FLOAT3,0,sizeof(Vertex)).build(*engine_);
+        m.indices=IndexBuffer::Builder().indexCount(uint32_t(m.indexUpload.size()))
+            .bufferType(IndexBuffer::IndexType::UINT).build(*engine_);
+        if (!m.vertices || !m.indices) throw std::runtime_error("Cannot allocate viewport indicator");
+        m.vertices->setBufferAt(*engine_,0,VertexBuffer::BufferDescriptor(m.upload.data(),m.upload.size()*sizeof(Vertex)));
+        m.indices->setBuffer(*engine_,IndexBuffer::BufferDescriptor(m.indexUpload.data(),m.indexUpload.size()*sizeof(uint32_t)));
+        auto* mat=hudMaterial_->createInstance();
+        if (!mat) throw std::runtime_error("Cannot allocate indicator material");
+        hudMaterials_[index]=mat;
+        mat->setParameter("tint",color);
+        const auto e=entity(); hudEntities_[index]=e;
+        engine_->getTransformManager().create(e,{},mat4f{});
+        const auto result=RenderableManager::Builder(1).boundingBox(Box{{0,0,0},{1,1,1}})
+            .geometry(0,RenderableManager::PrimitiveType::LINES,m.vertices,m.indices)
+            .material(0,mat).castShadows(false).receiveShadows(false).culling(false).priority(7)
+            .build(*engine_,e);
+        if (result!=RenderableManager::Builder::Success) throw std::runtime_error("Cannot build viewport indicator");
+        if (index<3) scene_->addEntity(e);
+    }
+    void buildIndicators()
+    {
+        if (hudMaterial_) return;
+        hudMaterial_=loadMaterial("hud.filamat");
+        const std::vector<visualization::Vec3> arrow{{0,0,0},{1,0,0},{1,0,0},{0.8,0.12,0},
+                                                      {1,0,0},{0.8,-0.12,0}};
+        addIndicator(0,arrow,{1,0.12f,0.12f,1});
+        addIndicator(1,arrow,{0.12f,0.8f,0.25f,1});
+        addIndicator(2,arrow,{0.25f,0.45f,1,1});
+        std::vector<visualization::Vec3> corners;
+        for (double x:{-1.,1.}) for (double y:{-1.,1.}) {
+            corners.insert(corners.end(),{{x,y*0.75,0},{x,y*0.48,0},{x,y*0.75,0},{x*0.73,y*0.75,0}});
+        }
+        addIndicator(3,corners,{1,1,1,0.8f});
+    }
+    void updateIndicators(const visualization::CameraState& camera,visualization::Viewport viewport)
+    {
+        if (!hudMaterial_) return;
+        const auto p=visualization::screenPlane(camera,viewport);
+        auto& tm=engine_->getTransformManager();
+        const double length=std::min(34.,std::min(viewport.width,viewport.height)/5.);
+        const auto x=double(viewport.width)/2-length*1.6;
+        const auto y=-double(viewport.height)/2+length*1.6;
+        for (std::size_t k=0;k<3;++k) {
+            const visualization::Vec3 axes[]={{1,0,0},{0,1,0},{0,0,1}};
+            const auto a=visualization::axisMarker(p,axes[k],x,y,length);
+            tm.setTransform(tm.getInstance(hudEntities_[k]),transform({0,0,0,a,false,false,false},0,origin_));
+        }
+        const double scale=p.unitsPerPixel*std::min(32.,length);
+        const visualization::Affine a{p.right*scale,p.up*scale,p.forward*scale,p.center};
+        tm.setTransform(tm.getInstance(hudEntities_[3]),transform({0,0,0,a,false,false,false},0,origin_));
+    }
     void addGrid()
     {
         if (!terrain_ || (terrain_->lines[0].empty() && terrain_->lines[1].empty() && terrain_->lines[2].empty()))
@@ -538,6 +653,12 @@ public:
             if (!std::binary_search(realSelection_.begin(),realSelection_.end(),k))
                 rm.setMaterialInstanceAt(rm.getInstance(realEntities_[k]),0,selectionMat_);
         }
+        if (wireMaterial_) {
+            for (auto k:realSelection_) if (!wireEntities_[k].isNull() && !std::binary_search(next.begin(),next.end(),k))
+                rm.setMaterialInstanceAt(rm.getInstance(wireEntities_[k]),0,wireMat_);
+            for (auto k:next) if (!wireEntities_[k].isNull() && !std::binary_search(realSelection_.begin(),realSelection_.end(),k))
+                rm.setMaterialInstanceAt(rm.getInstance(wireEntities_[k]),0,selectedWireMat_);
+        }
         realSelection_=std::move(next);
     }
 
@@ -642,6 +763,38 @@ private:
         build(overlayPoints_,RenderableManager::PrimitiveType::POINTS,overlayPhotonMat_);
     }
 public:
+    void setStyle(visualization::DrawMode mode,bool aim) override
+    {
+        using visualization::DrawMode;
+        if (field_) throw std::logic_error("Display styles are only for native scenes");
+        buildIndicators();
+        if (aim!=aimVisible_) {
+            if (aim) scene_->addEntity(hudEntities_[3]); else scene_->remove(hudEntities_[3]);
+            aimVisible_=aim;
+        }
+        if (mode==drawMode_) return;
+        if (mode!=DrawMode::Material) buildWireMeshes();
+        const auto& instances=snapshot_->instances();
+        for (std::size_t k=0;k<instances.size();++k) {
+            const auto& i=instances[k];
+            if (!i.selectable || snapshot_->appearances()[i.appearance].rgba[3]==0) continue;
+            if ((mode==DrawMode::Mesh)!=(drawMode_==DrawMode::Mesh)) {
+                if (mode==DrawMode::Mesh) scene_->remove(realEntities_[k]);
+                else scene_->addEntity(realEntities_[k]);
+            }
+            if ((mode==DrawMode::Material)!=(drawMode_==DrawMode::Material) && !wireEntities_[k].isNull()) {
+                if (mode==DrawMode::Material) scene_->remove(wireEntities_[k]);
+                else scene_->addEntity(wireEntities_[k]);
+            }
+        }
+        // Depth bias for filled faces in the combined mode, analogous to
+        // Coin's filled polygon offset. The independent lines stay unshifted.
+        const float bias=mode==DrawMode::Both ? 1.f : 0.f;
+        for (std::size_t k=0;k<snapshot_->appearances().size();++k)
+            realMaterials_[k]->setPolygonOffset(bias,bias);
+        selectionMat_->setPolygonOffset(bias,bias);
+        drawMode_=mode;
+    }
     void setShadows(bool enabled) override { view_->setShadowingEnabled(enabled); }
     visualization::Capabilities capabilities() const override
     {
@@ -671,6 +824,7 @@ public:
                                    camera.nearPlane,camera.farPlane,Camera::Fov::VERTICAL);
         }
         camera_->lookAt(toDouble(camera.eye-origin_),toDouble(camera.target-origin_),toDouble(camera.up));
+        updateIndicators(camera,size);
         if (!renderer_->beginFrame(swap_)) return visualization::FrameResult::Deferred;
         renderer_->render(view_);
         renderer_->endFrame();
@@ -700,12 +854,22 @@ public:
         if (mirrorsMat_) engine_->destroy(mirrorsMat_);
         for (const auto& m:realMeshes_) {
             if (m.indices) engine_->destroy(m.indices);
+            if (m.edges) engine_->destroy(m.edges);
             if (m.vertices) engine_->destroy(m.vertices);
         }
         for (const auto& m:gridMeshes_) {
             if (m.indices) engine_->destroy(m.indices);
             if (m.vertices) engine_->destroy(m.vertices);
         }
+        for (const auto& m:hudMeshes_) {
+            if (m.indices) engine_->destroy(m.indices);
+            if (m.vertices) engine_->destroy(m.vertices);
+        }
+        for (auto* m:hudMaterials_) if (m) engine_->destroy(m);
+        if (hudMaterial_) engine_->destroy(hudMaterial_);
+        if (wireMat_) engine_->destroy(wireMat_);
+        if (selectedWireMat_) engine_->destroy(selectedWireMat_);
+        if (wireMaterial_) engine_->destroy(wireMaterial_);
         for (auto* m:realMaterials_) engine_->destroy(m);
         if (gridMaterial_) engine_->destroy(gridMaterial_);
         if (transparent_) engine_->destroy(transparent_);
@@ -743,6 +907,15 @@ private:
     std::vector<MaterialInstance*> realMaterials_;
     std::vector<utils::Entity> realEntities_;
     std::vector<std::size_t> realSelection_;
+    std::vector<utils::Entity> wireEntities_;
+    Material* wireMaterial_=nullptr;
+    MaterialInstance *wireMat_=nullptr,*selectedWireMat_=nullptr;
+    Material* hudMaterial_=nullptr;
+    std::array<MeshBuffers,4> hudMeshes_{};
+    std::array<utils::Entity,4> hudEntities_{};
+    std::array<MaterialInstance*,4> hudMaterials_{};
+    visualization::DrawMode drawMode_=visualization::DrawMode::Material;
+    bool aimVisible_=false;
     Material* transparent_=nullptr;
     visualization::RenderOptions options_;
     visualization::GraphicsApi backend_=visualization::GraphicsApi::Unknown;

@@ -47,8 +47,10 @@ inline double triangleHit(PickRay ray,Vec3 a,Vec3 b,Vec3 c)
 class SnapshotView {
 public:
     explicit SnapshotView(const SceneSnapshot& snapshot,
-                          std::size_t fitCount=std::numeric_limits<std::size_t>::max()): snapshot_(snapshot) {
-        if (snapshot.instances().empty()) throw std::invalid_argument("Empty snapshot");
+                          std::size_t fitCount=std::numeric_limits<std::size_t>::max(),
+                          const Bounds* emptyBounds=nullptr): snapshot_(snapshot) {
+        if (!fitCount && !emptyBounds) throw std::invalid_argument("Empty authored snapshot");
+        if (snapshot.instances().empty() && !emptyBounds) throw std::invalid_argument("Empty snapshot");
         for (const auto& i:snapshot.instances()) {
             Bounds b;
             for (auto p:snapshot.meshes()[i.mesh].positions) b.add(i.transform.point(p));
@@ -56,11 +58,16 @@ public:
             rendered_.add(b.lo); rendered_.add(b.hi);
             bounds_.push_back(b);
         }
+        if (!fitCount || snapshot.instances().empty()) {
+            world_=*emptyBounds;
+            rendered_.add(world_.lo); rendered_.add(world_.hi);
+        }
         const auto d=world_.hi-world_.lo;
         span_=std::max(1.0,std::sqrt(dot(d,d)));
         if (!std::isfinite(span_) || !finite(world_.center())) throw std::invalid_argument("Invalid snapshot bounds");
     }
     Vec3 center() const { return world_.center(); }
+    const Bounds& bounds() const { return world_; }
     CameraState camera(double orbit,double elevation,double zoom,Projection projection=Projection::Perspective) const {
         auto c=orbitCamera(span_,orbit,elevation,zoom);
         c.eye=c.eye+center(); c.target=center();
@@ -101,19 +108,24 @@ public:
         const double farPlane=std::max(nearPlane+1.,farthest+std::max(1.,span_*0.01));
         return saved.camera(viewport,std::max(1.,span_),nearPlane,farPlane);
     }
-    std::optional<OccurrenceId> pick(PickRay ray,double nearT=0,double farT=INFINITY) const {
-        double closest=farT; std::optional<OccurrenceId> id;
+    struct Hit { double distance; std::optional<OccurrenceId> id; };
+    std::optional<Hit> hit(PickRay ray,double nearT=0,double farT=INFINITY,bool authoredOnly=false) const {
+        double closest=farT; std::optional<OccurrenceId> id; bool found=false;
         for (std::size_t k=0;k<bounds_.size();++k) {
             const auto& i=snapshot_.instances()[k];
-            if (snapshot_.appearances()[i.appearance].rgba[3]==0 || !bounds_[k].intersects(ray,closest)) continue;
+            if ((authoredOnly && !i.selectable) || snapshot_.appearances()[i.appearance].rgba[3]==0 || !bounds_[k].intersects(ray,closest)) continue;
             const auto& m=snapshot_.meshes()[i.mesh];
             for (std::size_t j=0;j<m.triangles.size();j+=3) {
                 const double t=triangleHit(ray,i.transform.point(m.positions[m.triangles[j]]),
                     i.transform.point(m.positions[m.triangles[j+1]]),i.transform.point(m.positions[m.triangles[j+2]]));
-                if (t>=nearT && t<closest) { closest=t; id=i.selectable ? std::optional<OccurrenceId>(i.id) : std::nullopt; }
+                if (t>=nearT && t<closest) { closest=t; found=true; id=i.selectable ? std::optional<OccurrenceId>(i.id) : std::nullopt; }
             }
         }
-        return id;
+        return found ? std::optional<Hit>(Hit{closest,id}) : std::nullopt;
+    }
+    std::optional<OccurrenceId> pick(PickRay ray,double nearT=0,double farT=INFINITY) const {
+        const auto closest=hit(ray,nearT,farT);
+        return closest ? closest->id : std::nullopt;
     }
 private:
     const SceneSnapshot& snapshot_;

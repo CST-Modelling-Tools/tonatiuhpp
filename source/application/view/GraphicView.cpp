@@ -960,11 +960,13 @@ void GraphicView::onViewSelected()
 //    double gamma = atan2(d[0], d[1])/gcf::degree;
 //    m_camera->m_rotation = vec3d(gamma, alpha, 0);
 
+    if (alternateAim_) { alternateAim_(vG[0],vG[1],vG[2]); return; }
     m_camera->setRotationAt(tgf::makeVector3D(vG));
 }
 
 void GraphicView::onViewAll()
 {
+    if (alternateFit_) { alternateFit_(); return; }
     SbViewportRegion vpr = m_viewer->getViewportRegion();
     SoCamera* camera = m_viewer->getCamera();
     camera->viewAll(m_graphicRoot->getScene()->getLayout(), vpr);
@@ -1035,6 +1037,8 @@ void GraphicView::setCameraView(double azimuth, double elevation, bool shift, bo
         elevation = -elevation;
     }
 
+    if (alternateOrient_) { alternateOrient_(azimuth,elevation,alt); return; }
+
     if (alt) {
         vec3d anchor;
         bool isAnchored = m_camera->findAnchor0(m_viewer, m_graphicRoot->getScene()->getLayout(), anchor);
@@ -1048,6 +1052,11 @@ void GraphicView::setCameraView(double azimuth, double elevation, bool shift, bo
 
 void GraphicView::setCameraViewTemp(double azimuth, double elevation)
 {
+    if (alternateOrient_) {
+        const auto modifiers=QApplication::keyboardModifiers();
+        setCameraView(azimuth,elevation,modifiers.testFlag(Qt::ShiftModifier),modifiers.testFlag(Qt::AltModifier));
+        return;
+    }
 #ifdef __linux__
 
 #elif defined(__APPLE__)
@@ -1060,6 +1069,26 @@ void GraphicView::setCameraViewTemp(double azimuth, double elevation)
     bool alt = GetKeyState(VK_MENU) < 0;
     setCameraView(azimuth, elevation, shift, alt);
 #endif
+}
+
+unsigned GraphicView::viewportDrawMode() const
+{
+    return actionDrawMesh->isChecked() ? 1u : actionDrawMaterialMesh->isChecked() ? 2u : 0u;
+}
+
+bool GraphicView::triggerViewportShortcut(QKeyEvent* event)
+{
+    // Native child windows may not route QWidget shortcuts. This fallback
+    // handles single-key sequences only after Qt's normal shortcut dispatch.
+    const QKeySequence key(event->keyCombination());
+    for (auto* action:{m_actionViewHome,m_actionViewSelected,m_actionViewAll,
+        actionViewX,actionViewY,actionViewZ,actionViewSun,actionViewSunFrom,
+        actionViewSunAnchoredTo,actionViewSunAnchoredFrom,actionDrawSwitch}) {
+        if (action->isEnabled() && action->shortcuts().contains(key)) {
+            action->trigger(); return true;
+        }
+    }
+    return false;
 }
 
 void GraphicView::on_actionViewGroup_triggered(QAction* action)

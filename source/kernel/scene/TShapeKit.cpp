@@ -81,6 +81,14 @@ TShapeKit::TShapeKit()
 //    return kit;
 //}
 
+SoShapeKit* TShapeKit::displayShapeKit() const
+{
+    auto* group = dynamic_cast<SoGroup*>(topSeparator.getValue());
+    if (!group || group->getNumChildren() != 1)
+        return nullptr;
+    return dynamic_cast<SoShapeKit*>(group->getChild(0));
+}
+
 TShapeKit::~TShapeKit()
 {
     delete m_sensor_shapeRT;

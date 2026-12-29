@@ -64,7 +64,8 @@ struct Trace {
     std::optional<OccurrenceId> selection;
     std::vector<OccurrenceId> multiple;
     RayOverlay overlay;
-    int overlayCalls=0;
+    int overlayCalls=0,styleCalls=0;
+    DrawMode mode=DrawMode::Material; bool aim=false;
     GraphicsApi api=GraphicsApi::Vulkan;
 };
 class FakeBackend final : public RendererBackend {
@@ -86,6 +87,7 @@ public:
     void setSelection(std::optional<OccurrenceId> id) override { ++t_.selections; t_.selection=id; t_.multiple.clear(); }
     void setSelections(const std::vector<OccurrenceId>& ids) override { t_.multiple=ids; ++t_.selections; }
     void setRayOverlay(const RayOverlay& overlay) override { t_.overlay=overlay; ++t_.overlayCalls; }
+    void setStyle(DrawMode mode,bool aim) override { ++t_.styleCalls; t_.mode=mode; t_.aim=aim; }
     void setShadows(bool b) override { t_.shadows=b; }
     void flush() override { ++t_.flushed; }
     void shutdown() noexcept override { ++t_.stopped; t_.scene=nullptr; }
@@ -148,6 +150,12 @@ void lifecycle()
         require(t.overlayCalls==1 && session.state()==SessionState::Ready,"Invalid overlay reached backend");
         session.setRayOverlay({});
         require(t.overlayCalls==2 && t.overlay.points.empty(),"Overlay clear");
+        session.setStyle(DrawMode::Both,true);
+        require(t.mode==DrawMode::Both && t.aim && t.styleCalls==1,"Style transfer");
+        rejects<std::invalid_argument>([&]{ session.setStyle(static_cast<DrawMode>(99),false); });
+        require(t.styleCalls==1 && session.state()==SessionState::Ready,"Invalid style not forwarded");
+        session.setStyle(DrawMode::Mesh,false);
+        require(t.mode==DrawMode::Mesh && !t.aim && t.styleCalls==2,"Style update");
         session.setShadows(false);
         require(!session.report().shadowingEnabled,"shadow state");
         session.flush();

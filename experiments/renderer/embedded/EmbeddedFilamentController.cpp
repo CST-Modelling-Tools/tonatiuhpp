@@ -57,7 +57,8 @@ protected:
         return QWindow::event(e);
     }
     void mousePressEvent(QMouseEvent* e) override {
-        if (e->button()==Qt::LeftButton) { controller_.press(e->position(),e->modifiers()); e->accept(); }
+        if (e->button()==Qt::RightButton) { controller_.contextMenu(e->globalPosition().toPoint()); e->accept(); }
+        else if (e->button()==Qt::LeftButton) { controller_.press(e->position(),e->modifiers()); e->accept(); }
     }
     void mouseMoveEvent(QMouseEvent* e) override {
         if (e->buttons() & Qt::LeftButton) controller_.move(e->position());
@@ -65,9 +66,14 @@ protected:
     void mouseReleaseEvent(QMouseEvent* e) override {
         if (e->button()==Qt::LeftButton) controller_.release(e->position());
     }
-    void wheelEvent(QWheelEvent* e) override { controller_.wheel(e->angleDelta().y()/120.); }
+    void wheelEvent(QWheelEvent* e) override {
+        const auto delta=e->angleDelta();
+        controller_.wheel(e->position(),(e->modifiers() & Qt::AltModifier && delta.x() ? delta.x() : delta.y())/120.,e->modifiers());
+        e->accept();
+    }
     void keyPressEvent(QKeyEvent* e) override {
-        if (e->key()==Qt::Key_P) controller_.projection();
+        if (static_cast<GraphicView*>(controller_.host_)->triggerViewportShortcut(e)) { e->accept(); return; }
+        if (e->key()==Qt::Key_P && e->modifiers()==Qt::NoModifier) controller_.projection();
         else QWindow::keyPressEvent(e);
     }
 private:
@@ -127,12 +133,12 @@ void Controller::toggle(bool enabled)
         } else {
             require(library_.fileName()==file.absoluteFilePath(),"Restart to change the loaded bridge library");
         }
-        const auto entry=reinterpret_cast<TppFilamentBridgeEntryV2>(library_.resolve("tpp_filament_bridge_v2"));
+        const auto entry=reinterpret_cast<TppFilamentBridgeEntryV2>(library_.resolve("tpp_filament_bridge_v3"));
         require(entry!=nullptr,"Missing bridge ABI entry point");
         api_=entry();
         require(api_ && api_->version==TPP_FILAMENT_BRIDGE_VERSION &&
-                api_->struct_size==sizeof(TppFilamentBridgeV2) &&
-                api_->create && api_->destroy && api_->render && api_->select && api_->overlay && api_->resolved_api,
+                api_->struct_size==sizeof(TppFilamentBridgeV3) &&
+                api_->create && api_->destroy && api_->render && api_->select && api_->overlay && api_->style && api_->resolved_api,
                 "Incompatible Filament bridge ABI");
         materialPath_=file.absolutePath().toUtf8();
         require(host_->layout() && host_->layout()->count()==1,"Unexpected Coin viewport layout");
@@ -145,6 +151,9 @@ void Controller::toggle(bool enabled)
         // The Coin viewer (and camera bridge) stays alive. Only its widget is hidden.
         coin_->hide();
         container_->show();
+        static_cast<GraphicView*>(host_)->setAlternateCameraCommands(
+            [this]{fitAll();},[this](double a,double e,bool anchor){orient(a,e,anchor);},
+            [this](double x,double y,double z){aim(x,y,z);});
         dirty_=true;
         selectionDirty_=true;
         sinceRefresh_.invalidate();
@@ -163,6 +172,7 @@ void Controller::releaseSurface() noexcept
     highlighted_.clear();
     overlayDirty_=true;
     overlayBounds_.reset();
+    lastMode_=99;
 }
 void Controller::surfaceChanged()
 {
@@ -173,6 +183,7 @@ void Controller::surfaceChanged()
 void Controller::stop(const QString& message)
 {
     timer_.stop();
+    static_cast<GraphicView*>(host_)->setAlternateCameraCommands({},{},{});
     releaseSurface();
     if (layout_.getAttachedNode()) layout_.detach();
     if (sun_.getAttachedNode()) sun_.detach();
@@ -233,10 +244,11 @@ void Controller::refreshScene()
     native_extraction::validateLayout(*tree.layoutRoot);
     // Exactly the accepted private occurrence preparation; no tracker solve.
     tree.layoutRoot->updateTree(Transform::Identity);
-    auto extracted=native_extraction::extract(*tree.layoutRoot);
+    auto extracted=native_extraction::extract(*tree.layoutRoot,true);
     auto bytes=QJsonDocument(native_extraction::snapshotJson(extracted,*scene)).toJson(QJsonDocument::Compact);
-    auto next=std::make_unique<SnapshotFile>(parseSnapshot(bytes));
-    auto nextView=std::make_unique<SnapshotView>(next->scene,next->authoredCount);
+    auto next=std::make_unique<SnapshotFile>(parseSnapshot(bytes,true));
+    const auto emptyBounds=next->editorBounds();
+    auto nextView=std::make_unique<SnapshotView>(next->scene,next->authoredCount,&emptyBounds);
     require(next->world.camera.has_value(),"Native camera unavailable");
     require(extracted.occurrences.size()==next->authoredCount,"Incorrect occurrence count");
     std::vector<OccurrenceMapping> mappings;
@@ -359,6 +371,7 @@ void Controller::tick()
         if (selectionDirty_) applySelection();
         if (dirty_) return;
         if (overlayDirty_) applyRayOverlay();
+        syncStyle();
         const auto saved=camera();
         require(saved.has_value(),"Native camera unavailable");
         const auto current=presentation_->savedCamera(*saved,size,overlayBounds_ ? &*overlayBounds_ : nullptr);
@@ -375,10 +388,18 @@ void Controller::tick()
         stop(tr("Filament stopped; Coin3D restored: %1").arg(QString::fromUtf8(e.what())));
     }
 }
+bool Controller::canUseCameraCommands() const
+{
+    // Menu commands access the current camera and validated bounds, not
+    // the last rendered frame. A deferred frame or resize is not a reason
+    // to discard a keyboard/menu camera command.
+    if (!window_ || !presentation_ || dirty_ || (ready_ && !ready_())) return false;
+    const auto size=viewport();
+    return size.width && size.height;
+}
 bool Controller::canInteract() const
 {
-    if (!window_ || !session_ || dirty_ || !displayedCamera_ || !presentation_ ||
-        (ready_ && !ready_())) return false;
+    if (!canUseCameraCommands() || !session_ || !displayedCamera_) return false;
     const auto size=viewport();
     return size.width==displayedViewport_.width && size.height==displayedViewport_.height;
 }
@@ -407,6 +428,20 @@ void Controller::press(const QPointF& point,Qt::KeyboardModifiers modifiers)
     try { gesture_=camera(); } catch (...) { return; }
     pressed_=point;
     modifiers_=modifiers;
+    gestureAnchor_.reset(); cursorAnchor_.reset(); rotationRay_.reset();
+    try {
+        const auto size=viewport();
+        const auto scale=window_->devicePixelRatio();
+        const bool pan=modifiers & Qt::ShiftModifier && !(modifiers & (Qt::AltModifier|Qt::ControlModifier));
+        gestureAnchor_=navigationAnchor(*presentation_,*displayedCamera_,size,
+            pan ? point.x()*scale : size.width/2.,pan ? point.y()*scale : size.height/2.);
+        if (gesture_->perspective && (modifiers & Qt::ShiftModifier)) {
+            if (modifiers & Qt::AltModifier)
+                cursorAnchor_=navigationAnchor(*presentation_,*displayedCamera_,size,point.x()*scale,point.y()*scale);
+            else if (modifiers & Qt::ControlModifier)
+                rotationRay_=cameraPickRay(*displayedCamera_,size,point.x()*scale,point.y()*scale).direction;
+        }
+    } catch (...) {}
     dragged_=false;
 }
 void Controller::move(const QPointF& point)
@@ -415,17 +450,28 @@ void Controller::move(const QPointF& point)
     const auto delta=point-pressed_;
     if (!dragged_ && delta.manhattanLength()<QApplication::startDragDistance()) return;
     dragged_=true;
-    const auto mode=modifiers_ & Qt::ShiftModifier ? DragMode::Pan :
-                    modifiers_ & Qt::ControlModifier ? DragMode::Rotate : DragMode::Orbit;
+    const auto mode=modifiers_ & Qt::AltModifier ? DragMode::Orbit :
+                    modifiers_ & Qt::ControlModifier ? DragMode::Rotate :
+                    modifiers_ & Qt::ShiftModifier ? DragMode::Pan : DragMode::Orbit;
     try {
         const auto scale=window_->devicePixelRatio();
-        writeCamera(dragCamera(*gesture_,presentation_->center(),viewport(),
-                    delta.x()*scale,delta.y()*scale,mode));
+        const auto size=viewport();
+        const double x=point.x()*scale,y=point.y()*scale;
+        if (mode==DragMode::Pan && gestureAnchor_)
+            writeCamera(panAnchor(*gesture_,*gestureAnchor_,size,x,y));
+        else if (mode==DragMode::Orbit && gestureAnchor_ && cursorAnchor_) {
+            if (auto c=orbitAnchor(*gesture_,*gestureAnchor_,*cursorAnchor_,size,x,y)) writeCamera(*c);
+        } else if (mode==DragMode::Rotate && rotationRay_) {
+            if (auto c=alignRay(*gesture_,localRay(*gesture_,size,x,y),*rotationRay_)) writeCamera(*c);
+        } else
+            writeCamera(dragCamera(*gesture_,gestureAnchor_.value_or(presentation_->center()),size,
+                        delta.x()*scale,delta.y()*scale,mode));
     } catch (const std::exception& e) { qWarning() << "Filament navigation rejected:" << e.what(); }
 }
 void Controller::release(const QPointF& point)
 {
     const bool pick=gesture_.has_value() && !dragged_ &&
+        !(modifiers_ & (Qt::AltModifier|Qt::ShiftModifier)) &&
         (point-pressed_).manhattanLength()<QApplication::startDragDistance() && canInteract();
     gesture_.reset();
     if (!pick) return;
@@ -448,15 +494,66 @@ void Controller::release(const QPointF& point)
         pick_(index,bool(modifiers_ & Qt::ControlModifier));
     } catch (const std::exception& e) { qWarning() << "Filament pick rejected:" << e.what(); }
 }
-void Controller::wheel(double steps)
+void Controller::wheel(const QPointF& point,double steps,Qt::KeyboardModifiers modifiers)
 {
-    if (!canInteract()) return;
-    try { if (auto saved=camera()) writeCamera(zoomCamera(*saved,presentation_->center(),steps)); }
-    catch (const std::exception& e) { qWarning() << "Filament zoom rejected:" << e.what(); }
+    if (!canInteract() || steps==0) return;
+    try {
+        if (auto saved=camera()) {
+            const auto size=viewport();
+            const auto scale=window_->devicePixelRatio();
+            const bool center=modifiers & (Qt::ControlModifier|Qt::AltModifier);
+            const double x=center ? size.width/2. : point.x()*scale;
+            const double y=center ? size.height/2. : point.y()*scale;
+            const auto current=presentation_->savedCamera(*saved,size);
+            const auto anchor=navigationAnchor(*presentation_,current,size,x,y);
+            if (anchor || !saved->perspective)
+                writeCamera(zoomAt(*saved,anchor.value_or(presentation_->center()),size,x,y,steps,
+                                   bool(modifiers & Qt::ShiftModifier)));
+        }
+    } catch (const std::exception& e) { qWarning() << "Filament zoom rejected:" << e.what(); }
+}
+void Controller::fitAll()
+{
+    if (!canUseCameraCommands()) return;
+    try { if (auto saved=camera()) writeCamera(viewAllCamera(*saved,presentation_->bounds(),viewport())); }
+    catch (const std::exception& e) { qWarning() << "Filament fit rejected:" << e.what(); }
+}
+void Controller::aim(double x,double y,double z)
+{
+    if (!canUseCameraCommands()) return;
+    try { if (auto saved=camera()) writeCamera(aimCamera(*saved,{x,y,z},presentation_->bounds(),viewport())); }
+    catch (const std::exception& e) { qWarning() << "Filament selected view rejected:" << e.what(); }
+}
+void Controller::orient(double az,double el,bool anchored)
+{
+    if (!canUseCameraCommands()) return;
+    try {
+        if (auto saved=camera()) {
+            const auto next=directionView(*saved,az,el,anchored,*presentation_,viewport());
+            writeCamera(next);
+            if (next.forward().z>1e-12)
+                owner_->statusBar()->showMessage(tr("Looking upward; Camera > All returns to the plant"),8000);
+        }
+    } catch (const std::exception& e) { qWarning() << "Filament direction rejected:" << e.what(); }
+}
+void Controller::contextMenu(const QPoint& global)
+{
+    static_cast<GraphicView*>(host_)->showContextMenu(host_->mapFromGlobal(global));
+}
+void Controller::syncStyle()
+{
+    const auto mode=static_cast<GraphicView*>(host_)->viewportDrawMode();
+    aim_=window_->isActive() && bool(QApplication::keyboardModifiers() &
+        (Qt::AltModifier|Qt::ShiftModifier|Qt::ControlModifier));
+    if (lastMode_==mode && lastAim_==aim_) return;
+    char error[1024]{};
+    if (!api_->style(session_,mode,aim_ ? 1u : 0u,error,sizeof(error)))
+        throw std::runtime_error(error[0] ? error : "Bridge display style failed");
+    lastMode_=mode; lastAim_=aim_;
 }
 void Controller::projection()
 {
-    if (!canInteract()) return;
+    if (!canUseCameraCommands()) return;
     try { if (auto saved=camera()) { saved->perspective=!saved->perspective; writeCamera(*saved); } }
     catch (const std::exception& e) { qWarning() << "Filament projection rejected:" << e.what(); }
 }

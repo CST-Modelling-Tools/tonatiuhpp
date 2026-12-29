@@ -46,13 +46,19 @@ private:
     void applyRayOverlay();
     void surfaceChanged();
     bool canInteract() const;
+    bool canUseCameraCommands() const;
     visualization::Viewport viewport() const;
     std::optional<visualization::SavedCamera> camera() const;
     void writeCamera(const visualization::SavedCamera& camera);
     void press(const QPointF& point,Qt::KeyboardModifiers modifiers);
     void move(const QPointF& point);
     void release(const QPointF& point);
-    void wheel(double steps);
+    void wheel(const QPointF& point,double steps,Qt::KeyboardModifiers modifiers);
+    void fitAll();
+    void aim(double x,double y,double z);
+    void orient(double azimuth,double elevation,bool anchored);
+    void contextMenu(const QPoint& global);
+    void syncStyle();
     void projection();
     QString backendName() const;
     static void notified(void* data,SoSensor*);
@@ -71,7 +77,7 @@ private:
     QWidget* container_=nullptr;
     ViewportWindow* window_=nullptr; // owned by container
     QLibrary library_;
-    const TppFilamentBridgeV2* api_=nullptr;
+    const TppFilamentBridgeV3* api_=nullptr;
     void* session_=nullptr;
     uint32_t requestedApi_=TPP_API_AUTO,resolvedApi_=TPP_API_AUTO;
     QByteArray materialPath_;
@@ -90,6 +96,10 @@ private:
     QPointF pressed_;
     Qt::KeyboardModifiers modifiers_{};
     std::optional<visualization::SavedCamera> gesture_;
+    std::optional<visualization::Vec3> gestureAnchor_,cursorAnchor_;
+    std::optional<visualization::Vec3> rotationRay_;
+    uint32_t lastMode_=99;
+    bool aim_=false,lastAim_=false;
     std::optional<visualization::CameraState> displayedCamera_;
     visualization::Viewport displayedViewport_{0,0};
 };
