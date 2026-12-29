@@ -77,7 +77,7 @@ private:
     QWidget* container_=nullptr;
     ViewportWindow* window_=nullptr; // owned by container
     QLibrary library_;
-    const TppFilamentBridgeV3* api_=nullptr;
+    const TppFilamentBridgeV4* api_=nullptr;
     void* session_=nullptr;
     uint32_t requestedApi_=TPP_API_AUTO,resolvedApi_=TPP_API_AUTO;
     QByteArray materialPath_;

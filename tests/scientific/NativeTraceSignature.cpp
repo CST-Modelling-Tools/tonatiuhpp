@@ -67,8 +67,7 @@ bool NativeTraceSignature::validateRayCount(ulong rays, QString* errorMessage)
 {
     if (rays == 0 || rays > kMaxDiagnosticRays)
         return fail(errorMessage, QStringLiteral(
-            "A0 signature diagnostics require between 1 and %1 rays; "
-            "unset TONATIUHPP_TEST_TRACE_SIGNATURE_FILE for normal large traces.")
+            "Scientific test capture requires between 1 and %1 rays.")
             .arg(kMaxDiagnosticRays));
     return true;
 }

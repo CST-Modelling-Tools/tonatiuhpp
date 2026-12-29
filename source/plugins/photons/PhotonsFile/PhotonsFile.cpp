@@ -1,4 +1,5 @@
 #include "PhotonsFile.h"
+#include "PhotonDataAppend.h"
 
 #include <algorithm>
 #include <iostream>
@@ -10,31 +11,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#ifdef TONATIUHPP_PHOTONSFILE_TEST_FAULTS
-#include <QCoreApplication>
-#endif
 #include <QTemporaryFile>
 
 #include "kernel/run/InstanceNode.h"
 
 
-// Test-only write/flush failure injection. Production builds do not
-// compile this helper or inspect test-specific environment variables.
 namespace {
-#ifdef TONATIUHPP_PHOTONSFILE_TEST_FAULTS
-bool scientificFileFaultForTest(const QString& filePath, const char* mode)
-{
-    if (qgetenv("TONATIUHPP_TEST_PHOTON_FILE_DATA_FAULT") != QByteArray(mode))
-        return false;
-    if (QFileInfo(QCoreApplication::applicationFilePath()).completeBaseName().compare(
-            QStringLiteral("tonatiuhpp_scientific_equivalence_tests"),
-            Qt::CaseInsensitive) != 0)
-        return false;
-    const QString tempPrefix = QDir::cleanPath(QDir::tempPath()) + QLatin1Char('/');
-    const QString actualPath = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
-    return actualPath.startsWith(tempPrefix, Qt::CaseInsensitive);
-}
-#endif
 struct IsDecimalDigit {
     bool operator()(QChar c) const
     { return c >= QLatin1Char('0') && c <= QLatin1Char('9'); }
@@ -408,37 +390,7 @@ ulong PhotonsFile::writePhotons(const std::vector<Photon>& photons, ulong nBegin
         ++written;
     }
 
-    qint64 fileStart = m_file->pos();
-    // Scientific-test-only deterministic failed write. Exercise the normal
-    // rollback and failure-latch path without modifying a production export.
-#ifdef TONATIUHPP_PHOTONSFILE_TEST_FAULTS
-    const bool injectWriteFailure = scientificFileFaultForTest(m_filePath, "write");
-#else
-    constexpr bool injectWriteFailure = false;
-#endif
-    qint64 bytesWritten = injectWriteFailure ? qint64(-1) : m_file->write(bytes);
-    if (bytesWritten != bytes.size()) {
-        qWarning() << "Could not write photon output file" << m_filePath << m_file->errorString();
-        if (fileStart >= 0) {
-            if (!m_file->resize(fileStart) || !m_file->seek(fileStart))
-                qWarning() << "Could not restore photon output file after a failed write" << m_filePath << m_file->errorString();
-        }
-        m_exportFailed = true;
-        return 0;
-    }
-
-    // Scientific-test-only deterministic failed flush after a real write.
-#ifdef TONATIUHPP_PHOTONSFILE_TEST_FAULTS
-    const bool injectFlushFailure = scientificFileFaultForTest(m_filePath, "flush");
-#else
-    constexpr bool injectFlushFailure = false;
-#endif
-    if (injectFlushFailure || !m_file->flush()) {
-        qWarning() << "Could not flush photon output file" << m_filePath << m_file->errorString();
-        if (fileStart >= 0) {
-            if (!m_file->resize(fileStart) || !m_file->seek(fileStart))
-                qWarning() << "Could not restore photon output file after a failed flush" << m_filePath << m_file->errorString();
-        }
+    if (!photon_data::append(*m_file, bytes, m_filePath)) {
         m_exportFailed = true;
         return 0;
     }

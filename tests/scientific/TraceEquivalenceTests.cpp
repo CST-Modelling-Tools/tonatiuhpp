@@ -42,7 +42,7 @@
 #include "headless/HeadlessScriptFluxBackend.h"
 #include "kernel/profiles/ProfileBox.h"
 #include "kernel/shape/ShapeSphere.h"
-#include "core/NativeTraceSignature.h"
+#include "NativeTraceSignature.h"
 #include "core/RayTraceExecutor.h"
 #include "core/SimulationSession.h"
 #include "core/GuiTraceSessionExecution.h"

@@ -1,5 +1,5 @@
 #pragma once
-#include "core/PhaseTiming.h"
+
 
 #include <cmath>
 #include <limits>
@@ -31,7 +31,6 @@ inline bool write(const QString& fileName, const Matrix2D<double>& bins,
                   const Box2D& box, bool withCoords,
                   QString* error = nullptr)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "flux_tsv_write");
     if (error)
         error->clear();
     if (fileName.trimmed().isEmpty())

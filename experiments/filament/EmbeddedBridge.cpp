@@ -10,21 +10,36 @@
 
 using namespace visualization;
 namespace {
+Bounds sceneBounds(const SnapshotFile& file) {
+    const auto fallback=file.editorBounds();
+    return SnapshotView(file.scene,file.authoredCount,&fallback).bounds();
+}
 struct State {
-    // All objects and their destruction stay in the module's C++ runtime.
-    SnapshotFile snapshot;
-    Bounds fallback;
-    SnapshotView view;
+    // RendererSession borrows the active snapshot; the replacement is a
+    // separate allocation until all renderer-side operations succeed.
+    std::unique_ptr<SnapshotFile> snapshot;
     RendererSession session;
     State(SnapshotFile scene,void* nativeWindow,QString materials,GraphicsApi api)
-        : snapshot(std::move(scene)),fallback(snapshot.editorBounds()),view(snapshot.scene,snapshot.authoredCount,&fallback),
+        : snapshot(std::make_unique<SnapshotFile>(std::move(scene))),
           session(makeFilamentBackend({[nativeWindow]{return nativeWindow;},std::move(materials)},
-                    view.center(),snapshot.terrain,true))
+                    sceneBounds(*snapshot).center(),snapshot->terrain,true))
     {
         RenderOptions options;
         options.api=api;
         options.aa=Antialiasing::Msaa4;
-        session.initialize(snapshot.scene,options,snapshot.world.illumination());
+        options.automaticInstancing=qEnvironmentVariableIntValue("TONATIUHPP_FILAMENT_AUTOMATIC_INSTANCING")==1;
+        session.initialize(snapshot->scene,options,snapshot->world.illumination());
+    }
+    int replace(std::unique_ptr<SnapshotFile> next) {
+        const auto bounds=sceneBounds(*next);
+        const auto d=bounds.hi-bounds.lo;
+        // Bound distance from the floating GPU origin. Large translations
+        // or a substantial scene-scale change take the safe rebuild path.
+        const auto maxShift=std::clamp(std::sqrt(dot(d,d)),1.,1000.);
+        const auto result=session.replaceScene(next->scene,next->world.illumination(),
+                                              bounds.center(),next->terrain,maxShift);
+        snapshot=std::move(next);
+        return result==RevisionKind::Incremental ? TPP_REVISION_INCREMENTAL : TPP_REVISION_REBUILT;
     }
 };
 
@@ -79,7 +94,7 @@ int select(void* handle,const uint64_t* ids,uint64_t count,char* error,uint64_t 
     return protect(error,capacity,[&]{
         if (!handle || (count && !ids)) throw std::invalid_argument("Invalid bridge selection");
         auto& state=*static_cast<State*>(handle);
-        if (count>state.snapshot.authoredCount) throw std::invalid_argument("Selection exceeds authored occurrences");
+        if (count>state.snapshot->authoredCount) throw std::invalid_argument("Selection exceeds authored occurrences");
         std::vector<OccurrenceId> selection;
         if (count) selection.assign(ids,ids+std::size_t(count));
         state.session.setSelections(selection);
@@ -111,16 +126,26 @@ int style(void* handle,uint32_t mode,uint32_t aim,char* error,uint64_t capacity)
         return 1;
     });
 }
+int replaceScene(void* handle,const char* data,uint64_t length,char* error,uint64_t capacity) noexcept
+{
+    return protect(error,capacity,[&]{
+        if (!handle || !data || !length || length>uint64_t(std::numeric_limits<qsizetype>::max()))
+            throw std::invalid_argument("Invalid replacement snapshot");
+        // Malformed input never mutates the active session.
+        auto next=std::make_unique<SnapshotFile>(parseSnapshot(QByteArray(data,qsizetype(length)),true));
+        return static_cast<State*>(handle)->replace(std::move(next));
+    });
+}
 void destroy(void* handle) noexcept { delete static_cast<State*>(handle); }
-const TppFilamentBridgeV3 apiTable{TPP_FILAMENT_BRIDGE_VERSION,sizeof(TppFilamentBridgeV3),
-                                   create,resolved,render,select,destroy,overlay,style};
+const TppFilamentBridgeV4 apiTable{TPP_FILAMENT_BRIDGE_VERSION,sizeof(TppFilamentBridgeV4),
+                                   create,resolved,render,select,destroy,overlay,style,replaceScene};
 }
 #if defined(_WIN32)
 #define TPP_BRIDGE_EXPORT __declspec(dllexport)
 #else
 #define TPP_BRIDGE_EXPORT __attribute__((visibility("default")))
 #endif
-extern "C" TPP_BRIDGE_EXPORT const TppFilamentBridgeV3* tpp_filament_bridge_v3() noexcept
+extern "C" TPP_BRIDGE_EXPORT const TppFilamentBridgeV4* tpp_filament_bridge_v4() noexcept
 {
     return &apiTable;
 }

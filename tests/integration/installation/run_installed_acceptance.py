@@ -20,7 +20,6 @@ import tempfile
 import time
 import traceback
 
-MODES = ("interactive-file", "seeded-interception", "interactive-flux", "interactive-surface-power")
 
 
 def check(condition: bool, message: str) -> None:
@@ -177,7 +176,7 @@ def run_suite(args: argparse.Namespace) -> None:
         "install_origin": str(origin),
         "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "checks": [],
-        "scope": "Relocated BUILD_TESTING=ON CMake install, not production IFW",
+        "scope": "Relocated installed-runtime CLI and native GUI startup; not installer execution",
     }
 
     def save():
@@ -219,8 +218,6 @@ def run_suite(args: argparse.Namespace) -> None:
         scripts = source / "tests"
         check((scripts / "integration" / "cli" / "cli_process_repeatability.py").is_file(),
               "Missing accepted CLI process comparator")
-        check((scripts / "integration" / "gui" / "run_native_gui_acceptance.py").is_file(),
-              "Missing accepted genuine GUI comparator")
         working = output / "foreign-working-directory"
         working.mkdir(exist_ok=True)
         cli_cmd = [
@@ -232,33 +229,11 @@ def run_suite(args: argparse.Namespace) -> None:
         run_checked("installed-cli", cli_cmd, working, output, 780)
         report["checks"].append("installed-cli")
         save()
-        if args.production_smoke:
-            # Production BUILD_TESTING=OFF does not contain Phase D test-only
-            # Qt automation hooks. A genuine native GUI startup/liveness smoke
-            # is possible; claiming dialog-level scientific acceptance here
-            # would be false. Scientific numerics come from the actual
-            # production CLI above, not a test-enabled binary.
-            smoke_native_production_gui(gui, scene_root, working, output)
-            report["checks"].append("production-native-gui-startup")
-            save()
-        else:
-            for mode in MODES:
-                cmd = [
-                    sys.executable, str(scripts / "integration/gui/run_native_gui_acceptance.py"),
-                    "--mode", mode, "--gui", str(gui), "--cli", str(cli),
-                    "--source-root", str(source), "--scene-root", str(scene_root),
-                    "--installed-prefix", str(prefix),
-                    "--output-root", str(output / "gui"),
-                ]
-                # Match the platform-specific build-tree scenario budget
-                # plus 15 s for the outer installed-process wrapper.
-                if mode == "interactive-surface-power":
-                    timeout = 735 if sys.platform == "darwin" else 255
-                else:
-                    timeout = 195
-                run_checked("installed-gui-" + mode, cmd, working, output, timeout)
-                report["checks"].append("installed-gui-" + mode)
-                save()
+        # Both install configurations now contain the same production GUI.
+        # Dialog-level automation belongs to the independent build-tree host.
+        smoke_native_production_gui(gui, scene_root, working, output)
+        report["checks"].append("production-native-gui-startup")
+        save()
         report["status"] = "PASS"
         print("INSTALLED_ACCEPTANCE_RESULT=PASS " + str(report_path), flush=True)
     except BaseException as exc:

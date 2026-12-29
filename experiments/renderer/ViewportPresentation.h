@@ -23,6 +23,21 @@ inline std::vector<uint32_t> meshEdges(const Mesh& mesh)
     return result;
 }
 
+// Unit-box outline: each edge joins two corners differing in one bit.
+// The local padding keeps the indicator outside planar/solid geometry.
+inline constexpr std::array<Vec3,8> selectionCorners{{
+    {-1,-1,-1},{1,-1,-1},{-1,1,-1},{1,1,-1},
+    {-1,-1,1},{1,-1,1},{-1,1,1},{1,1,1}}};
+inline constexpr std::array<uint32_t,24> selectionEdges{{
+    0,1,0,2,0,4,1,3,1,5,2,3,2,6,3,7,4,5,4,6,5,7,6,7}};
+inline Affine selectionBoxPose(const Bounds& local,const Affine& pose)
+{
+    const auto half=(local.hi-local.lo)*0.5;
+    const auto pad=std::max(0.001,0.015*std::max({half.x,half.y,half.z}));
+    return {pose.x*(half.x+pad),pose.y*(half.y+pad),pose.z*(half.z+pad),
+            pose.point(local.center())};
+}
+
 struct ScreenPlane {
     Vec3 center,right,up,forward;
     double unitsPerPixel;

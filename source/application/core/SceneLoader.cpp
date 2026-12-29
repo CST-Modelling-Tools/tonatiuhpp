@@ -1,5 +1,5 @@
 #include "SceneLoader.h"
-#include "core/PhaseTiming.h"
+
 
 #include <Inventor/SoDB.h>
 #include <Inventor/SoInput.h>
@@ -48,7 +48,6 @@ void LoadedScene::reset(TSceneKit* scene)
 
 bool SceneLoader::readFile(const QString& fileName, LoadedScene* scene, QString* errorMessage)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "scene_load");
     if (scene)
         scene->reset();
 

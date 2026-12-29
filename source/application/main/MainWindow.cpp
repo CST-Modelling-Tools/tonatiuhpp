@@ -6,7 +6,7 @@
 #ifdef TONATIUHPP_EMBEDDED_FILAMENT
 #include "EmbeddedFilamentController.h"
 #endif
-#include "libraries/ConstructionTiming.h"
+
 #include "script/ScriptPhotonExportConfig.h"
 #include "script/ScriptRunRequest.h"
 #include "ui_MainWindow.h"
@@ -78,8 +78,6 @@
 #include "commands/CmdSetFieldNode.h"
 #include "commands/CmdSetFieldText.h"
 #include "commands/CmdPaste.h"
-#include "core/NativeTraceSignature.h"
-#include "core/NativeRayHistorySignature.h"
 #include "core/RayTraceExecutor.h"
 #include "core/SimulationSession.h"
 #include "core/PhotonExportFileService.h"
@@ -185,26 +183,6 @@ std::uint64_t resolvedGuiMasterSeed()
 {
     return static_cast<std::uint64_t>(QTime::currentTime().msec());
 }
-
-struct NativeTraceHitObserver
-{
-    NativeTraceSignature* signature;
-
-    void operator()(const RayTracerHit& hit) const
-    {
-        signature->add(hit);
-    }
-};
-
-struct NativeTraceHistoryObserver
-{
-    NativeRayHistorySignature* signature;
-
-    void operator()(const RayTracerHistory& ray) const
-    {
-        signature->add(ray);
-    }
-};
 
 struct GuiTraceProgressAdapter
 {
@@ -2026,7 +2004,6 @@ void MainWindow::InsertScene(QJSValue v)
 
 bool MainWindow::insertScriptNode(SoNode* insertedNode)
 {
-    TONATIUHPP_CONSTRUCTION_SCOPE(timing, "gui_insert_script_node");
     if (!insertedNode || !m_modelScene) {
         emit Abort("InsertScene: script node or scene model is missing.");
         return false;
@@ -2047,9 +2024,7 @@ bool MainWindow::insertScriptNode(SoNode* insertedNode)
     }
     auto* cmd = new CmdInsertNode(insertedNode, index);
     cmd->setText("Insert Node from script");
-    TONATIUHPP_CONSTRUCTION_SCOPE(undoTiming, "gui_undo_insert_command");
     m_undoStack->push(cmd);
-    TONATIUHPP_CONSTRUCTION_END(undoTiming);
 
     UpdateLightSize();
     setDocumentModified(true);
@@ -2269,29 +2244,6 @@ void MainWindow::Run()
     // Phase 3B2B1: an early return, cancellation or failed export is NEVER
     // reported to the shared script facade as a completed Run.
     m_scriptRunLastAccepted = false;
-    const QString a0OutputFile = NativeTraceSignature::outputPathFromEnvironment();
-    const QString historyFile = NativeRayHistorySignature::outputPathFromEnvironment();
-    QString a0Error;
-    if (!a0OutputFile.isEmpty() || !historyFile.isEmpty()) {
-        if (!NativeTraceSignature::validateRayCount(m_raysNumber, &a0Error)) {
-            std::cerr << "a0_native_gui_signature_error: "
-                      << a0Error.toStdString() << std::endl;
-            QMessageBox::warning(this, "Tonatiuh A0 diagnostic", a0Error);
-            return;
-        }
-        // Independently loaded headless science can only be compared with
-        // a saved, unmodified scene. Do not hash stale on-disk geometry.
-        if (m_fileName.isEmpty() || m_document->isModified()) {
-            a0Error = "Save the scene to a .tnhpp file before capturing "
-                      "a native GUI/headless scientific signature.";
-            std::cerr << "a0_native_gui_signature_error: "
-                      << a0Error.toStdString() << std::endl;
-            QMessageBox::warning(this, "Tonatiuh A0 diagnostic", a0Error);
-            return;
-        }
-        std::cout << "a0_native_gui_capture: enabled" << std::endl;
-    }
-
     InstanceNode* instanceLayout = 0;
     InstanceNode instanceSun(0);
 
@@ -2435,18 +2387,6 @@ void MainWindow::Run()
         m_document->getSceneKit(), instanceLayout, &instanceSun,
         m_photonsBuffer, exportSurfaceList, airTemp, traceSeed,
         m_raysNumber, m_raysGridWidth, m_raysGridHeight);
-    // Collect events only during the explicitly enabled diagnostic.
-    // Normal photon recording, RNG and work scheduling remain unchanged.
-    std::unique_ptr<NativeTraceSignature> a0Signature;
-    if (!a0OutputFile.isEmpty()) {
-        a0Signature = std::make_unique<NativeTraceSignature>();
-        preparationInput.hitCallback = NativeTraceHitObserver{a0Signature.get()};
-    }
-    std::unique_ptr<NativeRayHistorySignature> history;
-    if (!historyFile.isEmpty()) {
-        history = std::make_unique<NativeRayHistorySignature>();
-        preparationInput.historyCallback = NativeTraceHistoryObserver{history.get()};
-    }
     SimulationSession session;
     QString preparationError;
     if (!session.prepareGui(preparationInput, &preparationError)) {
@@ -2454,10 +2394,6 @@ void MainWindow::Run()
         ShowRaysIn3DView();
         return;
     }
-
-    NativeTraceSignature::Inputs a0Inputs;
-    if (a0Signature || history)
-        a0Inputs = NativeTraceSignature::inputsForPreparedTrace(m_fileName, *session.preparedContext());
 
     std::cout << "gui_master_seed: " << traceSeed
               << (m_fixedGuiMasterSeed ? " (fixed)" : " (automatic)")
@@ -2470,7 +2406,6 @@ void MainWindow::Run()
         return;
     }
     const bool traceCompleted = execution.completed;
-    const bool a0Cancelled = execution.cancelled;
     std::cout << "QtConcurrent finished: " << timer.elapsed() << std::endl;
 
     const bool tracingCancelledByExport = execution.exportFailed;
@@ -2523,39 +2458,6 @@ void MainWindow::Run()
             "Photon export failed. Some photons were not written and remain buffered in memory. Check the output directory before starting a new export."
         );
     }
-    if (history) {
-        bool saved = false;
-        if (!traceCompleted || a0Cancelled || tracingCancelledByExport || !exportSucceeded) {
-            a0Error = "Tracing was cancelled or photon export failed; no ray history can be accepted.";
-        } else {
-            saved = history->write(historyFile, "native-gui", a0Inputs, &a0Error);
-        }
-        if (saved) {
-            std::cout << "a0_native_gui_ray_history: " << historyFile.toStdString() << std::endl;
-        } else {
-            std::cerr << "a0_native_gui_ray_history_error: " << a0Error.toStdString() << std::endl;
-            QMessageBox::warning(this, "Tonatiuh A0 diagnostic", a0Error);
-        }
-    }
-    if (a0Signature) {
-        bool saved = false;
-        if (!traceCompleted || a0Cancelled || tracingCancelledByExport || !exportSucceeded) {
-            a0Error = "Tracing was cancelled or photon export failed; "
-                      "no scientific signature can be accepted.";
-        } else {
-            saved = a0Signature->write(a0OutputFile, "native-gui",
-                                       a0Inputs, &a0Error);
-        }
-        if (saved) {
-            std::cout << "a0_native_gui_signature: "
-                      << a0OutputFile.toStdString() << std::endl;
-        } else {
-            std::cerr << "a0_native_gui_signature_error: "
-                      << a0Error.toStdString() << std::endl;
-            QMessageBox::warning(this, "Tonatiuh A0 diagnostic", a0Error);
-        }
-    }
-
     std::cout << "Elapsed time (Run): " << timer.elapsed() << std::endl;
 
     QString msg = QString("Timing: %1 s").arg(timer.elapsed()/1000., 0, 'f', 3);
@@ -3585,7 +3487,6 @@ void MainWindow::setDocumentModified(bool value)
  */
 void MainWindow::UpdateLightSize()
 {
-    TONATIUHPP_CONSTRUCTION_SCOPE(timing, "gui_light_preview_update");
     TSceneKit* sceneKit = m_document->getSceneKit();
     SunKit* sunKit = (SunKit*) sceneKit->getPart("world.sun", false);
     if (!sunKit) return;
@@ -3594,17 +3495,11 @@ void MainWindow::UpdateLightSize()
     // temporary tree so scene edits cannot leave these bounds stale.
     SceneInstanceTree sceneTree = SceneInstanceBuilder::build(sceneKit);
     if (!sceneTree.layoutRoot) return;
-    TONATIUHPP_CONSTRUCTION_SCOPE(boundsTiming, "gui_instance_bounds_update");
     sceneTree.layoutRoot->updateTree(Transform::Identity);
-    TONATIUHPP_CONSTRUCTION_END(boundsTiming);
     const Box3D& box = sceneTree.layoutRoot->getBox();
     if (!box.isValid()) return;
-    TONATIUHPP_CONSTRUCTION_SCOPE(sunTiming, "gui_sun_preview_box");
     sunKit->setBox(box);
-    TONATIUHPP_CONSTRUCTION_END(sunTiming);
-    TONATIUHPP_CONSTRUCTION_SCOPE(notifyTiming, "gui_light_model_notification");
     m_modelScene->UpdateSceneModel();
-    TONATIUHPP_CONSTRUCTION_END(notifyTiming);
 }
 #include <QMimeData>
 

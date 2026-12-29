@@ -9,9 +9,10 @@
 extern "C" {
 #endif
 
-enum { TPP_FILAMENT_BRIDGE_VERSION = 3 };
+enum { TPP_FILAMENT_BRIDGE_VERSION = 4 };
 enum { TPP_API_AUTO = 0, TPP_API_OPENGL = 1, TPP_API_VULKAN = 2, TPP_API_METAL = 3 };
 enum { TPP_FRAME_ERROR = 0, TPP_FRAME_SUBMITTED = 1, TPP_FRAME_DEFERRED = 2 };
+enum { TPP_REVISION_ERROR = 0, TPP_REVISION_INCREMENTAL = 1, TPP_REVISION_REBUILT = 2 };
 
 typedef struct TppFilamentCamera {
     double eye[3], target[3], up[3];
@@ -23,7 +24,7 @@ typedef struct TppOverlayPoint { double x, y, z; } TppOverlayPoint;
 enum { TPP_SHOW_RAYS = 1, TPP_SHOW_PHOTONS = 2 };
 enum { TPP_DRAW_MATERIAL = 0, TPP_DRAW_MESH = 1, TPP_DRAW_BOTH = 2 };
 
-typedef struct TppFilamentBridgeV3 {
+typedef struct TppFilamentBridgeV4 {
     uint32_t version, struct_size;
     /* All calls must run on the same GUI thread, while native_window is alive.
      * material_directory_utf8 is NUL-terminated. snapshot_utf8 is length-delimited.
@@ -43,9 +44,14 @@ typedef struct TppFilamentBridgeV3 {
                    char* error, uint64_t error_capacity);
     int (*style)(void* session, uint32_t mode, uint32_t aim,
                  char* error, uint64_t error_capacity);
-} TppFilamentBridgeV3;
+    /* Replace the snapshot while retaining the native render context.
+     * On success selection is cleared; host republishes selection/style/overlay.
+     * Any renderer-side failure closes the session; destroy remains safe. */
+    int (*replace_scene)(void* session,const char* snapshot_utf8,uint64_t snapshot_size,
+                         char* error,uint64_t error_capacity);
+} TppFilamentBridgeV4;
 
-typedef const TppFilamentBridgeV3* (*TppFilamentBridgeEntryV2)(void);
+typedef const TppFilamentBridgeV4* (*TppFilamentBridgeEntryV4)(void);
 
 #ifdef __cplusplus
 }

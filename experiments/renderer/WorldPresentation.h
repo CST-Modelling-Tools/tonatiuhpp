@@ -94,27 +94,28 @@ struct WorldPresentation {
     }
 };
 
-// MaterialGL ambient and diffuse are distinct legacy display terms. PBR
-// lacks a separate per-material ambient color, so map them to a single
-// effective base color (not reflectivity, not measured photometry).
-inline std::array<float,4> nativeColor(const Appearance& a)
-{
-    auto c=a.rgba;
-    if (a.legacy)
-        for (int k=0;k<3;++k) c[k]=0.75f*a.legacy->ambient[k]+0.25f*c[k];
-    return c;
-}
+// Legacy display controls are independent of optical material properties.
 inline bool reflectiveFinish(const Appearance& a,bool enabled=true)
 {
     return enabled && a.finish==DisplayFinish::Mirror && a.rgba[3]==1;
 }
-inline std::array<float,4> mirrorColor(const Appearance& a)
+struct DisplayMaterial {
+    std::array<float,4> diffuse;
+    std::array<float,3> ambient;
+    bool operator==(const DisplayMaterial&) const = default;
+};
+inline DisplayMaterial displayMaterial(const Appearance& a,bool mirrors=true)
 {
-    // Nearly neutral silver, lightly tinted by the legacy display color.
-    // These are PBR styling values, never optical reflectivity.
-    auto c=nativeColor(a);
-    for (int k=0;k<3;++k) c[k]=0.8f+0.2f*c[k];
-    return c;
+    DisplayMaterial result{a.rgba,{}};
+    // Keep an illustrative metallic base for mirrors even with the legacy
+    // near-black diffuse defaults. Matte diffuse is passed through unchanged.
+    if (reflectiveFinish(a,mirrors))
+        for (int k=0;k<3;++k) result.diffuse[k]=0.65f+0.35f*a.rgba[k];
+    // Independent exposure-independent visual fill; not emitted optical
+    // power or the scientific ambient irradiance. No legacy term for fixtures.
+    if (a.legacy)
+        for (int k=0;k<3;++k) result.ambient[k]=0.22f*a.legacy->ambient[k];
+    return result;
 }
 inline Appearance terrainAppearance()
 {

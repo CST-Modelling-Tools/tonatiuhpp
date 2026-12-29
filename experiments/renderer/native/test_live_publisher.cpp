@@ -13,6 +13,7 @@
 #include "kernel/scene/TShapeKit.h"
 #include <QScopedValueRollback>
 #include <Inventor/nodes/SoGroup.h>
+#include <Inventor/nodes/SoMaterial.h>
 #include <Inventor/fields/SoField.h>
 #include <Inventor/SbString.h>
 #include <QJsonArray>
@@ -121,6 +122,39 @@ int main(int argc,char** argv)
         SbString after;
         translation->get(after);
         require(before==after,"Publication changed authored transform");
+        auto* panelGroup=dynamic_cast<SoGroup*>(firstPanel->getPart("group",false));
+        require(panelGroup && panelGroup->getNumChildren()==1,"Missing source panel");
+        auto* sourcePanel=dynamic_cast<TShapeKit*>(panelGroup->getChild(0));
+        require(sourcePanel && sourcePanel->displayShapeKit(),"Missing source display kit");
+        auto* material=dynamic_cast<SoMaterial*>(sourcePanel->material.getValue());
+        require(material!=nullptr,"Missing authored display material");
+        const auto originalAmbient=material->ambientColor[0];
+        const auto originalDiffuse=material->diffuseColor[0];
+        const auto beforeColor=read(path);
+        const auto index=beforeColor.value("instances").toArray().at(0).toObject().value("appearance").toInt();
+        material->ambientColor.setValue(.25f,.75f,.5f);
+        settle();
+        publisher.poll();
+        const auto ambientOnly=read(path);
+        const auto legacy=ambientOnly.value("display_materials").toArray().at(index).toObject();
+        require(legacy.value("ambient").toArray()==QJsonArray{.25,.75,.5} &&
+                ambientOnly.value("appearances")==beforeColor.value("appearances"),
+                "Ambient edit not independently published");
+        material->diffuseColor.setValue(1.f,.5f,0.f);
+        settle();
+        publisher.poll();
+        const auto diffuseOnly=read(path);
+        const auto rgba=diffuseOnly.value("appearances").toArray().at(index).toArray();
+        require(rgba.size()==4 && rgba.at(0).toDouble()==1 && rgba.at(1).toDouble()==.5 &&
+                rgba.at(2).toDouble()==0 && diffuseOnly.value("display_materials")==ambientOnly.value("display_materials"),
+                "Diffuse edit not independently published");
+        require(material->ambientColor[0]==SbColor(.25f,.75f,.5f) &&
+                material->diffuseColor[0]==SbColor(1.f,.5f,0.f),
+                "Publisher changed authored display colors");
+        material->ambientColor.setValue(originalAmbient);
+        material->diffuseColor.setValue(originalDiffuse);
+        settle();
+        publisher.poll();
         active=nullptr;
         publisher.poll();
         require(read(path).value("schema").toString()=="tonatiuhpp.live-error.v1","Missing rejected status");
@@ -136,10 +170,6 @@ int main(int argc,char** argv)
         // Reproduce GUI Paste Copy: Coin deep-copies a separator, including
         // its TShapeKit display children, then inserts it in the layout.
         // Extract immediately, without processing delayed field sensors.
-        auto* panelGroup=dynamic_cast<SoGroup*>(firstPanel->getPart("group",false));
-        require(panelGroup && panelGroup->getNumChildren()==1,"Missing source panel");
-        auto* sourcePanel=dynamic_cast<TShapeKit*>(panelGroup->getChild(0));
-        require(sourcePanel && sourcePanel->displayShapeKit(),"Missing source display kit");
         auto* copied=dynamic_cast<TSeparatorKit*>(firstPanel->copy(true));
         require(copied,"Copy of separator failed");
         copied->ref(); // command-like lifetime across removal and reinsertion

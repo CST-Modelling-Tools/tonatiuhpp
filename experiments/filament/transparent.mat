@@ -5,13 +5,16 @@ material {
     doubleSided : true,
     culling : none,
     parameters : [
-        { type : float4, name : tint }
+        { type : float4, name : tint },
+        { type : float3, name : ambientTint }
     ]
 }
 fragment {
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
         material.baseColor = float4(materialParams.tint.rgb * materialParams.tint.a, materialParams.tint.a);
+        // Legacy ambient is independent visual fill, not scientific emission.
+        material.emissive = float4(materialParams.ambientTint * materialParams.tint.a, 0.0);
         material.roughness = 0.8;
         material.metallic = 0.0;
     }

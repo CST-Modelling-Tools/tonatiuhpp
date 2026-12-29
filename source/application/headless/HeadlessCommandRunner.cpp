@@ -20,8 +20,6 @@
 #include "benchmark/BenchmarkRunner.h"
 #include "core/CorePluginRegistry.h"
 #include "core/PhotonExportFileService.h"
-#include "core/NativeTraceSignature.h"
-#include "core/NativeRayHistorySignature.h"
 #include "core/RayTraceExecutor.h"
 #include "core/SimulationSession.h"
 #include "core/SurfacePowerFiles.h"
@@ -66,20 +64,6 @@ struct UpdateCheckCompletion
         if (!service->isChecking())
             eventLoop->quit();
     }
-};
-
-struct NativeHitRecorder
-{
-    NativeTraceSignature* signature;
-    void operator()(const RayTracerHit& hit) const
-    { signature->add(hit); }
-};
-
-struct NativeHistoryRecorder
-{
-    NativeRayHistorySignature* signature;
-    void operator()(const RayTracerHistory& ray) const
-    { signature->add(ray); }
 };
 
 // The direct CLI and scripted hosts now share widget-free factory lookup,
@@ -310,25 +294,6 @@ int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
     if (fileResults && !SurfacePowerFiles::validateNewResultDirectory(parsed.surfacePowerOutputDirectory, &errorMessage))
         return printUsageError(errorMessage);
 
-    const QString a0SignatureFile = NativeTraceSignature::outputPathFromEnvironment();
-    const QString historyFile = NativeRayHistorySignature::outputPathFromEnvironment();
-    std::unique_ptr<NativeRayHistorySignature> history;
-    if (!historyFile.isEmpty()) {
-        if (!NativeTraceSignature::validateRayCount(parsed.rays, &errorMessage)) {
-            err << "Ray history diagnostic failed: " << errorMessage << Qt::endl;
-            return 1;
-        }
-        history = std::make_unique<NativeRayHistorySignature>();
-    }
-    std::unique_ptr<NativeTraceSignature> a0Signature;
-    if (!a0SignatureFile.isEmpty()) {
-        if (!NativeTraceSignature::validateRayCount(parsed.rays, &errorMessage)) {
-            err << "A0 diagnostic failed: " << errorMessage << Qt::endl;
-            return 1;
-        }
-        a0Signature = std::make_unique<NativeTraceSignature>();
-    }
-
     TonatiuhCore::initializeCoin();
     auto plugins = std::make_shared<CorePluginRegistry>();
     initializeSceneServices(parsed.sceneFileName, plugins.get());
@@ -388,20 +353,10 @@ int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
     preparationInput.configuration.surfacePowerTargets = parsed.surfacePowerTargets;
     preparationInput.updateTrackers = parsed.updateTrackers;
     preparationInput.progress = progress;
-    if (a0Signature) {
-        preparationInput.hitCallback = NativeHitRecorder{a0Signature.get()};
-    }
-    if (history) {
-        preparationInput.historyCallback = NativeHistoryRecorder{history.get()};
-    }
     if (!session.prepareHeadless(preparationInput, &errorMessage)) {
         err << "Trace failed: " << errorMessage << Qt::endl;
         return 1;
     }
-    NativeTraceSignature::Inputs a0Inputs;
-    if (a0Signature || history)
-        a0Inputs = NativeTraceSignature::inputsForPreparedTrace(
-            parsed.sceneFileName, *session.preparedContext());
     if (fileResults)
         out << "Tracing " << parsed.rays << " rays..." << Qt::endl;
     else
@@ -417,26 +372,6 @@ int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
         err << "Photon export failed to finish writing." << Qt::endl;
         return 1;
     }
-    if (history) {
-        if (session.state() != SimulationSession::State::Completed
-            || !history->write(historyFile, "headless-cli", a0Inputs, &errorMessage)) {
-            err << "Ray history diagnostic failed: " << (errorMessage.isEmpty() ? "Trace cancelled." : errorMessage) << Qt::endl;
-            return 1;
-        }
-        out << "a0_headless_ray_history: " << historyFile << Qt::endl;
-    }
-    if (a0Signature) {
-        if (session.state() != SimulationSession::State::Completed
-            || !a0Signature->write(a0SignatureFile, "headless-cli",
-                                   a0Inputs, &errorMessage)) {
-            err << "A0 diagnostic failed: "
-                << (errorMessage.isEmpty() ? "Trace was cancelled." : errorMessage)
-                << Qt::endl;
-            return 1;
-        }
-        out << "a0_headless_signature: " << a0SignatureFile << Qt::endl;
-    }
-
     if (fileResults) {
         if (session.state() != SimulationSession::State::Completed || result.surfacePower.empty()) {
             err << "Surface power trace did not complete." << Qt::endl;

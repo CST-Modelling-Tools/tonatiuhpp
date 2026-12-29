@@ -8,6 +8,9 @@ if(NOT WIN32)
 endif()
 # Only the opt-in target participates; no install rule.
 set(_repo "${CMAKE_CURRENT_LIST_DIR}/../../..")
+add_dependencies(tonatiuhpp-scene-snapshot tonatiuhpp-cli SunBuie MaterialSpecular)
+if(BUILD_TESTING)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME prototype.native_scene_extraction
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/verify_extraction.py"
     --exe "$<TARGET_FILE:tonatiuhpp-scene-snapshot>"
@@ -22,7 +25,6 @@ set_tests_properties(prototype.native_scene_extraction PROPERTIES
 
 # The representative field uses the official SunBuie and MaterialSpecular
 # plugins. Build those and the existing catalog CLI for the opt-in test.
-add_dependencies(tonatiuhpp-scene-snapshot tonatiuhpp-cli SunBuie MaterialSpecular)
 add_test(NAME prototype.native_heliostat_field_extraction
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/verify_field.py"
     --exe "$<TARGET_FILE:tonatiuhpp-scene-snapshot>"
@@ -32,12 +34,10 @@ add_test(NAME prototype.native_heliostat_field_extraction
 set_tests_properties(prototype.native_heliostat_field_extraction PROPERTIES
   LABELS "experiment;regression" TIMEOUT 600
   WORKING_DIRECTORY "$<TARGET_FILE_DIR:tonatiuhpp-scene-snapshot>")
-
+endif()
 
 # Only this separately enabled, developer-only GUI build publishes snapshots.
 # Keep the normal production configuration and Filament ABI entirely separate.
-option(TONATIUHPP_ENABLE_LIVE_SNAPSHOT "Enable the experimental GUI live snapshot publisher" OFF)
-option(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT "Enable the experimental in-process Filament viewport" OFF)
 if(TONATIUHPP_ENABLE_LIVE_SNAPSHOT OR TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
   target_sources(tonatiuhpp-gui PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/SceneExtraction.cpp"
@@ -55,6 +55,7 @@ if(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
   target_compile_definitions(tonatiuhpp-gui PRIVATE TONATIUHPP_EMBEDDED_FILAMENT)
 endif()
 
+if(BUILD_TESTING)
 add_executable(renderer-live-publication-test
     test_live_publisher.cpp SceneExtraction.cpp SnapshotExport.cpp LiveSnapshotPublisher.cpp)
 target_link_libraries(renderer-live-publication-test PRIVATE TonatiuhSimulation)
@@ -97,4 +98,5 @@ if(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
   set_tests_properties(prototype.native_ray_overlay_extraction PROPERTIES
     LABELS "experiment;regression" TIMEOUT 30
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:renderer-ray-overlay-extraction-test>")
+endif()
 endif()

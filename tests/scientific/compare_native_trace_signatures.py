@@ -16,7 +16,7 @@ def read(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data.get("schema") != "tonatiuhpp.a0.native-hits.v1":
         raise ValueError(f"{path}: unsupported signature schema")
-    if data.get("mode") not in ("native-gui", "headless-cli"):
+    if data.get("mode") not in ("native-gui", "headless-cli", "headless-harness"):
         raise ValueError(f"{path}: invalid mode")
     for name in ("scene_sha256", "hit_sha256"):
         if not re.fullmatch(r"[0-9a-f]{64}", str(data.get(name, ""))):

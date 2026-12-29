@@ -22,10 +22,17 @@ int main()
     world.rayDirection={0,1,0}; failed=false;
     try { (void)world.illumination(); } catch (const std::invalid_argument&) { failed=true; }
     check(failed);
-    const Appearance mirror{{.05f,.05f,.05f,1},LegacyDisplayMaterial{{.65f,.72f,.79f},{.3f,.25f,.2f},{0,0,0},.5f}};
-    const auto c=nativeColor(mirror);
-    check(std::abs(c[0]-.5f)<1e-6 && std::abs(c[1]-.5525f)<1e-6 && c[3]==1);
-    check(nativeColor(terrainAppearance())[0]>.6f);
-    check(nativeColor(Appearance{{.1f,.2f,.3f,.4f}})[3]==.4f);
+    Appearance matte{{1,0,0,1},LegacyDisplayMaterial{{0,0,0},{.3f,.25f,.2f},{0,0,0},.5f}};
+    const auto diffuse=displayMaterial(matte);
+    check(diffuse.diffuse==matte.rgba && diffuse.ambient==std::array<float,3>{0,0,0});
+    matte.legacy->ambient={0,1,0};
+    const auto ambient=displayMaterial(matte);
+    check(ambient.diffuse==diffuse.diffuse && ambient.ambient==std::array<float,3>{0,.22f,0});
+    matte.rgba={0,0,1,.4f};
+    const auto both=displayMaterial(matte);
+    check(both.diffuse==matte.rgba && both.ambient==ambient.ambient);
+    const auto terrain=displayMaterial(terrainAppearance());
+    check(terrain.diffuse==terrainAppearance().rgba && terrain.ambient[0]>0 && terrain.diffuse[3]==1);
+    check(displayMaterial(Appearance{{.1f,.2f,.3f,.4f}}).ambient==std::array<float,3>{});
     std::cout << "PASS: World terrain bounds, flags, grid, Sun direction and legacy display mapping\n";
 }

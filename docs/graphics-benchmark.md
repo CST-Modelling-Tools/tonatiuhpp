@@ -1,5 +1,7 @@
 # Native graphical performance benchmark (M3)
 
+**Current boundary:** optional graphics measurements run against the separate, noninstalled `tonatiuhpp-gui-acceptance` test host, built with `BUILD_TESTING=ON` and `TONATIUHPP_ENABLE_GUI_BENCHMARK=ON`. Internal render-action and construction diagnostics have been removed; old diagnostic commands and recorded results below are historical. The normal application is not instrumented for benchmarks.
+
 The benchmark is intended for engineering comparisons of Coin/SoQt visualization, not scientific acceptance. It is not a new viewer or a new ray tracer. Configure the GUI with `BUILD_TESTING=ON` and `TONATIUHPP_ENABLE_GUI_BENCHMARK=ON`; the latter option defaults to OFF. The instrumentation is preprocessed out of ordinary GUI builds. The scientific kernel, script runtime and CLI are unmodified. Do not enable the benchmark in release packaging.
 
 ## Workload
@@ -15,7 +17,7 @@ Use the repository root and an activated Python virtual environment. For memory 
 ```powershell
 cmake -S source -B build -DBUILD_TESTING=ON -DTONATIUHPP_ENABLE_GUI_BENCHMARK=ON
 cmake --build build --config Release --parallel 1
-python scripts/performance/benchmark_graphics.py --gui build/bin/Release/tonatiuhpp-gui.exe --scene examples/benchmarks/cylinder.tnhpp --counts 100 --frames 8 --output "$HOME/TonatiuhPP-Graphics-Smoke"
+python scripts/performance/benchmark_graphics.py --gui build/bin/Release/tonatiuhpp-gui-acceptance.exe --scene examples/benchmarks/cylinder.tnhpp --counts 100 --frames 8 --output "$HOME/TonatiuhPP-Graphics-Smoke"
 ```
 
 Choose a **new output directory** on each invocation. Once the smoke passes, use `--counts 1000 10000 70000 100000 --frames 60 --repeats 2` and a new output directory. Default process timeout is 1,200 seconds; failed cases preserve their logs and partial reports, and stop the run. The two shadow orders alternate across repeats. A smaller workload can be run before attempting the largest case on memory-constrained machines. A full benchmark is manual, not a CI throughput gate.
@@ -40,7 +42,9 @@ ctest --test-dir build -C Release --output-on-failure
 Keep these baseline archives outside the repository. Later rendering optimizations must preserve authored occurrence identity, picking/editing, visual correctness and scientific results. Repeat the same benchmark configurations before accepting a performance gain.
 
 
-## M3 baseline and M4.1 construction investigation
+## Historical M3 baseline and M4.1 construction investigation
+
+The M4.x notes below document historical profiling builds and results, not current configuration instructions. The internal construction, Qt dispatch and redraw instrumentation and its CMake switch have been removed. The external construction runner supports script-level checkpoints without native timing logs; legacy log parsing remains available for old measurement artifacts.
 
 Maintainer-reported Windows Release graphical baseline at 1103 × 750 pixels: four successful cases per field size (two repeats per shadow setting).
 

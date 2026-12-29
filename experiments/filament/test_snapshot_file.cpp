@@ -55,6 +55,19 @@ int main(int argc,char** argv)
     check(parsed.hints.size()==2 && parsed.hints[0].id==0 &&
           parsed.hints[0].url=="/same" && parsed.hints[0].shapeType=="ShapePlanar");
     check(!visualization::remapSelection(parsed.scene,parsed.hints,parsed.scene,parsed.hints,0));
+    auto ambientEdit=valid;
+    ambientEdit.replace("[0.65,0.72,0.79]","[1,0,0]");
+    auto diffuseEdit=valid;
+    diffuseEdit.replace("[0.2,0.4,0.6,0.75]","[0,1,0,0.75]");
+    const auto ambientRevision=parseSnapshot(ambientEdit);
+    const auto diffuseRevision=parseSnapshot(diffuseEdit);
+    const auto originalDisplay=visualization::displayMaterial(parsed.scene.appearances()[0]);
+    const auto ambientDisplay=visualization::displayMaterial(ambientRevision.scene.appearances()[0]);
+    const auto diffuseDisplay=visualization::displayMaterial(diffuseRevision.scene.appearances()[0]);
+    check(ambientRevision.nonCameraDigest!=parsed.nonCameraDigest &&
+          diffuseRevision.nonCameraDigest!=parsed.nonCameraDigest);
+    check(ambientDisplay.diffuse==originalDisplay.diffuse && ambientDisplay.ambient!=originalDisplay.ambient);
+    check(diffuseDisplay.ambient==originalDisplay.ambient && diffuseDisplay.diffuse!=originalDisplay.diffuse);
     // Exercise the real decoded correspondence metadata and changed ordinal.
     auto before=valid;
     before.replace("\"id\":\"0\",\"url\":\"/same\"","\"id\":\"0\",\"url\":\"/A\"");

@@ -17,11 +17,6 @@ set(MAIN_APP_TARGET "tonatiuhpp-gui")
 
 # Options
 option(TONATIUHPP_BUNDLE_RUNTIME "Bundle Qt/Coin runtime libs on install (Linux/Windows)" ON)
-option(TONATIUHPP_ENABLE_CONSTRUCTION_TIMING "Enable opt-in scene construction diagnostics" OFF)
-if(TONATIUHPP_ENABLE_CONSTRUCTION_TIMING)
-    add_compile_definitions(TONATIUHPP_CONSTRUCTION_TIMING=1)
-endif()
-option(TONATIUHPP_ENABLE_PHASE_TIMING "Enable diagnostic phase timings on stderr (profiling builds only)" OFF)
 set(TONATIUHPP_TEST_EXECUTABLE "" CACHE FILEPATH "Optional executable for installed-runtime headless CTest smoke tests; default is the build-tree target")
 
 include(CTest)
@@ -168,7 +163,9 @@ endforeach()
 find_package(Coin  REQUIRED CONFIG)
 find_package(SoQt  REQUIRED CONFIG)
 find_package(Qt6   REQUIRED COMPONENTS Core Gui Widgets PrintSupport Qml Concurrent DBus Network)
-if(BUILD_TESTING)
+option(TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE "Register separate native GUI acceptance tests" OFF)
+option(TONATIUHPP_ENABLE_GUI_BENCHMARK "Build the independent GUI benchmark host" OFF)
+if(BUILD_TESTING AND (TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE OR TONATIUHPP_ENABLE_GUI_BENCHMARK))
   find_package(Qt6 REQUIRED COMPONENTS Test)
 endif()
 
@@ -519,6 +516,15 @@ foreach(_checked_plugin IN ITEMS
   tonatiuhpp_assert_one_kernel_link_closure(${_checked_plugin})
 endforeach()
 
+# Renderer features are independent of whether tests are compiled.
+option(TONATIUHPP_ENABLE_RENDERER_EXTRACTION "Build the read-only scene snapshot exporter" OFF)
+option(TONATIUHPP_ENABLE_LIVE_SNAPSHOT "Enable the experimental GUI live snapshot publisher" OFF)
+option(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT "Enable the experimental in-process Filament viewport" OFF)
+if(TONATIUHPP_ENABLE_RENDERER_EXTRACTION OR TONATIUHPP_ENABLE_LIVE_SNAPSHOT OR TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
+  add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../experiments/renderer/native"
+                   "${CMAKE_BINARY_DIR}/renderer-native")
+endif()
+
 if(BUILD_TESTING)
   add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../tests" "${CMAKE_BINARY_DIR}/tests")
 endif()
@@ -530,12 +536,18 @@ endif()
 # builds that previously skipped an executable's POST_BUILD copy hook.
 if(WIN32)
   set(_tonatiuhpp_p1_executables tonatiuhpp-gui tonatiuhpp-cli)
+  if(TARGET tonatiuhpp-scene-snapshot)
+    list(APPEND _tonatiuhpp_p1_executables tonatiuhpp-scene-snapshot)
+  endif()
   if(BUILD_TESTING)
     list(APPEND _tonatiuhpp_p1_executables
       tonatiuhpp_scientific_equivalence_tests
       tonatiuhpp_math_tests tonatiuhpp_math_box2d_tests
       tonatiuhpp_standard_random_tests tonatiuhpp_update_service_tests
-      tonatiuhpp_desktop_file_open_tests)
+      tonatiuhpp_desktop_file_open_tests tonatiuhpp_trace_harness)
+    if(TARGET tonatiuhpp-gui-acceptance)
+      list(APPEND _tonatiuhpp_p1_executables tonatiuhpp-gui-acceptance)
+    endif()
   endif()
 
   set(_tonatiuhpp_p1_runtime_dll_expressions)
@@ -829,11 +841,6 @@ if(WIN32)
          FILES \${_gui_qt_deps}
        )"
     )
-  endif()
-
-  # Native acceptance uses Qt Test only in testing-enabled builds.
-  if(BUILD_TESTING AND TONATIUHPP_BUNDLE_RUNTIME)
-    install(FILES "$<TARGET_FILE:Qt6::Test>" DESTINATION "${CMAKE_INSTALL_BINDIR}")
   endif()
 
   # Export a small PATH helper for local debugging

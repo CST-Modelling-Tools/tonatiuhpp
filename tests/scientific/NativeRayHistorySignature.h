@@ -5,7 +5,7 @@
 
 #include <QString>
 
-#include "core/NativeTraceSignature.h"
+#include "NativeTraceSignature.h"
 #include "kernel/run/RayTracer.h"
 
 // Opt-in A0 diagnostic: collects complete ordered propagation histories for

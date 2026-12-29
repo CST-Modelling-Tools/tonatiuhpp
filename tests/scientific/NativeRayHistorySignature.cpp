@@ -82,7 +82,8 @@ bool NativeRayHistorySignature::write(const QString& fileName, const QString& mo
         return false;
     if (fileName.isEmpty() || inputs.sceneFile.isEmpty())
         return fail(errorMessage, "The history output and original scene paths are required.");
-    if (mode != QStringLiteral("native-gui") && mode != QStringLiteral("headless-cli"))
+    if (mode != QStringLiteral("native-gui") && mode != QStringLiteral("headless-cli") &&
+        mode != QStringLiteral("headless-harness"))
         return fail(errorMessage, "Unsupported native ray-history capture mode.");
 
     QFile sceneFile(inputs.sceneFile);

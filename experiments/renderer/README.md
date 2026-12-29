@@ -195,12 +195,11 @@ World placement is rebased around the bounds for GPU conversion only;
 canonical CPU geometry remains in double precision. Camera orbit opens
 around those bounds. CPU picking uses the nearest rendered triangle,
 ignores zero-opacity surfaces and respects nonselectable occlusion.
-Selected occurrence ID and URL are displayed; the original appearance
-is restored when deselected. Coin material appearance is approximated
-with diffuse RGBA and a fixed lit material, not exact Coin lighting or
-physical reflectance. Alpha blending is supported as a display effect;
-translucent surfaces do not cast visual shadows in this prototype, and
-selection uses an opaque highlight. Sorting of overlapping transparent
+Selected occurrence ID and URL are displayed. The original implementation
+used an opaque highlight; M3.5 replaces it with a non-destructive outline.
+Coin material appearance is approximate, not exact Coin lighting or physical
+reflectance. Alpha blending is supported as a display effect; translucent
+surfaces do not cast visual shadows in this prototype. Sorting of overlapping transparent
 surfaces is not certified. The initial implementation had no ground and fixed light direction;
 the World correction below supersedes these limitations. No tracker state or scientific
 data can be modified. This is not a full scene renderer (file-backed terrain,
@@ -243,12 +242,12 @@ with a plane. Grid sizes are bounded to avoid excessive allocations.
 
 The original snapshot recorded only diffuse color: e.g. H030 has diffuse
 (0.05,0.05,0.05), ambient (0.65,0.72,0.79). Export ambient, specular,
-emissive and shininess alongside the unmodified RGBA. The native PBR viewer
-uses a deliberately approximate 75% ambient + 25% diffuse base color,
+emissive and shininess alongside the unmodified RGBA. The original M3.3.2 PBR viewer
+used a deliberately approximate 75% ambient + 25% diffuse base color,
 retaining alpha. This adapts the legacy Coin appearance without pretending
 to reproduce its separate ambient/specular lighting model, or any optical
 material. Specular/emissive/shininess are preserved but not yet used by
-the shader. The synthetic field continues to use its original tint.
+the original shader. M3.5 supersedes the weighted colour mapping below. The synthetic field continues to use its original tint.
 Translucent display materials still do not cast shadows. Visual shadow maps
 are not scientific shading/blocking results.
 
@@ -436,8 +435,8 @@ that scientific regression tests and source document hashes remain intact.
 
 ### M3.3.4.1: optional embedded viewport
 
-Build with `BUILD_TESTING=ON`, `TONATIUHPP_ENABLE_RENDERER_EXTRACTION=ON` and
-`TONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON`. Separately build the Filament
+Build with `TONATIUHPP_ENABLE_RENDERER_EXTRACTION=ON` and
+`TONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON`. Set `BUILD_TESTING=ON` only if building independent tests. Separately build the Filament
 prototype with `TONATIUHPP_FILAMENT_EMBEDDED_MODULE=ON`. Set the absolute
 path to the resulting bridge library in `TONATIUHPP_FILAMENT_BRIDGE` and
 optionally set `TONATIUHPP_FILAMENT_BACKEND` (`auto`, `vulkan`, `opengl`,
@@ -569,3 +568,40 @@ heliostat-field project on Vulkan and OpenGL:
   shape, and opening another project; no stale picks or unexpected fallback.
 - verify saved camera and ordinary scene editing, and unchanged scientific
   regression. Check unsupported scenes restore Coin with a diagnostic.
+
+### M3.5: revision lifetime and compatibility
+
+The v4 in-process bridge owns a snapshot until replacement succeeds.
+`SceneRevision.h` defines the conservative reuse contract: exact shared mesh
+values and occurrence/resource slots, unchanged visibility/shadow/finish
+classes, terrain and visual illumination. Compatible transforms and tint
+updates reuse GPU geometry and material instances. A bounded display-origin
+shift prevents distant revisions from losing local float precision. Other
+revisions retire scene-owned resources while preserving the native rendering
+context. A failure closes the renderer session and the host retains Coin.
+The entire canonical presentation is still captured and transferred per
+non-camera revision; no mutation or physics changes occur in the scientific
+kernel. M3.5's native instancing/performance and cross-platform evidence is
+pending.
+
+### M3.5 material editing and non-destructive selection
+
+The native display adapter uses independent diffuse RGBA and ambient RGB
+parameters for initial construction and compatible revisions. Matte diffuse
+passes through unchanged; mirror diffuse is mapped to a metallic base in
+[0.65, 1] per channel, preserving an illustrative reflection floor. Legacy
+ambient is a bounded visual fill (0.22 times authored RGB) implemented using
+the shader's exposure-independent emissive channel, not physical emission.
+Transparency is retained; the transparent shader attenuates the fill with
+opacity. Specular, emissive and shininess remain metadata, not fully
+reproduced legacy lighting controls. This is not a match to Coin's exact
+lighting equation or measured solar reflectance; no changes to optical
+parameters, scientific output, saved files or extraction schema.
+
+Native selection renders yellow, depth-tested padded local bounding-box
+edges from a single shared unit-box mesh and a reusable entity pool.
+Material, mesh and combined modes preserve their own materials, and
+selection contributes neither shadows nor pickable/scientific geometry.
+The box follows canonical occurrence transforms and is refreshed across
+revisions; deselection hides the outline. Invisible geometry does not acquire an opaque highlight. Shader packages must be rebuilt from
+the same pinned SDK. Native visual and performance validation remain open.

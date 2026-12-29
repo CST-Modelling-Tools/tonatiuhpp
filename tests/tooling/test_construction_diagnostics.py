@@ -44,6 +44,10 @@ class ConstructionDiagnosticsTests(unittest.TestCase):
             self.assertAlmostEqual(row["detached_s"], .021)
             self.assertAlmostEqual(row["insert_s"], .009)
             self.assertAlmostEqual(row["print_s"], .044)
+            original_stderr = (folder / "stderr.txt").read_text()
+            (folder / "stderr.txt").write_text("")
+            self.assertEqual(diag.collect(folder, 5000, "gui"), row)
+            (folder / "stderr.txt").write_text(original_stderr)
             with self.assertRaisesRegex(ValueError, "Missing Coin sensor diagnostics"):
                 diag.collect(folder, 5000, "gui", require_coin_timing=True)
             with (folder / "stderr.txt").open("a") as stream:

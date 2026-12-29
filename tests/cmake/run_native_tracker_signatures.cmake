@@ -15,7 +15,7 @@ set(_signature_fields
 )
 set(_identity_fields scene_sha256 rays seed grid_width grid_height irradiance_bits)
 
-# Separate native CLI launches exercise plugin loading, scene loading, tracker
+# Separate native harness launches exercise plugin loading, scene loading, tracker
 # lifecycle, fixed chunk seeding, actual hit callback and JSON persistence.
 foreach(_run IN ITEMS tracked_one tracked_two legacy_one legacy_two)
   set(_output "${OUTPUT_DIR}/${_run}.json")
@@ -50,11 +50,11 @@ foreach(_run IN ITEMS tracked_one tracked_two legacy_one legacy_two)
       OR (NOT _tracked AND NOT _tracker_update_at EQUAL -1))
     message(STATUS "${_run} stdout:\n${_stdout}")
     message(STATUS "${_run} stderr:\n${_stderr}")
-    message(FATAL_ERROR "Native tracker CLI run ${_run} failed or did not honor the tracker flag (exit ${_exit_code}).")
+    message(FATAL_ERROR "Native tracker harness run ${_run} failed or did not honor the tracker flag (exit ${_exit_code}).")
   endif()
 
   if(NOT EXISTS "${_output}")
-    message(FATAL_ERROR "Native tracker CLI run ${_run} produced no signature: ${_output}")
+    message(FATAL_ERROR "Native tracker harness run ${_run} produced no signature: ${_output}")
   endif()
   file(READ "${_output}" _json)
   foreach(_field IN LISTS _signature_fields)
@@ -66,20 +66,20 @@ foreach(_run IN ITEMS tracked_one tracked_two legacy_one legacy_two)
   endforeach()
 
   if(NOT "${_sig_${_run}_schema}" STREQUAL "tonatiuhpp.a0.native-hits.v1"
-      OR NOT "${_sig_${_run}_mode}" STREQUAL "headless-cli"
+      OR NOT "${_sig_${_run}_mode}" STREQUAL "headless-harness"
       OR NOT "${_sig_${_run}_rays}" STREQUAL "20001"
       OR NOT "${_sig_${_run}_seed}" STREQUAL "123456789"
       OR NOT "${_sig_${_run}_grid_width}" STREQUAL "200"
       OR NOT "${_sig_${_run}_grid_height}" STREQUAL "200"
       OR NOT "${_sig_${_run}_hit_count}" MATCHES "^[1-9][0-9]*$")
-    message(FATAL_ERROR "Native tracker CLI run ${_run} has unexpected trace identity or no hits.")
+    message(FATAL_ERROR "Native tracker harness run ${_run} has unexpected trace identity or no hits.")
   endif()
 
   foreach(_digest IN ITEMS scene_sha256 hit_sha256)
     string(LENGTH "${_sig_${_run}_${_digest}}" _digest_length)
     if(NOT _digest_length EQUAL 64 OR
         NOT "${_sig_${_run}_${_digest}}" MATCHES "^[0-9a-f]+$")
-      message(FATAL_ERROR "Native tracker CLI run ${_run}: invalid ${_digest}.")
+      message(FATAL_ERROR "Native tracker harness run ${_run}: invalid ${_digest}.")
     endif()
   endforeach()
 endforeach()
@@ -89,7 +89,7 @@ endforeach()
 foreach(_mode IN ITEMS tracked legacy)
   foreach(_field IN LISTS _signature_fields)
     if(NOT "${_sig_${_mode}_one_${_field}}" STREQUAL "${_sig_${_mode}_two_${_field}}")
-      message(FATAL_ERROR "Native CLI ${_mode} is not cross-process repeatable: ${_field} differs.")
+      message(FATAL_ERROR "Native scientific harness ${_mode} is not cross-process repeatable: ${_field} differs.")
     endif()
   endforeach()
 endforeach()
@@ -106,6 +106,6 @@ if("${_sig_tracked_one_hit_sha256}" STREQUAL "${_sig_legacy_one_hit_sha256}")
   message(FATAL_ERROR "Native tracked and legacy paths have identical exact-hit digests: tracker update did not change optics.")
 endif()
 
-message(STATUS "Native tracked and legacy CLI runs are independently repeatable (20001 rays; 123456789 seed).")
+message(STATUS "Native tracked and legacy harness runs are independently repeatable (20001 rays; 123456789 seed).")
 message(STATUS "Tracked digest: ${_sig_tracked_one_hit_sha256}")
 message(STATUS "Legacy digest:  ${_sig_legacy_one_hit_sha256} (scientifically different, as expected)")

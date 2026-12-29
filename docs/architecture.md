@@ -1,11 +1,8 @@
 # Current Tonatiuh++ architecture
 
-## Optional graphical performance baseline (v0.1.8.31)
+## Production and assessment boundary (v0.1.8.33 candidate)
 
-The test-only native GUI driver can be extended at configure time with `TONATIUHPP_ENABLE_GUI_BENCHMARK=ON` (default OFF, requires `BUILD_TESTING=ON`). It measures a deterministic field through the ordinary authored scene, scene tree and actual SoQt viewer; it changes shadow activation only in its disposable benchmark process. Timing and fixture support are excluded from ordinary GUI binaries by preprocessing and never enter the scientific kernel or ray loops. See [graphics benchmark](graphics-benchmark.md) for scope and interpretation.
-
-
-Construction diagnostics add a separate OFF-by-default CMake option, `TONATIUHPP_ENABLE_CONSTRUCTION_TIMING`, spanning shared script/scene services, kernel geometry callbacks and GUI model insertion. Native timers are excluded at preprocessing when OFF; the profiling runner alone enables collection in its isolated subprocesses. No change to scientific scene ownership or rendering logic is intended.
+The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.
 
 ## Purpose and entry points
 
@@ -21,10 +18,6 @@ Both reuse the same physical scientific kernel, compiled services, and official 
 ### Desktop document entry points (v0.1.8.32 candidate)
 
 Desktop integration is presentation and installer functionality only. Windows file association and capability registration use individual reversible IFW GlobalConfig operations rather than RegisterFileType, which loses custom ProgIDs during persisted undo in IFW 4.7. Existing ProgIDs, registry scope, and UserChoice are preserved; association change notifications are best-effort. The GUI classifies project and script suffixes case-insensitively. Linux IFW uses a reversible per-user XDG registration helper and stable MIME names; each installation has a distinct desktop entry and MIME definition keyed by installation path. macOS declares document types and icon resources in the app bundle, and queues local QFileOpenEvents. Startup can reuse the first window; subsequent native desktop events launch independent GUI processes using the same positional-file path as Windows/Linux, so an active simulation or script cannot have its scene silently replaced by Finder. Explicit legacy GUI script execution with `-i` and true-headless CLI entry points retain their previous semantics. No scientific kernel or ray-tracing path changes. See [desktop integration](desktop-integration.md).
-
-### Diagnostic phase timing
-
-`TONATIUHPP_ENABLE_PHASE_TIMING` is a CMake option, OFF by default. In a separate profiling build, the shared application services use a monotonic steady clock at phase boundaries and report integer nanoseconds to stderr. The worker interval starts immediately before the first task submission and ends once, in the last worker or partial-start cleanup, before the future is finished; reduction is measured only after the join. This avoids conflating the worker interval with a late GUI wait. The option propagates from `TonatiuhSimulation` to consumers of the shared inline helpers; OFF builds contain neither timing state nor diagnostic clock calls. No scientific kernel, per-ray/per-chunk path, scheduling policy, random stream, result schema or existing elapsed-time definition is replaced. See [profiling usage and scope](headless-benchmark.md#optional-phase-timing).
 
 ## Build targets and dependencies
 

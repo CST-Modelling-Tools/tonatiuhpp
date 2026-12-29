@@ -1,5 +1,9 @@
 # Tonatiuh++ testing architecture
 
+## Current production/test boundary (v0.1.8.33 candidate)
+
+Build with `BUILD_TESTING=ON` for independent tests; `TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=ON` enables the separate, noninstalled GUI acceptance host. The production GUI and CLI no longer contain hidden test drivers or signature export switches. Exact traces and ray histories use the bounded scientific harness linked against the shared scientific services. Actual CLI process repeatability uses public trace completion and exact canonical photon-export records and power. Installed GUI acceptance now checks actual relocated startup/liveness externally; dialog-level acceptance runs against the separate build-tree host compiled from the same GUI sources. Photon append rollback is tested independently and with real file failures; the old synthetic fault environment switches have been removed. Renderer features are not conditional on BUILD_TESTING. Earlier milestone-specific instrumentation commands and evidence below are historical, not instructions for enabling removed hooks. Native candidate validation is pending.
+
 ## v0.1.8.32 release candidate
 
 Versioned normal Windows Release passed 229/229 CTests (144.88 s, four concurrent tests), 83 Python tooling tests and 68 subtests (six expected skips, 59.86 s), eight registration mocks and zero production lambda findings across 459 production C/C++ files. All optional instrumentation OFF. Fresh 500M exact previous-release equivalence and independent audit passed. Paired performance was inconclusive; the maintainer explicitly accepted the residual risk on 2026-12-24. Final candidate CI and package acceptance remain pending. The M5 forced-cache trial was reverted; no new tests or rendering behavior from that trial remain. Expected inventory remains 229 Windows / 228 Linux and macOS with native GUI. See [acceptance record](release-acceptance-v0.1.8.32.md).

@@ -16,12 +16,15 @@ enum class Projection { Perspective, Orthographic };
 enum class DrawMode { Material, Mesh, Both };
 enum class FrameResult { Submitted, Deferred };
 enum class SessionState { Fresh, Ready, Failed, Closed };
+enum class RevisionKind { Incremental, Rebuilt };
+struct TerrainGeometry;
 
 struct RenderOptions {
     GraphicsApi api = GraphicsApi::Auto;
     Antialiasing aa = Antialiasing::None;
     bool shadows = true, stable = true;
     int mapSize = 2048, cascades = 4;
+    bool automaticInstancing = false;
 };
 struct Viewport { std::uint32_t width, height; };
 struct CameraState {
@@ -131,6 +134,10 @@ public:
     // The host supplies platform integration when constructing the adapter.
     // The snapshot is borrowed, read-only and must outlive the session.
     virtual void initialize(const SceneSnapshot&,const RenderOptions&,const Illumination&)=0;
+    virtual RevisionKind replaceScene(const SceneSnapshot&,const Illumination&,Vec3,
+                                     const TerrainGeometry&,double) {
+        throw std::logic_error("Scene replacement unsupported");
+    }
     virtual Capabilities capabilities() const=0;
     virtual BackendReport report() const=0;
     virtual FrameResult submit(const CameraState&,Viewport)=0;
@@ -180,6 +187,20 @@ public:
                 throw std::runtime_error("Renderer does not satisfy requested capabilities");
             scene_=&scene;
             state_=SessionState::Ready;
+        } catch (...) { fail(); throw; }
+    }
+    // The host retains both snapshots until replacement succeeds.
+    RevisionKind replaceScene(const SceneSnapshot& scene,const Illumination& light,
+                              Vec3 origin,const TerrainGeometry& terrain,double maxOriginShift)
+    {
+        ready();
+        validateIllumination(light);
+        if (!finite(origin) || !std::isfinite(maxOriginShift) || maxOriginShift<=0)
+            throw std::invalid_argument("Invalid replacement origin");
+        try {
+            const auto result=backend_->replaceScene(scene,light,origin,terrain,maxOriginShift);
+            scene_=&scene;
+            return result;
         } catch (...) { fail(); throw; }
     }
     Capabilities capabilities() const { ready(); return capabilities_; }

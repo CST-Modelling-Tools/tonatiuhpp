@@ -14,6 +14,21 @@ int main() {
         check(rejected,"invalid style rejected");
         const Mesh mesh{{{-2,-2,0},{2,-2,0},{2,2,0},{-2,2,0}},{0,1,2,0,2,3}};
         check(meshEdges(mesh)==std::vector<uint32_t>{0,1,0,2,0,3,1,2,2,3},"unique triangle edges");
+        Bounds plane; plane.add({-2,-3,0}); plane.add({4,5,0});
+        const Affine placement{{0,2,0},{-3,0,0},{0,0,1},{10,20,30}};
+        const auto box=selectionBoxPose(plane,placement);
+        check(near(box.origin,placement.point(plane.center())),"outline follows local bounds center");
+        check(std::sqrt(dot(box.z,box.z))>0 && std::sqrt(dot(box.x,box.x))>6 &&
+              std::sqrt(dot(box.y,box.y))>12,"outline padded beyond planar extent");
+        std::set<std::pair<uint32_t,uint32_t>> boxEdges;
+        for (std::size_t k=0;k<selectionEdges.size();k+=2) {
+            const auto a=selectionEdges[k],b=selectionEdges[k+1];
+            check(a<selectionCorners.size() && b<selectionCorners.size(),"outline index range");
+            const auto delta=selectionCorners[a]-selectionCorners[b];
+            check(dot(delta,delta)==4 && boxEdges.emplace(std::min(a,b),std::max(a,b)).second,
+                  "outline edges unique and non-diagonal");
+        }
+        check(boxEdges.size()==12,"outline has twelve edges");
         SceneSnapshot scene({mesh},{{{1,1,1,1}}},{{0,0,0,{},true,true,true}});
         SnapshotView view(scene);
         const auto hit=view.hit({{0,0,10},{0,0,-1}});

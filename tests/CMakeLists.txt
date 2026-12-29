@@ -120,19 +120,11 @@ set_tests_properties(desktop.file_open_requests PROPERTIES
 # Real Qt/SoQt/OpenGL GUI workflows require an actual display. Keep the
 # accepted 180/179 default build-tree CTest inventory stable until each runner
 # has demonstrated native graphics support.
-option(TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE
-  "Register real display-backed GUI scientific acceptance tests" OFF)
 option(TONATIUHPP_GUI_ACCEPTANCE_USE_XVFB
   "Launch opt-in native GUI acceptance inside Linux xvfb-run (requires GLX)" OFF)
+if(TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE OR TONATIUHPP_ENABLE_GUI_BENCHMARK)
+  add_subdirectory(integration/gui)
+endif()
 if(TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE)
   include("${TONATIUHPP_TESTS_ROOT}/integration/gui/CTest.cmake")
-endif()
-
-# Opt-in M3.3.1 extraction experiment. No production binary or installer
-# links this target; the normal CTest inventory remains unchanged.
-option(TONATIUHPP_ENABLE_RENDERER_EXTRACTION
-  "Build the experimental read-only scene snapshot exporter and tests" OFF)
-if(TONATIUHPP_ENABLE_RENDERER_EXTRACTION)
-  add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../experiments/renderer/native"
-                   "${CMAKE_CURRENT_BINARY_DIR}/renderer-native")
 endif()

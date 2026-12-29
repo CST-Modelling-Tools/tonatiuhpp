@@ -581,3 +581,46 @@ navigation, wire topology, screen-space indicator placement and empty
 scene bounds. See the [native validation checklist](../renderer/README.md#m34-native-viewport-functional-parity-candidate).
 Windows CTest discovers Qt from its configured imported target. Manual
 GUI launch still uses the application's build-local runtime PATH helper.
+
+### M3.5: persistent scene revisions (ABI v4)
+
+Rebuild both the embedded GUI and bridge; the required entry point is now
+`tpp_filament_bridge_v4`. Existing material packages remain SDK matched.
+The native engine, swapchain, renderer, view and camera survive scene updates.
+Compatible changes update existing transforms and tint parameters; other
+changes rebuild scene resources without recreating the rendering context.
+The host republishes selection, ray overlays and display mode using the new
+revision's occurrence table. Renderer failures fall back to Coin.
+
+Set `TONATIUHPP_FILAMENT_AUTOMATIC_INSTANCING=1` before starting the GUI to
+evaluate SDK automatic instancing of compatible geometry/material instances.
+Unset it (or use 0) for the control. This is distinct from explicit synthetic
+field instancing and is not yet a demonstrated native hardware speedup.
+The console reports the effective engine setting and each scene revision
+(`initial`, `incremental`, `scene-rebuild`), and its surface count. Internal profiling timers have been removed; measure performance externally.
+Use identical saved fields, backend, viewport, shadow and camera settings,
+and repeat the same scripted or manual edit sequence for both settings.
+Camera-only actions must not create scene revisions. Test structural edits,
+selection, mirrors, shadows, overlays, mesh modes and switching back to Coin.
+Native SDK and scientific regression validation are required before acceptance.
+
+### M3.5 colour editing and selection correction
+
+Rebuild the three changed material packages (heliostat, transparent, mirror)
+with the pinned SDK via the normal CMake build; the GUI/bridge ABI remains
+v4. Matte surface diffuse controls the PBR base colour directly and ambient
+controls a separate bounded visual fill. Mirrors retain the reflection
+environment and independent diffuse tint and ambient fill. Selection uses
+yellow depth-tested local bounding-box outlines without replacing any
+surface's material; the synthetic benchmark retains its original selection
+behaviour. See the [presentation contract](../renderer/README.md) for the
+display-only approximation and resource lifetime.
+
+Use the native world-shadow fixture for independent ambient/diffuse edits
+while selected and deselected. Verify each compatible edit logs
+`incremental`, visibility/alpha class edits log `scene-rebuild`, and the
+outline follows translation, rotation, scaling, undo/redo and multiple
+selections in material, mesh and combined modes. Check opaque mirrors,
+transparent objects and the actual field with Vulkan and OpenGL before
+measuring performance. No exact Coin colorimetry or scientific shadow-map
+equivalence is asserted.

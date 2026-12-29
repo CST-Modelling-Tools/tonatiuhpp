@@ -133,12 +133,12 @@ void Controller::toggle(bool enabled)
         } else {
             require(library_.fileName()==file.absoluteFilePath(),"Restart to change the loaded bridge library");
         }
-        const auto entry=reinterpret_cast<TppFilamentBridgeEntryV2>(library_.resolve("tpp_filament_bridge_v3"));
+        const auto entry=reinterpret_cast<TppFilamentBridgeEntryV4>(library_.resolve("tpp_filament_bridge_v4"));
         require(entry!=nullptr,"Missing bridge ABI entry point");
         api_=entry();
         require(api_ && api_->version==TPP_FILAMENT_BRIDGE_VERSION &&
-                api_->struct_size==sizeof(TppFilamentBridgeV3) &&
-                api_->create && api_->destroy && api_->render && api_->select && api_->overlay && api_->style && api_->resolved_api,
+                api_->struct_size==sizeof(TppFilamentBridgeV4) &&
+                api_->create && api_->destroy && api_->render && api_->select && api_->overlay && api_->style && api_->resolved_api && api_->replace_scene,
                 "Incompatible Filament bridge ABI");
         materialPath_=file.absolutePath().toUtf8();
         require(host_->layout() && host_->layout()->count()==1,"Unexpected Coin viewport layout");
@@ -272,15 +272,29 @@ void Controller::refreshScene()
     // Only the validated presentation is sent through the C ABI, in memory.
     // Camera-only updates never execute this upload path.
     if (!session_ || !snapshot_ || snapshot_->nonCameraDigest!=next->nonCameraDigest) {
-        releaseSurface();
         char error[1024]{};
-        session_=api_->create(reinterpret_cast<void*>(window_->winId()),materialPath_.constData(),
-                              bytes.constData(),uint64_t(bytes.size()),requestedApi_,error,sizeof(error));
-        if (!session_) throw std::runtime_error(error[0] ? error : "Bridge initialization failed");
-        resolvedApi_=api_->resolved_api(session_);
-        if (resolvedApi_==TPP_API_AUTO || (requestedApi_!=TPP_API_AUTO && resolvedApi_!=requestedApi_))
-            throw std::runtime_error("Bridge selected an unexpected backend");
-        qInfo() << "Embedded Filament:" << backendName() << "authored surfaces:" << qulonglong(next->authoredCount);
+        const char* revision="initial";
+        if (!session_) {
+            session_=api_->create(reinterpret_cast<void*>(window_->winId()),materialPath_.constData(),
+                                  bytes.constData(),uint64_t(bytes.size()),requestedApi_,error,sizeof(error));
+            if (!session_) throw std::runtime_error(error[0] ? error : "Bridge initialization failed");
+            resolvedApi_=api_->resolved_api(session_);
+            if (resolvedApi_==TPP_API_AUTO || (requestedApi_!=TPP_API_AUTO && resolvedApi_!=requestedApi_))
+                throw std::runtime_error("Bridge selected an unexpected backend");
+        } else {
+            const auto result=api_->replace_scene(session_,bytes.constData(),uint64_t(bytes.size()),error,sizeof(error));
+            if (result!=TPP_REVISION_INCREMENTAL && result!=TPP_REVISION_REBUILT)
+                throw std::runtime_error(error[0] ? error : "Bridge replacement failed");
+            revision=result==TPP_REVISION_INCREMENTAL ? "incremental" : "scene-rebuild";
+        }
+        // IDs are revision-local; republish native selection, style and
+        // overlay. No old mapping may be used for a newly submitted frame.
+        highlighted_.clear();
+        overlayDirty_=true;
+        overlayBounds_.reset();
+        lastMode_=99;
+        qInfo().noquote() << "Embedded Filament revision:" << revision << backendName()
+                         << "surfaces:" << qulonglong(next->authoredCount);
     }
     presentation_.reset();
     snapshot_=std::move(next);

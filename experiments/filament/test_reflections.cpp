@@ -41,7 +41,17 @@ int main()
     Appearance a{{.05f,.05f,.05f,1},LegacyDisplayMaterial{{.65f,.72f,.79f},{.3f,.25f,.2f},{0,0,0},.5f},
         DisplayFinish::Mirror};
     check(reflectiveFinish(a) && !reflectiveFinish(a,false));
-    check(mirrorColor(a)[0]>.89f && mirrorColor(a)[0]<1 && mirrorColor(a)[3]==1);
+    const auto silver=displayMaterial(a);
+    check(silver.diffuse[0]>.65f && silver.diffuse[0]<1 &&
+          silver.diffuse[0]==silver.diffuse[1] && silver.diffuse[3]==1);
+    a.legacy->ambient={1,0,0};
+    const auto coloredAmbient=displayMaterial(a);
+    check(coloredAmbient.diffuse==silver.diffuse && coloredAmbient.ambient!=silver.ambient);
+    a.rgba={0,1,0,1};
+    const auto coloredDiffuse=displayMaterial(a);
+    check(coloredDiffuse.diffuse[1]==1 && coloredDiffuse.diffuse[0]==.65f &&
+          coloredDiffuse.ambient==coloredAmbient.ambient);
+    check(displayMaterial(a,false).diffuse==a.rgba);
     check(!reflectiveFinish(terrainAppearance()));
     a.rgba[3]=0.5f;
     check(!reflectiveFinish(a));

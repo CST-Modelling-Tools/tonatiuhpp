@@ -23,6 +23,7 @@
 #include "core/CorePluginRegistry.h"
 #include "core/GuiTraceCompletion.h"
 #include "core/PhotonExportFileService.h"
+#include "plugins/photons/PhotonsFile/PhotonDataAppend.h"
 #include "core/GuiTraceRunInputs.h"
 #include "run/FluxAnalysisTsvWriter.h"
 #include "core/FluxGridComputation.h"
@@ -1638,137 +1639,73 @@ TEST(ScientificPhotonsFileMetadataFailure, SuccessfulMetadataFinalizationStaysHe
     EXPECT_TRUE(file.readAll().contains("START PARAMETERS"));
 }
 
-// Phase 3B2B2B Slice C: deterministic data-file failure injection, exercised
-// through the real production File plugin, not a replacement serializer.
+// The production transactional append algorithm is tested against an
+// independent file double. The production plugin contains no fault switches.
 namespace {
-struct PhotonFileDataFaultScope
+struct FailingOutputDevice
 {
-    QByteArray old = qgetenv("TONATIUHPP_TEST_PHOTON_FILE_DATA_FAULT");
-    bool existed = qEnvironmentVariableIsSet("TONATIUHPP_TEST_PHOTON_FILE_DATA_FAULT");
-    explicit PhotonFileDataFaultScope(const char* mode)
+    QByteArray data;
+    bool failWrite = false;
+    bool failFlush = false;
+    qint64 cursor = 0;
+    int flushCalls = 0;
+    qint64 pos() const { return cursor; }
+    qint64 write(const QByteArray& block)
     {
-        qputenv("TONATIUHPP_TEST_PHOTON_FILE_DATA_FAULT", QByteArray(mode));
+        const qsizetype count = failWrite ? block.size() / 2 : block.size();
+        data.append(block.first(count));
+        cursor += count;
+        return count;
     }
-    ~PhotonFileDataFaultScope()
-    {
-        if (existed) qputenv("TONATIUHPP_TEST_PHOTON_FILE_DATA_FAULT", old);
-        else qunsetenv("TONATIUHPP_TEST_PHOTON_FILE_DATA_FAULT");
-    }
+    bool flush() { ++flushCalls; return !failFlush; }
+    bool resize(qint64 size) { data.resize(size); return true; }
+    bool seek(qint64 position) { cursor = position; return true; }
+    QString errorString() const { return QStringLiteral("independent test device failure"); }
 };
+void verifyAppendRollback(const QByteArray& initial, bool failWrite)
+{
+    FailingOutputDevice device;
+    device.data = initial;
+    device.cursor = initial.size();
+    device.failWrite = failWrite;
+    device.failFlush = !failWrite;
+    EXPECT_FALSE(photon_data::append(device, QByteArray("123456"), QStringLiteral("fixture")));
+    EXPECT_EQ(device.data, initial);
+    EXPECT_EQ(device.cursor, initial.size());
+    EXPECT_EQ(device.flushCalls, failWrite ? 0 : 1);
+}
+}
+TEST(ScientificPhotonDataAppend, PartialWriteRollsBackEmptyFile)
+{ verifyAppendRollback({}, true); }
+TEST(ScientificPhotonDataAppend, FailedFlushRollsBackEmptyFile)
+{ verifyAppendRollback({}, false); }
+TEST(ScientificPhotonDataAppend, PartialWritePreservesPrefix)
+{ verifyAppendRollback(QByteArray("accepted"), true); }
+TEST(ScientificPhotonDataAppend, FailedFlushPreservesPrefix)
+{ verifyAppendRollback(QByteArray("accepted"), false); }
 
-void verifyInjectedPhotonDataFailure(const char* mode)
+// Exercise actual file-open failure through the unmodified public plugin API.
+TEST(ScientificPhotonsFileDataFailure, DirectoryCollisionLatchesAndRejectsFinalization)
 {
     QTemporaryDir temp;
     ASSERT_TRUE(temp.isValid());
     LoadedPhotonFileExporterFixture loaded;
-    ASSERT_NE(loaded.exporter, nullptr) << "Production PhotonsFile plugin is unavailable";
+    ASSERT_NE(loaded.exporter, nullptr);
     loaded.exporter->setParameter("ExportDirectory", temp.path());
     loaded.exporter->setParameter("ExportFile", "PhotonMap");
     loaded.exporter->setParameter("FileSize", "-1");
     ASSERT_TRUE(loaded.exporter->startExport());
-    const QString dataPath = QDir(temp.path()).filePath("PhotonMap.dat");
-    {
-        PhotonFileDataFaultScope fault(mode);
-        // Use the real constructor: Photon() leaves pointer members uninitialized.
-        std::vector<Photon> photons;
-        photons.emplace_back(1, vec3d{}, nullptr, true, false);
-        EXPECT_EQ(loaded.exporter->savePhotons(photons), 0ul);
-        EXPECT_TRUE(loaded.exporter->hasExportError());
-    }
-    EXPECT_FALSE(loaded.exporter->endExport());
-    EXPECT_TRUE(loaded.exporter->hasExportError());
-    EXPECT_TRUE(QFileInfo::exists(dataPath));
-    EXPECT_EQ(QFileInfo(dataPath).size(), 0);
-    EXPECT_FALSE(QFileInfo::exists(QDir(temp.path()).filePath("PhotonMap_parameters.txt")));
-}
-} // namespace
-
-TEST(ScientificPhotonsFileDataFailure, InjectedWriteFailureLatchesAndRejectsFinalization)
-{
-    verifyInjectedPhotonDataFailure("write");
-}
-
-TEST(ScientificPhotonsFileDataFailure, InjectedFlushFailureLatchesAndRejectsFinalization)
-{
-    verifyInjectedPhotonDataFailure("flush");
-}
-
-
-// Phase 3B2B2B Slice D1: File append failure containment at the real
-// PhotonsBuffer / production PhotonsFile boundary. Host-level tn.Run
-// poisoning and scene ownership still require separate acceptance.
-namespace {
-void verifyFailedPhotonFileAppendRetainsOwnership(const char* faultMode)
-{
-    QTemporaryDir temp;
-    ASSERT_TRUE(temp.isValid());
-    LoadedPhotonFileExporterFixture loaded;
-    ASSERT_NE(loaded.exporter, nullptr) << "Production PhotonsFile plugin is unavailable";
-    loaded.exporter->setParameter("ExportDirectory", temp.path());
-    loaded.exporter->setParameter("ExportFile", "PhotonMap");
-    loaded.exporter->setParameter("FileSize", "-1");
-
-    // The exporter must outlive the buffer, which borrows its pointer.
-    PhotonsBuffer buffer(1);
-    ASSERT_TRUE(buffer.setExporter(loaded.exporter.get()));
+    QDir dir(temp.path());
+    ASSERT_TRUE(dir.mkdir("PhotonMap.dat"));
     std::vector<Photon> photons;
     photons.emplace_back(1, vec3d{}, nullptr, true, false);
-    ASSERT_TRUE(buffer.addPhotons(photons));
-    ASSERT_TRUE(buffer.endExport(0.125));
-    EXPECT_FALSE(buffer.hasExportFailed());
-    EXPECT_FALSE(buffer.hasRetainedPhotons());
-
-    const QString dataPath = QDir(temp.path()).filePath("PhotonMap.dat");
-    const QString paramsPath = QDir(temp.path()).filePath("PhotonMap_parameters.txt");
-    QFile initialData(dataPath);
-    ASSERT_TRUE(initialData.open(QIODevice::ReadOnly));
-    const QByteArray originalData = initialData.readAll();
-    initialData.close();
-    ASSERT_FALSE(originalData.isEmpty());
-    QFile initialParams(paramsPath);
-    ASSERT_TRUE(initialParams.open(QIODevice::ReadOnly));
-    const QByteArray originalParams = initialParams.readAll();
-    initialParams.close();
-    ASSERT_FALSE(originalParams.isEmpty());
-
-    // A successful File export establishes an append checkpoint.
-    ASSERT_TRUE(loaded.exporter->startExport());
-    ASSERT_TRUE(buffer.addPhotons(photons));
-    ASSERT_TRUE(buffer.hasRetainedPhotons());
-    {
-        PhotonFileDataFaultScope fault(faultMode);
-        EXPECT_FALSE(buffer.endExport(0.125));
-    }
-    EXPECT_TRUE(buffer.hasExportFailed());
+    EXPECT_EQ(loaded.exporter->savePhotons(photons), 0ul);
     EXPECT_TRUE(loaded.exporter->hasExportError());
-    ASSERT_TRUE(buffer.hasRetainedPhotons());
-    EXPECT_EQ(buffer.getPhotons().size(), 1u);
-    EXPECT_FALSE(buffer.addPhotons(photons));
-    EXPECT_FALSE(loaded.exporter->startExport());
-
-    // Rollback must preserve both previously completed append checkpoint files.
-    QFile finalData(dataPath);
-    ASSERT_TRUE(finalData.open(QIODevice::ReadOnly));
-    EXPECT_EQ(finalData.readAll(), originalData);
-    QFile finalParams(paramsPath);
-    ASSERT_TRUE(finalParams.open(QIODevice::ReadOnly));
-    EXPECT_EQ(finalParams.readAll(), originalParams);
-}
-} // namespace
-
-TEST(ScientificPhotonsFileAppendFailure, WriteFailurePreservesCheckpointAndRetainsBuffer)
-{
-    verifyFailedPhotonFileAppendRetainsOwnership("write");
+    EXPECT_FALSE(loaded.exporter->endExport());
+    EXPECT_TRUE(QFileInfo(dir.filePath("PhotonMap.dat")).isDir());
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("PhotonMap_parameters.txt")));
 }
 
-TEST(ScientificPhotonsFileAppendFailure, FlushFailurePreservesCheckpointAndRetainsBuffer)
-{
-    verifyFailedPhotonFileAppendRetainsOwnership("flush");
-}
-
-// M4 finishing: actual production File plugin with segmented output, the
-// existing scientific-executable-only write/flush faults, and partial-run
-// checkpoint invalidation. All tests use independent QTemporaryDir roots.
 namespace {
 QByteArray readPhotonExportFixture(const QString& path);
 std::vector<Photon> photonRecordsFixture(std::size_t count)
@@ -1780,7 +1717,7 @@ std::vector<Photon> photonRecordsFixture(std::size_t count)
     return photons;
 }
 
-void verifySegmentedPhotonAppendFault(const char* faultMode)
+void verifySegmentedPhotonAppendCollision()
 {
     QTemporaryDir temp;
     ASSERT_TRUE(temp.isValid());
@@ -1806,31 +1743,23 @@ void verifySegmentedPhotonAppendFault(const char* faultMode)
 
     ASSERT_TRUE(loaded.exporter->startExport());
     ASSERT_TRUE(buffer.addPhotons(photonRecordsFixture(1)));
-    {
-        PhotonFileDataFaultScope failure(faultMode);
-        EXPECT_FALSE(buffer.endExport(0.125));
-    }
+    ASSERT_TRUE(QDir(temp.path()).mkdir("PhotonMap_2.dat"));
+    EXPECT_FALSE(buffer.endExport(0.125));
     EXPECT_TRUE(buffer.hasExportFailed());
     EXPECT_TRUE(buffer.hasRetainedPhotons());
     EXPECT_TRUE(loaded.exporter->hasExportError());
     EXPECT_EQ(buffer.getPhotons().size(), 1u);
     EXPECT_EQ(readPhotonExportFixture(first), beforeFirst);
     EXPECT_EQ(readPhotonExportFixture(metadata), beforeMetadata);
-    EXPECT_TRUE(QFileInfo::exists(second));
-    EXPECT_EQ(QFileInfo(second).size(), 0);
+    EXPECT_TRUE(QFileInfo(second).isDir());
     EXPECT_FALSE(loaded.exporter->startExport());
     EXPECT_FALSE(buffer.addPhotons(photonRecordsFixture(1)));
 }
 } // namespace
 
-TEST(ScientificSegmentedFileExport, InjectedAppendWriteFailurePreservesPriorFiles)
+TEST(ScientificSegmentedFileExport, DirectoryCollisionPreservesPriorFilesAndRetainsBuffer)
 {
-    verifySegmentedPhotonAppendFault("write");
-}
-
-TEST(ScientificSegmentedFileExport, InjectedAppendFlushFailurePreservesPriorFiles)
-{
-    verifySegmentedPhotonAppendFault("flush");
+    verifySegmentedPhotonAppendCollision();
 }
 
 TEST(ScientificSegmentedFileExport, InterruptedAppendInvalidatesOutputCheckpoint)
@@ -1954,7 +1883,7 @@ QByteArray readPhotonExportFixture(const QString& path)
     return file.readAll();
 }
 
-void verifyPhotonFileHostPoisoning(const char* mode)
+void verifyPhotonFileHostCheckpointRejection(bool modifyData)
 {
     TonatiuhCore::initializeCoin();
     QTemporaryDir output;
@@ -1984,41 +1913,21 @@ void verifyPhotonFileHostPoisoning(const char* mode)
     ASSERT_FALSE(previousParams.isEmpty());
     ASSERT_EQ(backendCalls, 1);
 
-    {
-        PhotonFileDataFaultScope fault(mode);
-        const QJSValue failure = fixture.host.evaluate(
-            "var d2Marker = 1;\ntn.Run();", "d2-append-failure.tnhpps");
-        ASSERT_TRUE(failure.isError());
-        EXPECT_EQ(failure.property("lineNumber").toInt(), 2);
-        EXPECT_TRUE(failure.toString().contains("Photon buffer/export failed during ray tracing"))
-            << failure.toString().toStdString();
-    }
+    // Externally changed output must be rejected before another trace.
+    const QString changedPath = modifyData ? base + ".dat" : QDir(output.path()).filePath("foreign.dat");
+    QFile external(changedPath);
+    ASSERT_TRUE(external.open(QIODevice::WriteOnly | QIODevice::Append));
+    ASSERT_EQ(external.write("external"), 8);
+    external.close();
+    const QByteArray changedData = readPhotonExportFixture(base + ".dat");
+    const QJSValue failure = fixture.host.evaluate(
+        "var marker = 1;\ntn.Run();", "checkpoint-reject.tnhpps");
+    ASSERT_TRUE(failure.isError());
+    EXPECT_EQ(failure.property("lineNumber").toInt(), 2);
+    EXPECT_TRUE(failure.toString().contains("changed externally")) << failure.toString().toStdString();
     EXPECT_EQ(backendCalls, 2);
-    EXPECT_EQ(readPhotonExportFixture(base + ".dat"), previousData);
+    EXPECT_EQ(readPhotonExportFixture(base + ".dat"), changedData);
     EXPECT_EQ(readPhotonExportFixture(base + "_parameters.txt"), previousParams);
-
-    const QJSValue blocked = fixture.host.evaluate(
-        "tn.Run();", "d2-poisoned-append.tnhpps");
-    ASSERT_TRUE(blocked.isError());
-    EXPECT_TRUE(blocked.toString().contains("previous export failed"));
-    EXPECT_EQ(backendCalls, 3);
-
-    // Clearing the script document drops its own scene reference, but the
-    // poisoned backend still pins exporter, buffer and original Coin scene.
-    ASSERT_TRUE(fixture.document.clear(&sceneError)) << sceneError.toStdString();
-    QTemporaryDir fresh;
-    ASSERT_TRUE(fresh.isValid());
-    const QString resetScript = QStringLiteral(
-        "tn.SetPhotonBufferAppend(false);\n"
-        "tn.SetExportTypeParameterValue('ExportDirectory', %1);\n"
-        "tn.Run();").arg(QString::fromUtf8(
-            QJsonDocument(QJsonArray{fresh.path()}).toJson(QJsonDocument::Compact)).mid(1).chopped(1));
-    const QJSValue reset = fixture.host.evaluate(resetScript, "d2-poisoned-reset.tnhpps");
-    ASSERT_TRUE(reset.isError());
-    EXPECT_EQ(reset.property("lineNumber").toInt(), 3);
-    EXPECT_TRUE(reset.toString().contains("previous export failed"));
-    EXPECT_EQ(backendCalls, 4);
-    EXPECT_TRUE(QDir(fresh.path()).entryList(QDir::Files | QDir::NoDotAndDotDot).isEmpty());
 
     // Independent ScriptHost and backend are not poisoned by this one.
     LegacySceneFixture independent;
@@ -2039,15 +1948,10 @@ void verifyPhotonFileHostPoisoning(const char* mode)
 }
 } // namespace
 
-TEST(ScientificScriptFileHostPoison, AppendWriteFailureBlocksResetAndPreservesOwnership)
-{
-    verifyPhotonFileHostPoisoning("write");
-}
-
-TEST(ScientificScriptFileHostPoison, AppendFlushFailureBlocksResetAndPreservesOwnership)
-{
-    verifyPhotonFileHostPoisoning("flush");
-}
+TEST(ScientificScriptFileHostCheckpoint, ModifiedDataBlocksAppend)
+{ verifyPhotonFileHostCheckpointRejection(true); }
+TEST(ScientificScriptFileHostCheckpoint, NewEntryBlocksAppend)
+{ verifyPhotonFileHostCheckpointRejection(false); }
 
 // M3 final scripted Run migration: no GUI-dependent scientific implementation.
 TEST(ScientificSharedScriptRun, OptionalExplicitSeedIsValidatedAtUserCallSite)
