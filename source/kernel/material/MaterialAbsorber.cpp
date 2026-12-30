@@ -1,12 +1,5 @@
 #include "MaterialAbsorber.h"
 
-#include "libraries/math/3D/Ray.h"
-#include "kernel/shape/DifferentialGeometry.h"
-#include "kernel/random/Random.h"
-
-#include <stdexcept>
-
-
 SO_NODE_SOURCE(MaterialAbsorber)
 
 void MaterialAbsorber::initClass()
@@ -20,15 +13,7 @@ MaterialAbsorber::MaterialAbsorber()
     isBuiltIn = TRUE;
 }
 
-MaterialProbabilities MaterialAbsorber::probabilities(
-    const Ray&, const DifferentialGeometry&, Random&, MaterialInteractionState&) const
+std::unique_ptr<const OpticalMaterial> MaterialAbsorber::prepareMaterial() const
 {
-    return {};
-}
-
-void MaterialAbsorber::scatter(MaterialInteraction, const Ray&,
-    const DifferentialGeometry&, Random&, const MaterialInteractionState&, Ray&) const
-{
-    // Shared selection can never reach scattering for an ideal absorber.
-    throw std::logic_error("Scientific integrity failure: absorber cannot scatter.");
+    return std::make_unique<AbsorbingMaterial>();
 }

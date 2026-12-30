@@ -208,7 +208,9 @@ void RayTracer::traceRays(ulong nRays)
             if (!hasHit)
                 break;
             const MaterialInteraction event =
-                InstanceNode::sampleMaterial(ray, hit, rand, rayReflected);
+                hit.preparedMaterial->interact(ray,
+                    {hit.geometry.point, hit.geometry.dpdu, hit.geometry.dpdv, hit.geometry.normal},
+                    rand, rayReflected);
             if constexpr (CaptureSurfacePower)
                 m_surfacePowerTally->record(intersectedSurface, isFront, event);
             isReflected = event != MaterialInteraction::Absorbed;

@@ -1,26 +1,13 @@
 #pragma once
 
 #include "kernel/node/TNode.h"
-#include "kernel/material/MaterialInteraction.h"
+#include "libraries/optics/OpticalMaterial.h"
+#include <memory>
 #include "libraries/math/3D/vec3d.h"
 
 struct DifferentialGeometry;
 class Random;
 class Ray;
-
-struct MaterialProbabilities {
-    double specular = 0.;
-    double diffuse = 0.;
-    double transmission = 0.;
-    // Physical absorptivity is the nonnegative remainder.
-};
-
-struct MaterialInteractionState {
-    vec3d microfacetNormal;
-    double incidentIndex = 1.;
-    double transmittedIndex = 1.;
-    double cosineTransmitted = 0.;
-};
 
 class TONATIUH_KERNEL MaterialRT: public TNode
 {
@@ -29,23 +16,13 @@ class TONATIUH_KERNEL MaterialRT: public TNode
 public:
     static void initClass();
 
-    // Intentionally NON-VIRTUAL: the interaction decision is impossible to
-    // override through the production MaterialRT* interface. For every hit,
-    // the kernel validates P and samples exactly one categorical event.
+    // Legacy callers use the same prepared optical model as the BVH.
     MaterialInteraction interact(const Ray& incoming, const DifferentialGeometry& geometry,
                                  Random& random, Ray& outgoing) const;
+    virtual std::unique_ptr<const OpticalMaterial> prepareMaterial() const = 0;
 
     NAME_ICON_FUNCTIONS("X", ":/MaterialX.png")
 
-protected:
-    // A material may prepare a microfacet normal before selecting a Fresnel
-    // event, but must not choose the event itself. State stays on the stack.
-    virtual MaterialProbabilities probabilities(
-        const Ray&, const DifferentialGeometry&, Random&, MaterialInteractionState&) const = 0;
-    // Called only for the selected surviving branch. The kernel forces
-    // outgoing.origin to the actual surface hit; scatter supplies direction.
-    virtual void scatter(MaterialInteraction, const Ray&, const DifferentialGeometry&,
-                         Random&, const MaterialInteractionState&, Ray&) const = 0;
 };
 
 

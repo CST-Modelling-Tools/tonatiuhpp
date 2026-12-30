@@ -22,14 +22,11 @@ public:
     SoSFEnum distribution;
     SoSFDouble roughness;
 
+    std::unique_ptr<const OpticalMaterial> prepareMaterial() const override;
+
     NAME_ICON_FUNCTIONS("Rough", ":/material/MaterialRough.png")
 
 protected:
-    MaterialProbabilities probabilities(const Ray&, const DifferentialGeometry&,
-        Random&, MaterialInteractionState&) const override;
-    void scatter(MaterialInteraction, const Ray&, const DifferentialGeometry&,
-        Random&, const MaterialInteractionState&, Ray&) const override;
-
     ~MaterialRough() {}
 };
 

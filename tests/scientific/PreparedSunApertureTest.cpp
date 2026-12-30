@@ -2,6 +2,8 @@
 
 #include "libraries/optics/AtmosphericTransmission.h"
 #include "libraries/optics/SolarDistribution.h"
+#include "libraries/optics/OpticalMaterial.h"
+#include "libraries/math/3D/Ray.h"
 #include <cmath>
 #include <initializer_list>
 #include <iostream>
@@ -71,6 +73,49 @@ void checkOpticalModels()
     require(buie.shape(0.05) == 0., "Buie angular cutoff changed");
 }
 
+void checkMaterialModels()
+{
+    const vec3d point(2., 3., 0.), dpdu(1., 0., 0.), dpdv(0., 1., 0.), normal(0., 0., 1.);
+    const OpticalSurfaceFrame hit{point, dpdu, dpdv, normal};
+    const Ray incoming(vec3d(2., 3., 1.), vec3d(0., 0., -1.));
+    Ray outgoing;
+
+    const AbsorbingMaterial absorber;
+    SequenceRandom absorbSamples{0.5};
+    require(absorber.interact(incoming, hit, absorbSamples, outgoing) == MaterialInteraction::Absorbed
+            && absorbSamples.draws() == 1, "absorber interaction changed");
+
+    const PassThroughMaterial pass;
+    SequenceRandom passSamples{0.5};
+    require(pass.interact(incoming, hit, passSamples, outgoing) == MaterialInteraction::Transmission
+            && passSamples.draws() == 1 && outgoing.origin == point
+            && outgoing.direction() == incoming.direction(), "pass-through interaction changed");
+
+    const RoughOpticalMaterial rough(0.2, 0.6, static_cast<int>(RoughScatterDistribution::Beckmann), 0.);
+    SequenceRandom roughSpecular{0.1};
+    require(rough.interact(incoming, hit, roughSpecular, outgoing) == MaterialInteraction::SpecularReflection
+            && roughSpecular.draws() == 1 && outgoing.direction() == normal,
+            "rough specular interaction changed");
+    SequenceRandom roughDiffuse{0.4, 0., 0.25};
+    require(rough.interact(incoming, hit, roughDiffuse, outgoing) == MaterialInteraction::DiffuseReflection
+            && roughDiffuse.draws() == 3 && outgoing.origin == point
+            && outgoing.direction().z > 0., "rough diffuse interaction changed");
+
+    const FresnelOpticalMaterial fresnel(1., 1.5, static_cast<int>(SlopeDistribution::Gaussian), 0.);
+    SequenceRandom fresnelReflect{0.03}, fresnelTransmit{0.5};
+    require(fresnel.interact(incoming, hit, fresnelReflect, outgoing) == MaterialInteraction::SpecularReflection
+            && fresnelReflect.draws() == 1 && outgoing.direction() == normal, "Fresnel reflection changed");
+    require(fresnel.interact(incoming, hit, fresnelTransmit, outgoing) == MaterialInteraction::Transmission
+            && fresnelTransmit.draws() == 1 && outgoing.direction() == incoming.direction(),
+            "Fresnel transmission changed");
+
+    const SpecularOpticalMaterial mirror(0.95, static_cast<int>(SlopeDistribution::Gaussian), 0.002);
+    SequenceRandom mirrorSamples{0.1, 0.75, 0.5};
+    require(mirror.interact(incoming, hit, mirrorSamples, outgoing) == MaterialInteraction::SpecularReflection
+            && mirrorSamples.draws() == 3 && outgoing.origin == point
+            && outgoing.direction().z > 0., "specular slope sampling changed");
+}
+
 void checkPreparedAperture()
 {
     PreparedSunAperture aperture;
@@ -120,7 +165,8 @@ int main()
     try {
         checkPreparedAperture();
         checkOpticalModels();
-        std::cout << "PASS: prepared aperture and all active atmospheric and solar distribution models\n";
+        checkMaterialModels();
+        std::cout << "PASS: prepared aperture, atmosphere, solar distributions and optical materials\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

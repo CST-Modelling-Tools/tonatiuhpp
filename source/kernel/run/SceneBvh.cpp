@@ -10,6 +10,7 @@
 
 #include "kernel/scene/TSeparatorKit.h"
 #include "kernel/scene/TShapeKit.h"
+#include "kernel/material/MaterialTransparent.h"
 #include "libraries/math/3D/Ray.h"
 
 namespace
@@ -73,6 +74,8 @@ SceneBvh::SceneBvh(const InstanceNode* layoutRoot):
     buildNode(0, m_leaves.size());
 }
 
+SceneBvh::~SceneBvh() = default;
+
 bool SceneBvh::collect(const InstanceNode* instance)
 {
     if (!instance || !instance->getNode())
@@ -97,8 +100,23 @@ bool SceneBvh::collect(const InstanceNode* instance)
     if (nodeType == TShapeKit::getClassTypeId()) {
         if (!isFiniteBox(instance->getBox()))
             return false; // Reject uncertain bounds during preparation.
+        auto* kit = static_cast<TShapeKit*>(instance->getNode());
+        auto* authored = static_cast<MaterialRT*>(kit->materialRT.getValue());
+        const OpticalMaterial* material = nullptr;
+        // Transparent surfaces remain excluded from physical intersections.
+        // Keep their leaves and original order/bounds for compatibility.
+        if (authored && authored->getTypeId() != MaterialTransparent::getClassTypeId()) {
+            auto found = m_materials.find(authored);
+            if (found == m_materials.end()) {
+                auto prepared = authored->prepareMaterial();
+                if (!prepared)
+                    throw std::domain_error("Scientific integrity failure: missing prepared material.");
+                found = m_materials.emplace(authored, std::move(prepared)).first;
+            }
+            material = found->second.get();
+        }
         m_leaves.push_back(Leaf{instance, instance->getBox().center(),
-                                m_leaves.size() + 1});
+                                m_leaves.size() + 1, authored, material});
     } else if (nodeType == TSeparatorKit::getClassTypeId()) {
         const std::size_t previousCount = m_leaves.size();
         for (const InstanceNode* child : instance->children()) {
@@ -181,8 +199,10 @@ bool SceneBvh::traverse(int nodeIndex, const Ray& ray,
             const Leaf& leaf = m_leaves[i];
             InstanceNode::Intersection candidate;
             candidate.distance = candidateLimit(best.distance);
-            if (!leaf.instance->intersectShape(ray, candidate))
+            if (!leaf.material || !leaf.instance->intersectGeometry(ray, candidate))
                 continue;
+            candidate.material = leaf.authoredMaterial;
+            candidate.preparedMaterial = leaf.material;
             if (candidate.distance < best.distance ||
                 (candidate.distance == best.distance && bestOrder != 0 &&
                  leaf.originalOrder < bestOrder)) {

@@ -82,7 +82,7 @@ DLL imports without Coin/SoQt, complete Release build, exact pre/post
 hit signatures and ordered ray histories, and 234/234 native CTests.
 Cross-platform and release acceptance remain open.
 
-## M4.2.1 implementation candidate
+## M4.2.1 local acceptance
 
 Atmospheric transmission (Vacuum, Exponential, Polynomial, MIRVAL) and
 solar distributions (Pillbox, Gaussian, Buie) are now neutral models in
@@ -93,7 +93,28 @@ historical no-roulette behavior; the established Random stream and
 physical propagation are unchanged. No general-purpose mathematical
 functionality or external dependency has been added.
 
-Validate with the independent numerical target, exact fixed-seed before/after
-traces (including finite solar spread and non-vacuum air), and the native
-regression suite. M4.2 is not closed: materials, profiles, shapes, and
-tracking are the remaining migration groups.
+The maintainer confirmed the independent numerical test, native regression
+suite and all eight fixed-seed before/after comparisons passed, including
+finite solar spread and non-vacuum air. Cross-platform acceptance remains
+open. M4.2 continues with optical materials, geometry and tracking.
+
+## M4.2.2 local acceptance closed
+
+All active optical materials now use the same numerical implementation of
+interaction probabilities, the existing shared Russian roulette and outgoing
+ray generation without Coin. Legacy material nodes construct the neutral
+models from authored parameters. The BVH owns one immutable model per
+unique material pointer and holds a borrowed model pointer on each active
+leaf, without merging scientific occurrence IDs. Transparent leaves retain
+their original bounds/order but are ignored by intersection. The shared
+Fresnel/specular slope code and the identical pass-through models have been
+consolidated, not replaced by different formulas. Differential surface
+frames are borrowed from the established analytical intersection result.
+
+Acceptance uses the existing independent numerical executable, exact
+pre/post material traces, and full native regression including optical
+roulette, transparent/virtual semantics, nearest-hit ties, plugin
+behavior and prepared material lifetime. Internal material plugin C++ ABI
+changes require a coherent rebuild. Windows local validation passed all
+234 native CTests and all 12 exact fixed-seed material comparisons.
+Cross-platform validation, geometry and tracking remain open.

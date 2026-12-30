@@ -130,6 +130,20 @@ bool InstanceNode::intersectShape(const Ray& rayIn, Intersection& best) const
 {
     if (!m_node || m_node->getTypeId() != TShapeKit::getClassTypeId())
         return false;
+    auto* kit = static_cast<TShapeKit*>(m_node);
+    auto* material = static_cast<MaterialRT*>(kit->materialRT.getValue());
+    if (!material || material->getTypeId() == MaterialTransparent::getClassTypeId())
+        return false;
+    if (!intersectGeometry(rayIn, best))
+        return false;
+    best.material = material;
+    return true;
+}
+
+bool InstanceNode::intersectGeometry(const Ray& rayIn, Intersection& best) const
+{
+    if (!m_node || m_node->getTypeId() != TShapeKit::getClassTypeId())
+        return false;
 
     Ray boundedRay = rayIn;
     boundedRay.tMax = best.distance;
@@ -137,9 +151,6 @@ bool InstanceNode::intersectShape(const Ray& rayIn, Intersection& best) const
         return false;
 
     auto* kit = static_cast<TShapeKit*>(m_node);
-    auto* material = static_cast<MaterialRT*>(kit->materialRT.getValue());
-    if (!material || material->getTypeId() == MaterialTransparent::getClassTypeId())
-        return false;
     auto* shape = static_cast<ShapeRT*>(kit->shapeRT.getValue());
     if (!shape)
         return false;
@@ -161,7 +172,8 @@ bool InstanceNode::intersectShape(const Ray& rayIn, Intersection& best) const
     geometry.normal = m_transform.transformNormal(geometry.normal);
 
     best.instance = const_cast<InstanceNode*>(this);
-    best.material = material;
+    best.material = nullptr;
+    best.preparedMaterial = nullptr;
     best.geometry = geometry;
     best.distance = distance;
     return true;

@@ -1,12 +1,5 @@
 #include "MaterialTransparent.h"
 
-#include "libraries/math/3D/Ray.h"
-#include "kernel/shape/DifferentialGeometry.h"
-#include "kernel/random/Random.h"
-
-#include <stdexcept>
-
-
 SO_NODE_SOURCE(MaterialTransparent)
 
 void MaterialTransparent::initClass()
@@ -20,16 +13,7 @@ MaterialTransparent::MaterialTransparent()
     isBuiltIn = TRUE;
 }
 
-MaterialProbabilities MaterialTransparent::probabilities(
-    const Ray&, const DifferentialGeometry&, Random&, MaterialInteractionState&) const
+std::unique_ptr<const OpticalMaterial> MaterialTransparent::prepareMaterial() const
 {
-    return {0., 0., 1.};
-}
-
-void MaterialTransparent::scatter(MaterialInteraction event, const Ray& incoming,
-    const DifferentialGeometry&, Random&, const MaterialInteractionState&, Ray& outgoing) const
-{
-    if (event != MaterialInteraction::Transmission)
-        throw std::logic_error("Scientific integrity failure: invalid transparent material event.");
-    outgoing.setDirection(incoming.direction());
+    return std::make_unique<PassThroughMaterial>();
 }

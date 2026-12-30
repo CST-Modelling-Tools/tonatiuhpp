@@ -72,10 +72,13 @@ public:
 
     struct Intersection {
         InstanceNode* instance = nullptr;
-        MaterialRT* material = nullptr;
+        MaterialRT* material = nullptr; // legacy identity, not used for worker scattering
+        const OpticalMaterial* preparedMaterial = nullptr;
         DifferentialGeometry geometry;
         double distance = std::numeric_limits<double>::infinity();
     };
+    // Geometry-only intersection for prepared BVH leaves.
+    bool intersectGeometry(const Ray& rayIn, Intersection& hit) const;
     // Shape-leaf primitive only; the scene BVH is the sole nearest-hit traversal.
     bool intersectShape(const Ray& rayIn, Intersection& hit) const;
     static MaterialInteraction sampleMaterial(const Ray& rayIn, const Intersection& hit,

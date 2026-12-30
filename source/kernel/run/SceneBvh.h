@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <vector>
+#include <memory>
+#include <unordered_map>
 
 #include "kernel/TonatiuhKernel.h"
 #include "kernel/run/InstanceNode.h"
@@ -15,6 +17,9 @@ class TONATIUH_KERNEL SceneBvh
 {
 public:
     explicit SceneBvh(const InstanceNode* layoutRoot);
+    ~SceneBvh();
+    SceneBvh(const SceneBvh&) = delete;
+    SceneBvh& operator=(const SceneBvh&) = delete;
 
     // A BVH is constructed even for a single shape; empty scenes have no hits.
     bool isActive() const { return !m_nodes.empty(); }
@@ -27,6 +32,8 @@ private:
         const InstanceNode* instance = nullptr;
         vec3d center;
         std::size_t originalOrder = 0;
+        MaterialRT* authoredMaterial = nullptr;
+        const OpticalMaterial* material = nullptr;
     };
 
     struct Node
@@ -52,6 +59,7 @@ private:
                   std::size_t& bestOrder) const;
 
     const InstanceNode* m_layoutRoot = nullptr;
+    std::unordered_map<const MaterialRT*, std::unique_ptr<const OpticalMaterial>> m_materials;
     std::vector<Leaf> m_leaves;
     std::vector<Node> m_nodes;
 };

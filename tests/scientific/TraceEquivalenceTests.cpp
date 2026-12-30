@@ -790,6 +790,7 @@ std::size_t compareBvhRaySweep(const InstanceNode* root, const SceneBvh& bvh,
                     ++hits;
                     EXPECT_EQ(original.instance, accelerated.instance);
                     EXPECT_EQ(original.material, accelerated.material);
+                    EXPECT_NE(accelerated.preparedMaterial, nullptr);
                     EXPECT_EQ(std::bit_cast<std::uint64_t>(original.distance),
                               std::bit_cast<std::uint64_t>(accelerated.distance));
                     EXPECT_EQ(vectorBits(original.geometry.point),
@@ -2592,6 +2593,30 @@ TEST(ScientificRouletteIntegration, RealSpecularPluginReflectsNinetyPercent)
     reflectivity->setValue(1.1);
     Ray outgoing;
     EXPECT_THROW(material->interact(incoming, dg, rng, outgoing), std::domain_error);
+
+    // The prepared BVH pins the numerical resource, not the mutable Coin
+    // coefficients. Rebuilding captures the subsequent authored edit.
+    reflectivity->setValue(1.);
+    tree.layoutRoot->updateTree(Transform::Identity);
+    const SceneBvh beforeEdit(tree.layoutRoot);
+    const Transform& world = first->getTransform();
+    const Ray probe(world.transformPoint(vec3d(0., 0., 1.)),
+                    world.transformVector(vec3d(0., 0., -1.)));
+    InstanceNode::Intersection oldHit;
+    ASSERT_TRUE(beforeEdit.findNearestHit(probe, oldHit));
+    ASSERT_EQ(oldHit.instance, first);
+    ASSERT_NE(oldHit.preparedMaterial, nullptr);
+    reflectivity->setValue(0.);
+    const SceneBvh afterEdit(tree.layoutRoot);
+    InstanceNode::Intersection newHit;
+    ASSERT_TRUE(afterEdit.findNearestHit(probe, newHit));
+    ASSERT_EQ(newHit.instance, first);
+    ASSERT_NE(newHit.preparedMaterial, nullptr);
+    const OpticalSurfaceFrame frame{dg.point, dg.dpdu, dg.dpdv, dg.normal};
+    EXPECT_EQ(oldHit.preparedMaterial->interact(incoming, frame, rng, outgoing),
+              MaterialInteraction::SpecularReflection);
+    EXPECT_EQ(newHit.preparedMaterial->interact(incoming, frame, rng, outgoing),
+              MaterialInteraction::Absorbed);
 }
 
 

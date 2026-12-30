@@ -1,16 +1,5 @@
 #include "MaterialSpecular.h"
 
-#include <cmath>
-#include <stdexcept>
-
-#include "libraries/math/gcf.h"
-#include "libraries/math/3D/Ray.h"
-#include "libraries/math/3D/Transform.h"
-#include "kernel/shape/DifferentialGeometry.h"
-#include "kernel/random/Random.h"
-#include "kernel/node/TonatiuhFunctions.h"
-
-
 SO_NODE_SOURCE(MaterialSpecular)
 
 void MaterialSpecular::initClass()
@@ -37,55 +26,7 @@ MaterialSpecular::MaterialSpecular()
 
 MaterialSpecular::~MaterialSpecular() = default;
 
-MaterialProbabilities MaterialSpecular::probabilities(
-    const Ray&, const DifferentialGeometry&, Random&, MaterialInteractionState&) const
+std::unique_ptr<const OpticalMaterial> MaterialSpecular::prepareMaterial() const
 {
-    const double sigma = slope.getValue();
-    if (!std::isfinite(sigma) || sigma < 0.)
-        throw std::domain_error("Scientific integrity failure: invalid specular slope.");
-    return {reflectivity.getValue(), 0., 0.};
-}
-
-void MaterialSpecular::scatter(MaterialInteraction event, const Ray& incoming,
-    const DifferentialGeometry& dg, Random& rand,
-    const MaterialInteractionState&, Ray& outgoing) const
-{
-    if (event != MaterialInteraction::SpecularReflection)
-        throw std::domain_error("Scientific integrity failure: invalid specular event.");
-    vec3d normal;
-    const double sigma = slope.getValue();
-    if (sigma > 0.) {
-        if (distribution.getValue() == Distribution::pillbox) {
-            const double phi = gcf::TwoPi*rand.RandomDouble();
-            const double sinTheta = std::sin(sigma)*std::sqrt(rand.RandomDouble());
-            const double cosTheta = std::sqrt(1. - sinTheta*sinTheta);
-            normal = vec3d(sinTheta*std::cos(phi), sinTheta*std::sin(phi), cosTheta);
-        } else if (distribution.getValue() == Distribution::Gaussian) {
-            double u, v, s;
-            do {
-                u = 2.*rand.RandomDouble() - 1.;
-                v = 2.*rand.RandomDouble() - 1.;
-                s = u*u + v*v;
-            } while (s > 1. || s == 0.);
-            const double scale = sigma*std::sqrt(-2.*std::log(s)/s);
-            normal = vec3d(scale*u, scale*v, 1.);
-        } else {
-            throw std::domain_error(
-                "Scientific integrity failure: unsupported specular distribution.");
-        }
-        const vec3d vx = dg.dpdu.normalized();
-        const vec3d vy = dg.dpdv.normalized();
-        const vec3d vz = dg.normal.normalized();
-        normal = vx*normal.x + vy*normal.y + vz*normal.z;
-        normal.normalize();
-    } else {
-        normal = dg.normal.normalized();
-    }
-    const vec3d reflected = incoming.direction().reflected(normal);
-    const bool incomingBelow = dot(incoming.direction(), dg.normal) < 0.;
-    const bool outgoingBelow = dot(reflected, dg.normal) < 0.;
-    if (incomingBelow == outgoingBelow)
-        throw std::domain_error(
-            "Scientific integrity failure: specular reflection exits wrong hemisphere.");
-    outgoing.setDirection(reflected);
+    return std::make_unique<SpecularOpticalMaterial>(reflectivity.getValue(), distribution.getValue(), slope.getValue());
 }

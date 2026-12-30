@@ -38,6 +38,9 @@ set(HEADERS
     math/3D/Transform3D.h
     math/3D/vec3d.h
     math/gcf.h
+    optics/MaterialInteraction.h
+    optics/OpticalMaterial.h
+    random/RussianRoulette.h
     optics/AtmosphericTransmission.h
     optics/SolarDistribution.h
     random/Random.h
@@ -67,6 +70,7 @@ set(SOURCES
     math/3D/Transform3D.cpp
     math/3D/vec3d.cpp
     math/gcf.cpp
+    optics/OpticalMaterial.cpp
     optics/AtmosphericTransmission.cpp
     optics/SolarDistribution.cpp
     sun/PreparedSunAperture.cpp

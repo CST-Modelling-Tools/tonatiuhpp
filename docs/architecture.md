@@ -32,9 +32,14 @@ M4.1 local Windows acceptance is complete (234/234 full regression and
 exact before/after signatures and histories). M4.2.1 extracts atmospheric
 transmission and solar direction distributions, including active plugins.
 The same prepared context owns the neutral models consumed by workers;
-the legacy nodes retain authored fields and notifications. Native acceptance
-of M4.2.1 is pending; materials, shapes, profiles, tracking and document
-services still use Coin.
+the legacy nodes retain authored fields and notifications. M4.2.1 local
+Windows acceptance is complete (all native tests and exact comparisons).
+M4.2.2 moves material interactions into the numerical library, with one
+immutable model per authored material shared across BVH occurrences.
+The same nonvirtual roulette contract governs all models; transparent
+surfaces remain excluded during physical traversal. M4.2.2 local Windows acceptance is complete
+(234/234 native CTests and all 12 exact scientific comparisons). Shapes, profiles, tracking and document services
+still use Coin.
 
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
@@ -60,7 +65,7 @@ Desktop integration is presentation and installer functionality only. Windows fi
 | Target | Current responsibility |
 | --- | --- |
 | `TonatiuhppKernel` | Scientific and optical scene/ray-tracing types and algorithms; legacy Coin fields |
-| `TonatiuhppLibraries` | Coin-independent numerical support, solar aperture, atmosphere and solar distributions |
+| `TonatiuhppLibraries` | Coin-independent numerical support, solar aperture, atmosphere, solar distributions and optical materials |
 | `TonatiuhSimulation` | Shared preparation, execution, and simulation-session services |
 | `TonatiuhScriptRuntime` | GUI-independent script execution and shared runtime services |
 | `TonatiuhScripting` | Shared scene/document and scripting services |
