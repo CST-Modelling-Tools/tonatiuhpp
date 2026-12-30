@@ -1,4 +1,5 @@
 #include "InstanceNode.h"
+#include "libraries/simulation/PreparedScene.h"
 
 #include <iostream>
 #include <memory>
@@ -160,31 +161,16 @@ bool InstanceNode::intersectGeometry(const Ray& rayIn, Intersection& best) const
 bool InstanceNode::intersectPreparedGeometry(const Ray& rayIn, Intersection& best,
     const SurfaceGeometry& shape, const ProfileGeometry* profile) const
 {
-    Ray boundedRay = rayIn;
-    boundedRay.tMax = best.distance;
-    if (!m_box.intersect(boundedRay))
+    PreparedIntersection numerical;
+    numerical.distance = best.distance;
+    if (!intersectSurfaceGeometry(m_box, m_transform, rayIn, numerical, shape, profile))
         return false;
-
-    Ray rayLocal = m_transform.transformInverse(boundedRay);
-    double distance = 0.;
-    DifferentialGeometry geometry;
-    if (!shape.intersect(rayLocal, &distance, &geometry, profile))
-        return false;
-    if (!std::isfinite(distance) || distance < rayIn.tMin)
-        throw std::domain_error("Scientific integrity failure: invalid surface-intersection distance.");
-    if (distance >= best.distance)
-        return false;
-
-    geometry.point = m_transform.transformPoint(geometry.point);
-    geometry.dpdu = m_transform.transformVector(geometry.dpdu);
-    geometry.dpdv = m_transform.transformVector(geometry.dpdv);
-    geometry.normal = m_transform.transformNormal(geometry.normal);
 
     best.instance = const_cast<InstanceNode*>(this);
     best.material = nullptr;
     best.preparedMaterial = nullptr;
-    best.geometry = geometry;
-    best.distance = distance;
+    best.geometry = numerical.geometry;
+    best.distance = numerical.distance;
     return true;
 }
 

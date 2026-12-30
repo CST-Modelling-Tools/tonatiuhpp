@@ -174,3 +174,54 @@ CTest and DLL dependency inspection for this revision have not been
 separately reported. Cross-platform verification remains pending.
 M4.3 will move prepared occurrences and propagation; M4.4 will migrate
 authored tracker state, scene updates and document ownership.
+
+
+## M4.3 local native acceptance closed — prepared scene and propagation
+
+`PreparedScene` owns the existing numerical BVH and its ordered occurrences.
+Each surface has a scene-local ID, conservative world-space bounds, exact
+copies of the direct and inverse transform matrices, and shared immutable
+scientific material, shape and profile resources. Zero denotes no occurrence,
+one the sun; surface IDs are unique. IDs are not persistent project identifiers.
+The BVH retains original occurrence-order tie breaking, existing caller-hit
+priority, root culling and conservative bound checks. Transparent leaves retain
+their ordering and bounds but do not physically intersect. Primitive
+intersection arithmetic is shared with the legacy single-surface query.
+
+`ScientificRayTracer` is the single existing launch/propagation implementation,
+now using only numerical resources and occurrence IDs. Its optional outputs
+carry hits, ordered histories, photon paths and oriented interaction events.
+It retains the existing random stream, air transmission policy, material
+decisions, terminal energy counts, path IDs, selection filters and callback
+ordering. `StandardRandom` and `RayEnergyBudget` are moved to the same numerical
+library; the previous kernel headers are compatibility includes.
+
+`SceneBvh` collects authored occurrences and maps IDs to existing instances.
+The native `RayTracer` translates numerical output back for existing consumers.
+A prepared scene can be used without the authored tree, but the legacy adapter
+requires its authored mapping to remain valid. No Filament geometry is used.
+The normal CLI, scene parser, tracker orchestration, scene preparation and
+plugins still use Coin; M4.4 and final dependency closure remain necessary.
+The chunk conversion for photon recording and per-leaf transform snapshots add
+storage; the measured performance difference below is accepted for this
+intermediate milestone, not proof of equivalent performance.
+
+The existing independent numerical CTest now exercises a genuinely prepared
+scene with reflection, absorption, nearest-hit ties, immutable placement,
+photon capture, oriented events and atmospheric termination. Focused GCC
+smoke with minimal Qt type substitutes passed, not a native Qt build.
+Windows Release local acceptance passed after isolating the shared history
+termination enum and disambiguating the benchmark-only grid type. The
+independent numerical CTest and direct DLL import inspection (no Coin or
+SoQt), 13 fixed-seed before/after scientific hit, ordered history and photon
+export comparisons, exact binary field flux-grid comparison and all 234
+native CTests (187 scientific) passed.
+
+The matched 10-million-ray field benchmark produced identical receiver power
+(42.22007492893063 MW) and identical binary flux grids. Runtime was 1.322 s
+before and 1.391 s after; throughput was 7564296.52 and 7189072.61 rays/s,
+respectively (+5.22% elapsed time, -4.96% throughput). The observed difference
+is accepted for M4.3; a single short benchmark pair does not establish a
+systematic performance change. The full 500-million-ray release benchmark
+and cross-platform verification remain pending. M4.4 is next; no push or
+merge authorized.

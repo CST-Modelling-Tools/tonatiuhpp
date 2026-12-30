@@ -53,6 +53,19 @@ the two-axis drive variant uses the same solver. Target fields, notification,
 enabled/update policy, child transforms and display-only drive meshes remain
 owned by the Coin adapters. M4.2.4 local native acceptance passed (234/234 CTests and eight exact scientific comparisons). M4.2 is locally closed; M4.3 will decouple the scientific scene and propagation boundary.
 
+M4.3 moves the existing BVH and single propagation implementation
+into `TonatiuhppLibraries` as `PreparedScene` and `ScientificRayTracer`.
+Prepared occurrences carry independent transforms and shared immutable
+scientific resources. The numerical tracer uses occurrence IDs for hits,
+histories, photon paths and interaction events; the native adapters map those
+IDs to the legacy authored instances for existing GUI, CLI and output services.
+The library can execute a prepared simulation without Coin; ordinary project
+loading and preparation still use the authored Coin model. Windows local
+acceptance passed (independent numerical CTest, numerical DLL direct-import
+inspection, 13 scientific comparisons, exact field flux grid and 234 native
+CTests). Cross-platform verification remains pending.
+
+
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
 The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.

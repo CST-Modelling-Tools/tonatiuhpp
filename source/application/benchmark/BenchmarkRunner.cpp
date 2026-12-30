@@ -47,7 +47,7 @@ struct Bounds
     double yMax = 2.;
 };
 
-struct Grid
+struct BenchmarkGrid
 {
     int width = 100;
     int height = 100;
@@ -61,7 +61,7 @@ struct BenchmarkConfig
     ulong seed = 123456789;
     int targetSideId = 1;
     Bounds bounds;
-    Grid grid;
+    BenchmarkGrid grid;
     bool photonExport = false;
     QString outputFile = "benchmark_result.json";
     QString fluxGridOutputFile;
@@ -85,7 +85,7 @@ struct ReferenceConfig
     QString fluxGridSha256;
     QString fluxGridFile;
     QString fluxGridBinaryFile;
-    Grid grid;
+    BenchmarkGrid grid;
     double totalPowerTolerancePercent = 0.1;
     double maximumFluxTolerancePercent = 5.;
 };
@@ -396,7 +396,7 @@ QJsonObject boundsToJson(const Bounds& bounds)
     return object;
 }
 
-QJsonObject gridToJson(const Grid& grid)
+QJsonObject gridToJson(const BenchmarkGrid& grid)
 {
     QJsonObject object;
     object["width"] = grid.width;
@@ -600,7 +600,7 @@ bool writeResult(const QString& outputFileName, const QJsonObject& result, QStri
     return true;
 }
 
-bool writeFluxGridCsv(const QString& outputFileName, const Grid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
+bool writeFluxGridCsv(const QString& outputFileName, const BenchmarkGrid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
 {
     const size_t expectedSize = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
     if (fluxGrid.size() != expectedSize)
@@ -634,7 +634,7 @@ bool writeFluxGridCsv(const QString& outputFileName, const Grid& grid, const std
     return true;
 }
 
-bool writeFluxGridBinary(const QString& outputFileName, const Grid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
+bool writeFluxGridBinary(const QString& outputFileName, const BenchmarkGrid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
 {
     const size_t expectedSize = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
     if (fluxGrid.size() != expectedSize)
@@ -662,7 +662,7 @@ bool writeFluxGridBinary(const QString& outputFileName, const Grid& grid, const 
     return true;
 }
 
-bool readFluxGridCsv(const QString& fileName, const Grid& grid, std::vector<double>* fluxGrid, QString* errorMessage)
+bool readFluxGridCsv(const QString& fileName, const BenchmarkGrid& grid, std::vector<double>* fluxGrid, QString* errorMessage)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
@@ -704,7 +704,7 @@ bool readFluxGridCsv(const QString& fileName, const Grid& grid, std::vector<doub
     return true;
 }
 
-bool readFluxGridBinary(const QString& fileName, const Grid& grid, std::vector<double>* fluxGrid, QString* errorMessage)
+bool readFluxGridBinary(const QString& fileName, const BenchmarkGrid& grid, std::vector<double>* fluxGrid, QString* errorMessage)
 {
     const qint64 expectedValues = static_cast<qint64>(grid.width) * static_cast<qint64>(grid.height);
     const qint64 expectedBytes = expectedValues * static_cast<qint64>(sizeof(double));
@@ -864,7 +864,7 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
     FluxGridComparison fluxGridComparison;
     const bool hasReferenceGrid = reference.hasFluxGridBinaryFile || reference.hasFluxGridFile;
     const bool usingBinaryReferenceGrid = reference.hasFluxGridBinaryFile;
-    const Grid referenceGrid = reference.hasGrid ? reference.grid : config.grid;
+    const BenchmarkGrid referenceGrid = reference.hasGrid ? reference.grid : config.grid;
     if (hasReferenceGrid) {
         if (usingBinaryReferenceGrid) {
             if (!readFluxGridBinary(reference.fluxGridBinaryFile, referenceGrid, &referenceFluxGrid, errorMessage))

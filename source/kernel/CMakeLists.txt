@@ -118,7 +118,6 @@ set(SOURCES
     profiles/ProfileRectangular.cpp
     profiles/ProfileRegular.cpp
     profiles/ProfileTriangle.cpp
-    random/StandardRandom.cpp
     run/InstanceNode.cpp
     run/RayTracer.cpp
     run/SceneBvh.cpp

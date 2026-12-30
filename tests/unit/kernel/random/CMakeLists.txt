@@ -4,14 +4,13 @@
 # CMake 3.31 and 4.4, causing platform-specific CI failures.
 add_executable(tonatiuhpp_standard_random_tests
   StandardRandomTests.cpp
-  "${CMAKE_SOURCE_DIR}/kernel/random/StandardRandom.cpp"
 )
 
-target_compile_definitions(tonatiuhpp_standard_random_tests PRIVATE TONATIUH_KERNEL_EXPORT)
 target_include_directories(tonatiuhpp_standard_random_tests PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(tonatiuhpp_standard_random_tests
   PRIVATE
     GTest::gtest_main
+    TonatiuhppLibraries
     Qt6::Core
 )
 

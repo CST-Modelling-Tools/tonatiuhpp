@@ -6,6 +6,8 @@
 #include "libraries/geometry/SurfaceGeometry.h"
 #include "libraries/geometry/TriangleMeshGeometry.h"
 #include "libraries/tracking/TrackerSolvers.h"
+#include "libraries/simulation/ScientificRayTracer.h"
+#include "libraries/random/StandardRandom.h"
 #include <utility>
 #include "libraries/math/3D/Ray.h"
 #include <cmath>
@@ -249,6 +251,117 @@ void checkTrackingModels()
             "two-axis unsolved fallback changed");
 }
 
+void checkIndependentSimulation()
+{
+    const auto plane = std::make_shared<const SurfaceGeometry>();
+    const auto profile = std::make_shared<const BoxProfileGeometry>(4., 4.);
+    const auto mirror = std::make_shared<const SpecularOpticalMaterial>(
+        1., static_cast<int>(SlopeDistribution::Gaussian), 0.);
+    const auto absorber = std::make_shared<const AbsorbingMaterial>();
+    const Box3D localBox = plane->getBox(profile.get());
+    Transform mirrorTransform = Transform::translate(0., 0., 3.);
+    const Transform receiverTransform = Transform::translate(0., 0., -2.);
+    const Transform transparentTransform = Transform::translate(0., 0., 1.);
+    const Box3D mirrorBox = mirrorTransform(localBox);
+    const Box3D receiverBox = receiverTransform(localBox);
+    const Box3D transparentBox = transparentTransform(localBox);
+    Box3D layout = mirrorBox;
+    layout.expand(receiverBox);
+    layout.expand(transparentBox);
+
+    // Non-monotonic IDs deliberately differ from input order. Two exactly
+    // coincident mirror/absorber surfaces exercise the original-order tie.
+    const PreparedScene scene(layout, {
+        {90, mirrorBox, mirrorTransform, mirror, plane, profile},
+        {2, mirrorBox, mirrorTransform, absorber, plane, profile},
+        {8, receiverBox, receiverTransform, absorber, plane, profile},
+        {10, transparentBox, transparentTransform, {}, plane, profile},
+        {11, transparentBox, transparentTransform, {}, plane, profile}
+    });
+    require(scene.shapeCount() == 5, "distinct prepared occurrences lost");
+    // A caller may edit original matrix storage after preparing a snapshot.
+    mirrorTransform.getMatrix()->m[2][3] = 100.;
+    mirrorTransform.inversed().getMatrix()->m[2][3] = -100.;
+    const Ray vertical(vec3d::Zero, vec3d::UnitZ);
+    PreparedIntersection nearest;
+    require(scene.findNearestHit(vertical, nearest) && nearest.occurrence == 90
+            && nearest.distance == 3. && nearest.geometry.point.z == 3.,
+            "prepared transform, excluded leaf or tie behavior changed");
+    PreparedIntersection initial;
+    initial.distance = 3.;
+    initial.occurrence = 777;
+    require(!scene.findNearestHit(vertical, initial) && initial.occurrence == 777,
+            "caller-supplied equal-distance hit priority changed");
+
+    PreparedSunAperture aperture;
+    aperture.setSize(-0.5, 0.5, -0.5, 0.5, 0.5);
+    aperture.findTexture(4, 4, {
+        {Box3D(vec3d(-1., -1., -0.1), vec3d(1., 1., 0.1)), Transform::Identity}
+    });
+    require(!aperture.getCells().empty(), "simulation aperture is empty");
+    const PillboxDistribution sun(0., 0.);
+    constexpr ulong rays = 64;
+    StandardRandom random(12345);
+    ScientificRayTracer nonRecording(scene, SunOccurrence, aperture, Transform::Identity,
+                                    &sun, nullptr, &random);
+    nonRecording(rays);
+    const auto budget = nonRecording.energyBudget();
+    require(budget.matches(rays) && budget.surfaceAbsorbed == rays,
+            "independent two-surface reflection and absorption failed");
+
+    // Existing output semantics: the sun, reflected mirror hit, final
+    // absorbed receiver, in path order, with exactly the same random stream.
+    StandardRandom recordingRandom(12345);
+    std::vector<ScientificPhoton> photons;
+    std::vector<ScientificRayHistory> histories;
+    std::size_t reflected = 0, absorbed = 0;
+    ScientificRayTracer recording(scene, SunOccurrence, aperture, Transform::Identity,
+        &sun, nullptr, &recordingRandom,
+        [&photons](const std::vector<ScientificPhoton>& chunk) {
+            photons = chunk;
+            return true;
+        }, {}, nullptr, {},
+        [&histories](const ScientificRayHistory& history) { histories.push_back(history); }, 100,
+        [&reflected, &absorbed](OccurrenceId id, bool front, MaterialInteraction event) {
+            if (id == 90 && !front && event == MaterialInteraction::SpecularReflection)
+                ++reflected;
+            if (id == 8 && front && event == MaterialInteraction::Absorbed)
+                ++absorbed;
+        });
+    recording(rays);
+    require(recording.energyBudget().matches(rays)
+            && recording.energyBudget().surfaceAbsorbed == rays
+            && random.nextUInt64() == recordingRandom.nextUInt64(),
+            "recording changed terminal energy or random stream");
+    require(photons.size() == 3*rays && histories.size() == rays
+            && reflected == rays && absorbed == rays,
+            "photon, history or oriented surface events missing");
+    for (ulong i = 0; i < rays; ++i) {
+        const auto& history = histories[i];
+        require(history.rayIndex == 100+i && history.steps.size() == 2
+                && history.termination == RayHistoryTermination::Surface
+                && history.steps[0].surface == 90 && history.steps[0].continued
+                && history.steps[1].surface == 8 && !history.steps[1].continued,
+                "ordered numerical ray history changed");
+        require(photons[3*i].surface == SunOccurrence && photons[3*i].id == 0
+                && photons[3*i+1].surface == 90 && photons[3*i+1].id == 1
+                && photons[3*i+1].isAbsorbed
+                && photons[3*i+2].surface == 8 && photons[3*i+2].id == 2,
+                "photon occurrence mapping or path IDs changed");
+    }
+
+    // Only the finite post-reflection segment is attenuated; the direct
+    // solar leg remains exempt even when transmission is exactly zero.
+    const PolynomialTransmission opaqueAir(0., 0., 0., 0.);
+    StandardRandom airRandom(12345);
+    ScientificRayTracer attenuated(scene, SunOccurrence, aperture, Transform::Identity,
+                                  &sun, &opaqueAir, &airRandom);
+    attenuated(rays);
+    require(attenuated.energyBudget().matches(rays)
+            && attenuated.energyBudget().airAbsorbed == rays,
+            "independent post-reflection atmosphere failed");
+}
+
 void checkPreparedAperture()
 {
     PreparedSunAperture aperture;
@@ -301,7 +414,8 @@ int main()
         checkMaterialModels();
         checkGeometryModels();
         checkTrackingModels();
-        std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry and tracking\n";
+        checkIndependentSimulation();
+        std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry, tracking and independent simulation\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

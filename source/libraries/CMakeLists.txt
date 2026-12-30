@@ -50,6 +50,11 @@ set(HEADERS
     optics/AtmosphericTransmission.h
     optics/SolarDistribution.h
     random/Random.h
+    random/StandardRandom.h
+    simulation/PreparedScene.h
+    simulation/ScientificRayTracer.h
+    simulation/RayEnergyBudget.h
+    simulation/RayHistoryTermination.h
     tracking/ArmatureJoint.h
     tracking/TrackerSolvers.h
     sun/PreparedSunAperture.h
@@ -89,6 +94,9 @@ set(SOURCES
     optics/SolarDistribution.cpp
     tracking/ArmatureJoint.cpp
     tracking/TrackerSolvers.cpp
+    random/StandardRandom.cpp
+    simulation/PreparedScene.cpp
+    simulation/ScientificRayTracer.cpp
     sun/PreparedSunAperture.cpp
     sun/sunpos.cpp
 )
