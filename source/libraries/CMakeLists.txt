@@ -38,6 +38,12 @@ set(HEADERS
     math/3D/Transform3D.h
     math/3D/vec3d.h
     math/gcf.h
+    geometry/DifferentialGeometry.h
+    geometry/ProfileGeometry.h
+    geometry/SurfaceGeometry.h
+    geometry/MeshTriangle.h
+    geometry/MeshBvh.h
+    geometry/TriangleMeshGeometry.h
     optics/MaterialInteraction.h
     optics/OpticalMaterial.h
     random/RussianRoulette.h
@@ -70,6 +76,12 @@ set(SOURCES
     math/3D/Transform3D.cpp
     math/3D/vec3d.cpp
     math/gcf.cpp
+    geometry/DifferentialGeometry.cpp
+    geometry/ProfileGeometry.cpp
+    geometry/SurfaceGeometry.cpp
+    geometry/MeshTriangle.cpp
+    geometry/MeshBvh.cpp
+    geometry/TriangleMeshGeometry.cpp
     optics/OpticalMaterial.cpp
     optics/AtmosphericTransmission.cpp
     optics/SolarDistribution.cpp

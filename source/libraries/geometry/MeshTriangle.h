@@ -5,11 +5,11 @@
 struct DifferentialGeometry;
 
 
-class Triangle
+class TONATIUH_LIBRARIES MeshTriangle
 {
 
 public:
-    Triangle(
+    MeshTriangle(
         const vec3d& pA, const vec3d& pB, const vec3d& pC,
         const vec3d& nA, const vec3d& nB, const vec3d& nC
     );
@@ -27,7 +27,7 @@ public:
 
     bool intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg) const;
 
-private:  
+private:
     vec3d m_pA, m_pB, m_pC;
     vec3d m_nA, m_nB, m_nC;
 
@@ -37,4 +37,3 @@ private:
     vec3d m_eu, m_ev;
     double m_tolerance;
 };
-

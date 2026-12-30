@@ -26,78 +26,24 @@ ShapeHyperbolic::ShapeHyperbolic()
 
 vec3d ShapeHyperbolic::getPoint(double u, double v) const
 {
-    double rX = aX.getValue();
-    double rY = aY.getValue();
-    double rZ = aZ.getValue();
-    double s = 1. + pow2(u/rX) + pow2(v/rY);
-    s = sqrt(s) - 1.;
-    return vec3d(u, v, s*rZ);
+    return HyperbolicSurfaceGeometry(aX.getValue(), aY.getValue(), aZ.getValue()).getPoint(u, v);
 }
 
 vec3d ShapeHyperbolic::getNormal(double u, double v) const
 {
-    double rX = aX.getValue();
-    double rY = aY.getValue();
-    double rZ = aZ.getValue();
-    double s = 1. + pow2(u/rX) + pow2(v/rY);
-    return vec3d(-u/(rX*rX), -v/(rY*rY), sqrt(s)/rZ).normalized();
+    return HyperbolicSurfaceGeometry(aX.getValue(), aY.getValue(), aZ.getValue()).getNormal(u, v);
 }
 
 Box3D ShapeHyperbolic::getBox(ProfileRT* profile) const
-{  
-    Box2D box = profile->getBox();
-    vec3d v = profile->getAbsMax(box);
-    double rX = aX.getValue();
-    double rY = aY.getValue();
-    double rZ = aZ.getValue();
-    double s = 1. + pow2(v.x/rX) + pow2(v.y/rY);
-    s = sqrt(s) - 1.;
-    double zMax = s*rZ;
-    return Box3D(
-        vec3d(box.min(), 0.),
-        vec3d(box.max(), zMax)
-    );
+{
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return HyperbolicSurfaceGeometry(aX.getValue(), aY.getValue(), aZ.getValue()).getBox(preparedProfile.get());
 }
 
 bool ShapeHyperbolic::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, ProfileRT* profile) const
 {
-    double rZ = aZ.getValue();
-    vec3d g(1./aX.getValue(), 1./aY.getValue(), 1./rZ);
-    vec3d rayO = (ray.origin + vec3d(0., 0., rZ))*g;
-    vec3d rayD = ray.direction()*g;
-
-    double A = pow2(rayD.x) + pow2(rayD.y) - pow2(rayD.z);
-    double B = 2.*(rayD.x*rayO.x + rayD.y*rayO.y - rayD.z*rayO.z);
-    double C = pow2(rayO.x) + pow2(rayO.y) - pow2(rayO.z) + 1.;
-    double ts[2];
-    if (!gcf::solveQuadratic(A, B, C, &ts[0], &ts[1])) return false;
-
-    for (int i = 0; i < 2; ++i)
-    {
-        double t = ts[i];
-        if (t < ray.tMin + 1e-5 || t > ray.tMax) continue;
-
-        vec3d pHit = ray.point(t);
-        if (pHit.z < 0.) continue; // discard lower branch
-        if (!profile->isInside(pHit.x, pHit.y)) continue;
-
-        if (tHit == 0 && dg == 0)
-            return true;
-        else if (tHit == 0 || dg == 0)
-            gcf::SevereError("ShapeHyperbolic::intersect");
-
-        *tHit = t;
-        dg->point = pHit;
-        dg->uv = vec2d(pHit.x, pHit.y);
-        double s = 1. + pHit.z/rZ;
-        dg->dpdu = vec3d(1., 0., pHit.x/s*g.x*g.x*rZ);
-        dg->dpdv = vec3d(0., 1., pHit.y/s*g.y*g.y*rZ);
-        dg->normal = vec3d(-dg->dpdu.z, -dg->dpdv.z, 1.).normalized();
-        dg->shape = this;
-        dg->isFront = dot(dg->normal, ray.direction()) <= 0.;
-        return true;
-    }
-    return false;
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return HyperbolicSurfaceGeometry(aX.getValue(), aY.getValue(), aZ.getValue()).intersect(ray, tHit, dg, preparedProfile.get());
 }
 
 void ShapeHyperbolic::updateShapeGL(TShapeKit* parent)
@@ -116,4 +62,9 @@ void ShapeHyperbolic::updateShapeGL(TShapeKit* parent)
     int columns = 1 + ceil(s.y/sy);
 
     makeQuadMesh(parent, QSize(rows, columns));
+}
+
+std::shared_ptr<const SurfaceGeometry> ShapeHyperbolic::prepareShape() const
+{
+    return std::make_shared<HyperbolicSurfaceGeometry>(aX.getValue(), aY.getValue(), aZ.getValue());
 }

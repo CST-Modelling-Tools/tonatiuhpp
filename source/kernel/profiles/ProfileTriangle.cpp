@@ -42,16 +42,8 @@ void ProfileTriangle::setBox(const Box2D& box)
 
 bool ProfileTriangle::isInside(double u, double v) const
 {
-    if (gcf::eqz(m_det)) return false;
-
-    vec2d p(u, v);
-    p -= m_pC;
-    double alpha = cross(p, m_pBC)/m_det;
-    if (alpha < 0.) return false;
-    double beta = cross(m_pAC, p)/m_det;
-    if (beta < 0.) return false;
-    if (alpha + beta > 1.) return false;
-    return true;
+    const Box2D box = getBox();
+    return TriangleProfileGeometry(m_pAC, m_pBC, m_pC, m_det, box).isInside(u, v);
 }
 
 QVector<vec2d> ProfileTriangle::makeMesh(QSize& dims) const
@@ -89,4 +81,10 @@ void ProfileTriangle::onSensor(void* data, SoSensor*)
     profile->m_pBC = pBC;
     profile->m_pC = pC;
     profile->m_det = cross(pAC, pBC);
+}
+
+std::unique_ptr<const ProfileGeometry> ProfileTriangle::prepareProfile() const
+{
+    const Box2D box = getBox();
+    return std::make_unique<TriangleProfileGeometry>(m_pAC, m_pBC, m_pC, m_det, box);
 }

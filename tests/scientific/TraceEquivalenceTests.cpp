@@ -977,7 +977,6 @@ void expectBvhHistoryGeometryParity(const InstanceNode* root,
                       std::bit_cast<std::uint64_t>(accelerated.geometry.uv.x));
             EXPECT_EQ(std::bit_cast<std::uint64_t>(reference.geometry.uv.y),
                       std::bit_cast<std::uint64_t>(accelerated.geometry.uv.y));
-            EXPECT_EQ(reference.geometry.shape, accelerated.geometry.shape);
             EXPECT_EQ(reference.geometry.isFront, accelerated.geometry.isFront);
         };
 
@@ -2617,6 +2616,24 @@ TEST(ScientificRouletteIntegration, RealSpecularPluginReflectsNinetyPercent)
               MaterialInteraction::SpecularReflection);
     EXPECT_EQ(newHit.preparedMaterial->interact(incoming, frame, rng, outgoing),
               MaterialInteraction::Absorbed);
+
+    // Keep the original conservative bounds and transforms so only the
+    // authored profile changes. A previously prepared trace must still
+    // see its old profile while a new trace captures the edit.
+    auto* profile = dynamic_cast<ProfileBox*>(kit->profileRT.getValue());
+    ASSERT_NE(profile, nullptr);
+    const Ray offCenter(world.transformPoint(vec3d(0., 0.4, 1.)),
+                        world.transformVector(vec3d(0., 0., -1.)));
+    InstanceNode::Intersection wideHit;
+    ASSERT_TRUE(beforeEdit.findNearestHit(offCenter, wideHit));
+    ASSERT_EQ(wideHit.instance, first);
+    profile->vSize = 0.1;
+    const SceneBvh narrow(tree.layoutRoot);
+    InstanceNode::Intersection pinnedHit, narrowHit;
+    ASSERT_TRUE(beforeEdit.findNearestHit(offCenter, pinnedHit));
+    EXPECT_EQ(pinnedHit.instance, first);
+    EXPECT_EQ(vectorBits(pinnedHit.geometry.point), vectorBits(wideHit.geometry.point));
+    EXPECT_FALSE(narrow.findNearestHit(offCenter, narrowHit) && narrowHit.instance == first);
 }
 
 

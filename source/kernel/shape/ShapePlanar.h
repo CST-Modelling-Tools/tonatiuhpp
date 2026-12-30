@@ -10,6 +10,7 @@ class TONATIUH_KERNEL ShapePlanar: public ShapeRT
 public:
     static void initClass();
     ShapePlanar();
+    std::shared_ptr<const SurfaceGeometry> prepareShape() const override;
 
     NAME_ICON_FUNCTIONS("Planar", ":/shape/ShapePlanar.png")
     void updateShapeGL(TShapeKit* parent);

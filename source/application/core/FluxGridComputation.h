@@ -76,6 +76,10 @@ inline bool calculate(const std::vector<Photon>& photons,
     if (!shape || !profile)
         return fail(error, "Flux grid selected surface has no shape or profile.");
 
+    const auto preparedShape = shape->prepareShape();
+    // Uninitialized meshes historically have the base planar UV/area mapping.
+    const SurfaceGeometry fallback;
+    const SurfaceGeometry& numericalShape = preparedShape ? *preparedShape : fallback;
     FluxGridComputationResult result;
     result.box = profile->getBox();
     const vec2d boxSize = result.box.size();
@@ -98,7 +102,7 @@ inline bool calculate(const std::vector<Photon>& photons,
         if (photon.isFront != activeIsFront)
             continue;
         const vec3d p = toObject.transformPoint(photon.pos);
-        const vec2d uv = shape->getUV(p);
+        const vec2d uv = numericalShape.getUV(p);
         const vec2d q = (uv - result.box.min()) / boxSize;
         if (!std::isfinite(q.x) || !std::isfinite(q.y))
             return fail(error, "Flux grid photon has non-finite UV coordinates.");
@@ -141,7 +145,7 @@ inline bool calculate(const std::vector<Photon>& photons,
         for (int c = 0; c < cols; ++c) {
             const double u0 = result.box.min().x + r * uStep;
             const double v0 = result.box.min().y + c * vStep;
-            const double area = shape->findArea(u0, v0, u0 + uStep, v0 + vStep, toWorld);
+            const double area = numericalShape.findArea(u0, v0, u0 + uStep, v0 + vStep, toWorld);
             if (!std::isfinite(area) || area <= 0.)
                 return fail(error, "Flux grid cell area is not positive and finite.");
             const double flux = result.binsPhotons(r, c) * powerPhoton / area;

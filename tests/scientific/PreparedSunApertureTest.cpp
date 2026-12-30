@@ -3,6 +3,9 @@
 #include "libraries/optics/AtmosphericTransmission.h"
 #include "libraries/optics/SolarDistribution.h"
 #include "libraries/optics/OpticalMaterial.h"
+#include "libraries/geometry/SurfaceGeometry.h"
+#include "libraries/geometry/TriangleMeshGeometry.h"
+#include <utility>
 #include "libraries/math/3D/Ray.h"
 #include <cmath>
 #include <initializer_list>
@@ -116,6 +119,75 @@ void checkMaterialModels()
             && outgoing.direction().z > 0., "specular slope sampling changed");
 }
 
+void checkGeometryModels()
+{
+    const BoxProfileGeometry box(2., 2.);
+    const RectangularProfileGeometry rectangle(-1., 1., -0.5, 0.5);
+    const CircularProfileGeometry ring(0.25, 1., -gcf::pi, gcf::pi);
+    const RegularProfileGeometry regular(1., 6);
+    const QPolygonF polygon = QPolygonF() << QPointF(-1., -1.) << QPointF(1., -1.)
+        << QPointF(1., 1.) << QPointF(-1., 1.);
+    const PolygonProfileGeometry polygonProfile(polygon, box.getBox());
+    const TriangleProfileGeometry triangleProfile(vec2d(1., 0.), vec2d(0., 1.),
+        vec2d(0., 0.), 1., Box2D(vec2d(0., 0.), vec2d(1., 1.)));
+    require(box.isInside(1., 1.) && !box.isInside(1.01, 0.), "box boundary");
+    require(rectangle.isInside(0., 0.) && !rectangle.isInside(0., 0.51), "rectangle boundary");
+    require(!ring.isInside(0., 0.) && ring.isInside(0.5, 0.) && !ring.isInside(1.01, 0.), "annulus");
+    require(regular.isInside(0., 0.) && !regular.isInside(2., 0.), "regular polygon");
+    require(polygonProfile.isInside(0., 0.) && !polygonProfile.isInside(2., 0.), "polygon");
+    require(triangleProfile.isInside(0.25, 0.25) && !triangleProfile.isInside(0.75, 0.75), "triangle");
+
+    const SurfaceGeometry plane;
+    const Ray vertical(vec3d(0.25, 0.25, 3.), vec3d(0., 0., -1.));
+    DifferentialGeometry dg;
+    double distance = 0.;
+    require(plane.intersect(vertical, &distance, &dg, &box) && distance == 3.
+            && dg.normal == vec3d::UnitZ && dg.isFront, "plane intersection");
+    require(plane.findArea(0., 0., 2., 3., Transform::Identity) == 6., "planar area");
+
+    const ParabolicSurfaceGeometry parabola(2., 3.);
+    const EllipticSurfaceGeometry ellipse(2., 3., 1.);
+    const HyperbolicSurfaceGeometry hyperbola(2., 3., 1.);
+    for (const SurfaceGeometry* surface : {static_cast<const SurfaceGeometry*>(&parabola),
+                                            static_cast<const SurfaceGeometry*>(&ellipse),
+                                            static_cast<const SurfaceGeometry*>(&hyperbola)}) {
+        require(surface->intersect(vertical, &distance, &dg, &box), "curved intersection");
+        require(std::abs(dg.point.z - surface->getPoint(0.25, 0.25).z) < 1e-12
+                && dg.isFront, "analytical elevation and normal");
+    }
+
+    const RectangularProfileGeometry angular(-gcf::pi, gcf::pi, -1.5, 1.5);
+    const Ray side(vec3d(3., 0.25, 0.), vec3d(-1., 0., 0.));
+    const SphereSurfaceGeometry sphere;
+    const CylinderSurfaceGeometry cylinder(CylinderSurfaceGeometry::none);
+    const ConeSurfaceGeometry cone(0.2);
+    const CubeSurfaceGeometry cube;
+    for (const SurfaceGeometry* surface : {static_cast<const SurfaceGeometry*>(&sphere),
+                                            static_cast<const SurfaceGeometry*>(&cylinder),
+                                            static_cast<const SurfaceGeometry*>(&cone),
+                                            static_cast<const SurfaceGeometry*>(&cube)}) {
+        require(surface->intersect(side, &distance, &dg, &angular)
+                && dg.isFront && distance > 0., "closed or angular surface intersection");
+    }
+
+    Matrix2D<vec3d> normals(2, 2);
+    normals.fill(vec3d::UnitZ);
+    const Grid grid(Interval(-1., 1.), 1);
+    const MapNSurfaceGeometry map(normals, grid, grid);
+    normals.fill(vec3d::UnitX);
+    require(map.intersect(vertical, &distance, &dg, &box)
+            && dg.normal == vec3d::UnitZ, "normal-map snapshot ownership");
+
+    std::vector<MeshTriangle> triangles;
+    triangles.emplace_back(vec3d(1., -1., 0.), vec3d(-1., 1., 0.), vec3d(-1., -1., 0.),
+        vec3d::UnitZ, vec3d::UnitZ, vec3d::UnitZ);
+    triangles.emplace_back(vec3d(1., -1., 0.), vec3d(-1., 1., 0.), vec3d(1., 1., 0.),
+        vec3d::UnitZ, vec3d::UnitZ, vec3d::UnitZ);
+    const TriangleMeshGeometry mesh(std::move(triangles));
+    require(mesh.intersect(vertical, &distance, &dg, nullptr) && distance == 3.
+            && dg.normal == vec3d::UnitZ, "shared numerical triangle BVH");
+}
+
 void checkPreparedAperture()
 {
     PreparedSunAperture aperture;
@@ -166,7 +238,8 @@ int main()
         checkPreparedAperture();
         checkOpticalModels();
         checkMaterialModels();
-        std::cout << "PASS: prepared aperture, atmosphere, solar distributions and optical materials\n";
+        checkGeometryModels();
+        std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials and geometry\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

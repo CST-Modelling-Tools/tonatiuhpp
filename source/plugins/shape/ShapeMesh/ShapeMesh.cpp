@@ -1,4 +1,5 @@
 #include "ShapeMesh.h"
+#include <utility>
 
 #include <Inventor/sensors/SoFieldSensor.h>
 #include <Inventor/sensors/SoNodeSensor.h>
@@ -29,7 +30,6 @@ void ShapeMesh::initClass()
 
 ShapeMesh::ShapeMesh()
 {  
-    m_bvh = 0;
     SO_NODE_CONSTRUCTOR(ShapeMesh);
     isBuiltIn = TRUE;
 
@@ -63,25 +63,13 @@ ShapeMesh::ShapeMesh()
 Box3D ShapeMesh::getBox(ProfileRT* profile) const
 {
     Q_UNUSED(profile)
-    if (m_bvh) return m_bvh->box();
-    return Box3D();
+    return m_geometry ? m_geometry->getBox(nullptr) : Box3D();
 }
 
 bool ShapeMesh::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, ProfileRT* profile) const
-{  
+{
     Q_UNUSED(profile)
-    if (!m_bvh) return false;
-    double tHitT = ray.tMax;
-    DifferentialGeometry dgT;
-    if (!m_bvh->intersect(ray, &tHitT, &dgT)) return false;
-
-    if (tHit == 0 && dg == 0) return true;
-    if (tHit == 0 || dg == 0) gcf::SevereError( "ShapeMesh::intersect");
-
-    *tHit = tHitT;
-    *dg = dgT;
-    dg->shape = this;
-    return true;
+    return m_geometry && m_geometry->intersect(ray, tHit, dg, nullptr);
 }
 
 #include "kernel/scene/MaterialGL.h"
@@ -136,12 +124,7 @@ void ShapeMesh::updateShapeGL(TShapeKit* parent)
     shapeKit->setPart("shape", new SoIndexedFaceSet); // hide default cube
 }
 
-ShapeMesh::~ShapeMesh()
-{
-    delete m_bvh;
-    for (Triangle* t : m_triangles)
-        delete t;
-}
+ShapeMesh::~ShapeMesh() = default;
 
 #include <QDir>
 void ShapeMesh::onSensor(void* data, SoSensor*)
@@ -231,9 +214,7 @@ void ShapeMesh::onSensor(void* data, SoSensor*)
 
     // mesh for raytracing
     // quad facet are not triangulated!
-    for (Triangle* t : shape->m_triangles)
-        delete t;
-    shape->m_triangles.clear();
+    std::vector<MeshTriangle> triangles;
 
     for (auto& shapeGroup : shapes) {
         if (!groupName.isEmpty() && groupName != shapeGroup.name.c_str())
@@ -253,12 +234,15 @@ void ShapeMesh::onSensor(void* data, SoSensor*)
              vec3d nA(&attrib.normals[3*i0.normal_index]);
              vec3d nB(&attrib.normals[3*i1.normal_index]);
              vec3d nC(&attrib.normals[3*i2.normal_index]);
-             Triangle* triangle = new Triangle(vA, vB, vC, nA, nB, nC);
-             shape->m_triangles.push_back(triangle);
+             triangles.emplace_back(vA, vB, vC, nA, nB, nC);
              v0 += vMax;
          }
     }
 
-    if (shape->m_bvh) delete shape->m_bvh;
-    shape->m_bvh = new BVH(&shape->m_triangles, 1);
+    shape->m_geometry = std::make_shared<TriangleMeshGeometry>(std::move(triangles));
+}
+
+std::shared_ptr<const SurfaceGeometry> ShapeMesh::prepareShape() const
+{
+    return m_geometry;
 }

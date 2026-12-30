@@ -21,6 +21,8 @@ class Random;
 class Ray;
 class SoNode;
 class TShapeKit;
+class SurfaceGeometry;
+class ProfileGeometry;
 
 //! InstanceNode class represents an instance of a node in the scene.
 /*!
@@ -79,6 +81,8 @@ public:
     };
     // Geometry-only intersection for prepared BVH leaves.
     bool intersectGeometry(const Ray& rayIn, Intersection& hit) const;
+    bool intersectPreparedGeometry(const Ray& rayIn, Intersection& hit,
+        const SurfaceGeometry& shape, const ProfileGeometry* profile) const;
     // Shape-leaf primitive only; the scene BVH is the sole nearest-hit traversal.
     bool intersectShape(const Ray& rayIn, Intersection& hit) const;
     static MaterialInteraction sampleMaterial(const Ray& rayIn, const Intersection& hit,

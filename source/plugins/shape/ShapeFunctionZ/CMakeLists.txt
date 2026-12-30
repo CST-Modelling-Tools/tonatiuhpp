@@ -15,16 +15,12 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
 # Header files
 set(HEADERS
-    BVH.h
     ShapeFunctionZ.h
-    Triangle.h
 )
 
 # Source files
 set(SOURCES 
-    BVH.cpp
     ShapeFunctionZ.cpp
-    Triangle.cpp
 )
 
 # Resource files, if any

@@ -1,26 +1,26 @@
-#include "BVH.h"
+#include "MeshBvh.h"
 
 #include <algorithm>
-#include "kernel/shape/DifferentialGeometry.h"
+#include "DifferentialGeometry.h"
 #include "libraries/math/3D/Ray.h"
 
 namespace {
 struct TriangleCenterXLess {
-    bool operator()(const Triangle* a, const Triangle* b) const
+    bool operator()(const MeshTriangle* a, const MeshTriangle* b) const
     { return a->center().x < b->center().x; }
 };
 struct TriangleCenterYLess {
-    bool operator()(const Triangle* a, const Triangle* b) const
+    bool operator()(const MeshTriangle* a, const MeshTriangle* b) const
     { return a->center().y < b->center().y; }
 };
 struct TriangleCenterZLess {
-    bool operator()(const Triangle* a, const Triangle* b) const
+    bool operator()(const MeshTriangle* a, const MeshTriangle* b) const
     { return a->center().z < b->center().z; }
 };
 } // namespace
 
 
-BVHNode::BVHNode():
+MeshBvhNode::MeshBvhNode():
     m_isLeaf(false),
     m_index(0),
     m_size(0),
@@ -30,7 +30,7 @@ BVHNode::BVHNode():
 
 }
 
-BVHNode::~BVHNode()
+MeshBvhNode::~MeshBvhNode()
 {
     if (!m_isLeaf) {
         if (m_nodeLeft) delete m_nodeLeft;
@@ -38,7 +38,7 @@ BVHNode::~BVHNode()
     }
 }
 
-void BVHNode::makeLeaf(uint index, uint size)
+void MeshBvhNode::makeLeaf(uint index, uint size)
 {
     m_isLeaf = true;
     m_index = index;
@@ -48,35 +48,35 @@ void BVHNode::makeLeaf(uint index, uint size)
 
 
 
-BVH::BVH(std::vector<Triangle*>* triangles, int leafSize):
+MeshBvh::MeshBvh(std::vector<MeshTriangle*>* triangles, int leafSize):
     m_triangles(triangles),
     m_leafSize(leafSize),
     m_nNodes(0),
     m_nLeafs(0)
 {
     Box3D box;
-    for (Triangle* t : *m_triangles)
+    for (MeshTriangle* t : *m_triangles)
         box << t->box();
 
-    m_nodeRoot = new BVHNode;
+    m_nodeRoot = new MeshBvhNode;
     m_nodeRoot->setBox(box);
     m_nNodes++;
 
     build(0, m_triangles->size(), m_nodeRoot, 0);
 }
 
-BVH::~BVH()
+MeshBvh::~MeshBvh()
 {
     delete m_nodeRoot;
 }
 
-Box3D BVH::box() const
+Box3D MeshBvh::box() const
 {
     if (m_nodeRoot) return m_nodeRoot->box();
     return Box3D();
 }
 
-bool BVH::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg) const
+bool MeshBvh::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg) const
 {
     if (!m_nodeRoot) return false;
     if (!m_nodeRoot->box().intersect(ray)) return false;
@@ -91,23 +91,23 @@ bool BVH::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg) cons
     return false;
 }
 
-bool BVH::intersect(BVHNode* node, const Ray& ray, double *tHit, DifferentialGeometry* dg) const
+bool MeshBvh::intersect(MeshBvhNode* node, const Ray& ray, double *tHit, DifferentialGeometry* dg) const
 {
     double tHitNode = *tHit;
     bool isIntersection = false;
 
     if (!node->isLeaf()) {
-        BVHNode* firstNode = 0;
-        BVHNode* secondNode = 0;
+        MeshBvhNode* firstNode = 0;
+        MeshBvhNode* secondNode = 0;
 
         double t0, t1;
-        BVHNode* leftNode = node->nodeLeft();
+        MeshBvhNode* leftNode = node->nodeLeft();
         if (leftNode) {
             bool intersectedL = leftNode->box().intersect(ray, &t0, &t1);
             if (intersectedL && t0 <= tHitNode)
                 firstNode = leftNode;
         }
-        BVHNode* rightNode = node->nodeRight();
+        MeshBvhNode* rightNode = node->nodeRight();
         if (rightNode) {
             bool intersectedR = rightNode->box().intersect(ray, &t0, &t1);
             if (intersectedR && t0 <= tHitNode)
@@ -140,7 +140,7 @@ bool BVH::intersect(BVHNode* node, const Ray& ray, double *tHit, DifferentialGeo
 
     } else {
         for (int f = 0; f < node->triangles(); f++) {
-            Triangle* triangle = m_triangles->at(node->index() + f);
+            MeshTriangle* triangle = m_triangles->at(node->index() + f);
             if (!triangle) continue;
             double tHitT = tHitNode;
             DifferentialGeometry dgT;
@@ -157,7 +157,7 @@ bool BVH::intersect(BVHNode* node, const Ray& ray, double *tHit, DifferentialGeo
     return isIntersection;
 }
 
-void BVH::build(int indexStart, int indexEnd, BVHNode* parent, int depth)
+void MeshBvh::build(int indexStart, int indexEnd, MeshBvhNode* parent, int depth)
 {
     if (indexEnd - indexStart <= m_leafSize) {
         parent->makeLeaf(indexStart, indexEnd - indexStart);
@@ -186,7 +186,7 @@ void BVH::build(int indexStart, int indexEnd, BVHNode* parent, int depth)
         Box3D leftBox;
         int splitIndex = indexEnd;
         for (int f = indexStart; f < indexEnd; f++) {
-            Triangle* triangle = m_triangles->at(f);
+            MeshTriangle* triangle = m_triangles->at(f);
             if (dimension1 == 0 && triangle->center().x > dMean1) {
                 splitIndex = f;
                 break;
@@ -204,23 +204,23 @@ void BVH::build(int indexStart, int indexEnd, BVHNode* parent, int depth)
             splitIndex = (indexStart + indexEnd)/2;
             leftBox = Box3D();
             for (int f = indexStart; f < splitIndex; f++) {
-                Triangle* triangle = m_triangles->at(f);
+                MeshTriangle* triangle = m_triangles->at(f);
                 leftBox << triangle->box();
             }
         }
 
         Box3D rightBox;
         for (int f = splitIndex; f < indexEnd; f++) {
-            Triangle* triangle = m_triangles->at(f);
+            MeshTriangle* triangle = m_triangles->at(f);
             rightBox << triangle->box();
         }
 
-        BVHNode* leftNode = new BVHNode;
+        MeshBvhNode* leftNode = new MeshBvhNode;
         leftNode->setBox(leftBox);
         parent->setNodeLeft(leftNode);
         m_nNodes++;
 
-        BVHNode* rightNode = new BVHNode;
+        MeshBvhNode* rightNode = new MeshBvhNode;
         rightNode->setBox(rightBox);
         parent->setNodeRight(rightNode);
         m_nNodes++;
@@ -230,7 +230,7 @@ void BVH::build(int indexStart, int indexEnd, BVHNode* parent, int depth)
     }
 }
 
-void BVH::sortTrinagles(int indexStart, int indexEnd, int dimension)
+void MeshBvh::sortTrinagles(int indexStart, int indexEnd, int dimension)
 {
     if (dimension == 0)
         std::sort(m_triangles->begin() + indexStart, m_triangles->begin() + indexEnd,

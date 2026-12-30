@@ -9,6 +9,7 @@ class TONATIUH_KERNEL ShapeCube: public ShapeRT
 
 public:
     ShapeCube();
+    std::shared_ptr<const SurfaceGeometry> prepareShape() const override;
     static void initClass();
 
     Box3D getBox(ProfileRT* aperture) const;

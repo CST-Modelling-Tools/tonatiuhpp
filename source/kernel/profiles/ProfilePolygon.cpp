@@ -57,7 +57,7 @@ ProfilePolygon::ProfilePolygon()
 
 Box2D ProfilePolygon::getBox() const
 {
-    return m_box;
+    return PolygonProfileGeometry(m_polygon, m_box).getBox();
 }
 
 void ProfilePolygon::setBox(const Box2D& box)
@@ -75,7 +75,7 @@ void ProfilePolygon::setBox(const Box2D& box)
 
 bool ProfilePolygon::isInside(double u, double v) const
 {
-    return m_polygon.containsPoint(QPointF(u, v), Qt::OddEvenFill);
+    return PolygonProfileGeometry(m_polygon, m_box).isInside(u, v);
 }
 
 QVector<vec2d> ProfilePolygon::makeMesh(QSize& dims) const //?
@@ -110,4 +110,9 @@ void ProfilePolygon::onSensor(void* data, SoSensor*)
        polygon << QPointF(v[0], v[1]);
        profile->m_box << vec2d(v[0], v[1]);
     }
+}
+
+std::unique_ptr<const ProfileGeometry> ProfilePolygon::prepareProfile() const
+{
+    return std::make_unique<PolygonProfileGeometry>(m_polygon, m_box);
 }

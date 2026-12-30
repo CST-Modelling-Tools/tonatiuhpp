@@ -19,9 +19,7 @@ ProfileRegular::ProfileRegular()
 
 Box2D ProfileRegular::getBox() const
 {
-    double rV = r.getValue();
-    vec2d h(rV, rV);
-    return Box2D(-h, h);
+    return RegularProfileGeometry(r.getValue(), n.getValue()).getBox();
 }
 
 void ProfileRegular::setBox(const Box2D& box)
@@ -32,17 +30,7 @@ void ProfileRegular::setBox(const Box2D& box)
 
 bool ProfileRegular::isInside(double u, double v) const
 {
-    double r2 = u*u + v*v;
-    double rOut = r.getValue();
-    if (r2 > rOut*rOut) return false;
-
-    double phiStep = gcf::TwoPi/n.getValue();
-    double rIn = rOut*cos(phiStep/2.);
-    if (r2 < rIn*rIn) return true;
-
-    double phi = atan2(v, u) + phiStep/2. + 90.*gcf::degree;
-    phi -= std::floor(phi/phiStep)*phiStep + phiStep/2.;
-    return sqrt(r2)*cos(phi) < rIn;
+    return RegularProfileGeometry(r.getValue(), n.getValue()).isInside(u, v);
 }
 
 QVector<vec2d> ProfileRegular::makeMesh(QSize& dims) const
@@ -66,4 +54,9 @@ QVector<vec2d> ProfileRegular::makeMesh(QSize& dims) const
         }
     }
     return ans;
+}
+
+std::unique_ptr<const ProfileGeometry> ProfileRegular::prepareProfile() const
+{
+    return std::make_unique<RegularProfileGeometry>(r.getValue(), n.getValue());
 }

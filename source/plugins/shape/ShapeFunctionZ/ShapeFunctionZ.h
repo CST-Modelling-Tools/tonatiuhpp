@@ -6,7 +6,7 @@
 
 #include "kernel/shape/ShapeRT.h"
 #include "libraries/math/3D/Box3D.h"
-#include "BVH.h"
+#include "libraries/geometry/TriangleMeshGeometry.h"
 
 
 class ShapeFunctionZ: public ShapeRT
@@ -16,6 +16,7 @@ class ShapeFunctionZ: public ShapeRT
 public:
     static void initClass();
     ShapeFunctionZ();
+    std::shared_ptr<const SurfaceGeometry> prepareShape() const override;
 
     Box3D getBox(ProfileRT* profile) const;
     bool intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, ProfileRT* profile) const;
@@ -33,8 +34,7 @@ public:
 protected:
     ~ShapeFunctionZ();
 
-    std::vector<Triangle*> m_triangles;
-    BVH* m_bvh;
+    std::shared_ptr<const TriangleMeshGeometry> m_geometry;
 
     void buildMesh(TShapeKit* parent);
 };

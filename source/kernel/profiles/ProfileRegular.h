@@ -14,6 +14,7 @@ public:
     SoSFDouble r; // circumscribed radius
     SoSFInt32 n;
 
+    std::unique_ptr<const ProfileGeometry> prepareProfile() const override;
     Box2D getBox() const;
     void setBox(const Box2D& box);
 

@@ -38,8 +38,15 @@ M4.2.2 moves material interactions into the numerical library, with one
 immutable model per authored material shared across BVH occurrences.
 The same nonvirtual roulette contract governs all models; transparent
 surfaces remain excluded during physical traversal. M4.2.2 local Windows acceptance is complete
-(234/234 native CTests and all 12 exact scientific comparisons). Shapes, profiles, tracking and document services
-still use Coin.
+(234/234 native CTests and all 12 exact scientific comparisons).
+M4.2.3 moves scientific surface/profile algorithms and shared triangle BVH
+into the same numerical library. Prepared scene leaves borrow immutable
+geometry; authored identity and transform preparation still use Coin.
+Mesh/function generation and display construction remain in authored adapters.
+M4.2.3 local Windows acceptance is complete (234/234 native CTests,
+independent numerical CTest and all 24 exact scientific comparisons).
+Tracking and document migration remain open; authored mesh generation
+still relies on legacy sensor notifications.
 
 ## Production and assessment boundary (v0.1.8.33 candidate)
 

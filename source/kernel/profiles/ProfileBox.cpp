@@ -18,8 +18,7 @@ ProfileBox::ProfileBox()
 
 Box2D ProfileBox::getBox() const
 {
-    vec2d v(uSize.getValue()/2., vSize.getValue()/2.);
-    return Box2D(-v, v);
+    return BoxProfileGeometry(uSize.getValue(), vSize.getValue()).getBox();
 }
 
 void ProfileBox::setBox(const Box2D& box)
@@ -31,8 +30,7 @@ void ProfileBox::setBox(const Box2D& box)
 
 bool ProfileBox::isInside(double u, double v) const
 {
-    return 2.*std::abs(u) <= uSize.getValue() &&
-           2.*std::abs(v) <= vSize.getValue();
+    return BoxProfileGeometry(uSize.getValue(), vSize.getValue()).isInside(u, v);
 }
 
 QVector<vec2d> ProfileBox::makeMesh(QSize& dims) const
@@ -51,4 +49,9 @@ QVector<vec2d> ProfileBox::makeMesh(QSize& dims) const
         }
     }
     return ans;
+}
+
+std::unique_ptr<const ProfileGeometry> ProfileBox::prepareProfile() const
+{
+    return std::make_unique<BoxProfileGeometry>(uSize.getValue(), vSize.getValue());
 }

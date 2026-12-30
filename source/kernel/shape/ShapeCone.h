@@ -10,6 +10,7 @@ class TONATIUH_KERNEL ShapeCone: public ShapeRT
 public:
     static void initClass();
     ShapeCone();
+    std::shared_ptr<const SurfaceGeometry> prepareShape() const override;
 
     ProfileRT* getDefaultProfile() const;
 

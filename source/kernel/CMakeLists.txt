@@ -142,7 +142,6 @@ set(SOURCES
     # scene/TVertexArrayIndexer.cpp
     scene/TerrainKit.cpp
     scene/WorldKit.cpp
-    shape/DifferentialGeometry.cpp
     shape/ShapeCone.cpp
     shape/ShapeCube.cpp
     shape/ShapeCylinder.cpp

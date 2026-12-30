@@ -25,34 +25,17 @@ ShapeParabolic::ShapeParabolic()
 
 vec3d ShapeParabolic::getPoint(double u, double v) const
 {
-    return vec3d(
-        u,
-        v,
-        (u*u/fX.getValue() + v*v/fY.getValue())/4.
-    );
+    return ParabolicSurfaceGeometry(fX.getValue(), fY.getValue()).getPoint(u, v);
 }
 
 vec3d ShapeParabolic::getNormal(double u, double v) const
 {
-    return vec3d(
-        -u/fX.getValue(),
-        -v/fY.getValue(),
-        2.
-    ).normalized();
+    return ParabolicSurfaceGeometry(fX.getValue(), fY.getValue()).getNormal(u, v);
 }
 
 double ShapeParabolic::getStepHint(double u, double v) const
 {
-    vec3d n = getNormal(u, v);
-
-//    double L = n.z/(2.*fX.getValue());
-//    double M = 0.;
-//    double N = n.z/(2.*fY.getValue());
-//    double radius = std::min(std::abs(1./L), std::abs(1./N));
-
-    double fMin = std::min(std::abs(fX.getValue()), std::abs(fY.getValue()));
-    double radius = 2*fMin/std::abs(n.z);
-    return 2*gcf::pi*radius/48;
+    return ParabolicSurfaceGeometry(fX.getValue(), fY.getValue()).getStepHint(u, v);
 }
 
 void ShapeParabolic::updateShapeGL(TShapeKit* parent)
@@ -73,56 +56,19 @@ void ShapeParabolic::updateShapeGL(TShapeKit* parent)
 
 Box3D ShapeParabolic::getBox(ProfileRT* profile) const
 {
-    Box2D box = profile->getBox();
-    vec2d v = profile->getAbsMax(box);
-    double zX = v.x*v.x/(4.*fX.getValue());
-    double zY = v.y*v.y/(4.*fY.getValue());
-
-    double zMin = std::min({0., zX, zY, zX + zY});
-    double zMax = std::max({0., zX, zY, zX + zY});
-    return Box3D(
-        vec3d(box.min(), zMin),
-        vec3d(box.max(), zMax)
-    );
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return ParabolicSurfaceGeometry(fX.getValue(), fY.getValue()).getBox(preparedProfile.get());
 }
 
 // x^2*gx + y^2*gy = 4z
 // r = r0 + d*t
 bool ShapeParabolic::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, ProfileRT* profile) const
 {
-    const vec3d& rayO = ray.origin;
-    const vec3d& rayD = ray.direction();
-    double gX = 1./fX.getValue();
-    double gY = 1./fY.getValue();
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return ParabolicSurfaceGeometry(fX.getValue(), fY.getValue()).intersect(ray, tHit, dg, preparedProfile.get());
+}
 
-    double A = pow2(rayD.x)*gX + pow2(rayD.y)*gY;
-    double B = 2.*(rayD.x*rayO.x*gX + rayD.y*rayO.y*gY) - 4.*rayD.z;
-    double C = pow2(rayO.x)*gX + pow2(rayO.y)*gY - 4.*rayO.z;
-    double ts[2];
-    if (!gcf::solveQuadratic(A, B, C, &ts[0], &ts[1])) return false;
-
-    for (int i = 0; i < 2; ++i)
-    {
-        double t = ts[i];
-        if (t < ray.tMin + 1e-5 || t > ray.tMax) continue;
-
-        vec3d pHit = ray.point(t);
-        if (!profile->isInside(pHit.x, pHit.y)) continue;
-
-        if (tHit == 0 && dg == 0)
-            return true;
-        else if (tHit == 0 || dg == 0)
-            gcf::SevereError("ShapeParabolic::intersect");
-
-        *tHit = t;
-        dg->point = pHit;
-        dg->uv = vec2d(pHit.x, pHit.y);
-        dg->dpdu = vec3d(1., 0., pHit.x*gX/2.);
-        dg->dpdv = vec3d(0., 1., pHit.y*gY/2.);
-        dg->normal = vec3d(-dg->dpdu.z, -dg->dpdv.z, 1.).normalized();
-        dg->shape = this;
-        dg->isFront = dot(dg->normal, rayD) <= 0.;
-        return true;
-    }
-    return false;
+std::shared_ptr<const SurfaceGeometry> ShapeParabolic::prepareShape() const
+{
+    return std::make_shared<ParabolicSurfaceGeometry>(fX.getValue(), fY.getValue());
 }

@@ -11,6 +11,8 @@
 #include "kernel/scene/TSeparatorKit.h"
 #include "kernel/scene/TShapeKit.h"
 #include "kernel/material/MaterialTransparent.h"
+#include "kernel/shape/ShapeRT.h"
+#include "kernel/profiles/ProfileRT.h"
 #include "libraries/math/3D/Ray.h"
 
 namespace
@@ -115,8 +117,30 @@ bool SceneBvh::collect(const InstanceNode* instance)
             }
             material = found->second.get();
         }
+        const SurfaceGeometry* shape = nullptr;
+        const ProfileGeometry* profile = nullptr;
+        if (material) {
+            auto* authoredShape = static_cast<ShapeRT*>(kit->shapeRT.getValue());
+            auto* authoredProfile = static_cast<ProfileRT*>(kit->profileRT.getValue());
+            if (authoredShape) {
+                auto found = m_shapes.find(authoredShape);
+                if (found == m_shapes.end())
+                    found = m_shapes.emplace(authoredShape, authoredShape->prepareShape()).first;
+                shape = found->second.get();
+            }
+            if (authoredProfile) {
+                auto found = m_profiles.find(authoredProfile);
+                if (found == m_profiles.end()) {
+                    auto prepared = authoredProfile->prepareProfile();
+                    if (!prepared)
+                        throw std::domain_error("Scientific integrity failure: missing prepared profile.");
+                    found = m_profiles.emplace(authoredProfile, std::move(prepared)).first;
+                }
+                profile = found->second.get();
+            }
+        }
         m_leaves.push_back(Leaf{instance, instance->getBox().center(),
-                                m_leaves.size() + 1, authored, material});
+                                m_leaves.size() + 1, authored, material, shape, profile});
     } else if (nodeType == TSeparatorKit::getClassTypeId()) {
         const std::size_t previousCount = m_leaves.size();
         for (const InstanceNode* child : instance->children()) {
@@ -199,7 +223,8 @@ bool SceneBvh::traverse(int nodeIndex, const Ray& ray,
             const Leaf& leaf = m_leaves[i];
             InstanceNode::Intersection candidate;
             candidate.distance = candidateLimit(best.distance);
-            if (!leaf.material || !leaf.instance->intersectGeometry(ray, candidate))
+            if (!leaf.material || !leaf.shape ||
+                !leaf.instance->intersectPreparedGeometry(ray, candidate, *leaf.shape, leaf.profile))
                 continue;
             candidate.material = leaf.authoredMaterial;
             candidate.preparedMaterial = leaf.material;

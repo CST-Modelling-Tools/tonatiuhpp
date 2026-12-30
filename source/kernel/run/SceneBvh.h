@@ -8,8 +8,11 @@
 #include "kernel/TonatiuhKernel.h"
 #include "kernel/run/InstanceNode.h"
 #include "libraries/math/3D/Box3D.h"
+#include "libraries/geometry/SurfaceGeometry.h"
 
 class Ray;
+class ShapeRT;
+class ProfileRT;
 
 // Immutable, per-prepared-trace spatial index. Leaves borrow the canonical
 // InstanceNode occurrences; neither their identity nor their ownership changes.
@@ -34,6 +37,8 @@ private:
         std::size_t originalOrder = 0;
         MaterialRT* authoredMaterial = nullptr;
         const OpticalMaterial* material = nullptr;
+        const SurfaceGeometry* shape = nullptr;
+        const ProfileGeometry* profile = nullptr;
     };
 
     struct Node
@@ -60,6 +65,8 @@ private:
 
     const InstanceNode* m_layoutRoot = nullptr;
     std::unordered_map<const MaterialRT*, std::unique_ptr<const OpticalMaterial>> m_materials;
+    std::unordered_map<const ShapeRT*, std::shared_ptr<const SurfaceGeometry>> m_shapes;
+    std::unordered_map<const ProfileRT*, std::unique_ptr<const ProfileGeometry>> m_profiles;
     std::vector<Leaf> m_leaves;
     std::vector<Node> m_nodes;
 };

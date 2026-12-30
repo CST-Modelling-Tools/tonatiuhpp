@@ -31,37 +31,7 @@ ProfileCircular::ProfileCircular()
 
 Box2D ProfileCircular::getBox() const
 {
-    double rMinV = rMin.getValue();
-    double rMaxV = rMax.getValue();
-    double phiMinV = phiMin.getValue();
-    double phiMaxV = phiMax.getValue();
-
-    double xMin = cos(phiMinV);
-    double xMax = cos(phiMaxV);
-    double yMin = sin(phiMinV);
-    double yMax = sin(phiMaxV);
-    if (xMin > xMax) std::swap(xMin, xMax);
-    if (yMin > yMax) std::swap(yMin, yMax);
-
-    if (phiMinV <= 0. && 0. <= phiMaxV)
-        xMax = 1.;
-    if (phiMinV <= -gcf::pi || phiMaxV >= gcf::pi)
-        xMin = -1.;
-    if (phiMinV <= 0.5*gcf::pi && 0.5*gcf::pi <= phiMaxV)
-        yMax = 1.;
-    if (phiMinV <= -0.5*gcf::pi && -0.5*gcf::pi <= phiMaxV)
-        yMin = -1.;
-
-    xMax *= xMax > 0. ? rMaxV : rMinV;
-    xMin *= xMin > 0. ? rMinV : rMaxV;
-
-    yMax *= yMax > 0. ? rMaxV : rMinV;
-    yMin *= yMin > 0. ? rMinV : rMaxV;
-
-    return Box2D(
-        vec2d(xMin, yMin),
-        vec2d(xMax, yMax)
-    );
+    return CircularProfileGeometry(rMin.getValue(), rMax.getValue(), phiMin.getValue(), phiMax.getValue()).getBox();
 }
 
 void ProfileCircular::setBox(const Box2D& box)
@@ -75,13 +45,7 @@ void ProfileCircular::setBox(const Box2D& box)
 
 bool ProfileCircular::isInside(double u, double v) const
 {
-    double r2 = u*u + v*v;
-    if (r2 < gcf::pow2(rMin.getValue())) return false;
-    if (r2 > gcf::pow2(rMax.getValue())) return false;
-    double phi = atan2(v, u);
-    if (phi < phiMin.getValue()) return false;
-    if (phi > phiMax.getValue()) return false;
-    return true;
+    return CircularProfileGeometry(rMin.getValue(), rMax.getValue(), phiMin.getValue(), phiMax.getValue()).isInside(u, v);
 }
 
 QVector<vec2d> ProfileCircular::makeMesh(QSize& dims) const
@@ -102,4 +66,9 @@ QVector<vec2d> ProfileCircular::makeMesh(QSize& dims) const
         }
     }
     return ans;
+}
+
+std::unique_ptr<const ProfileGeometry> ProfileCircular::prepareProfile() const
+{
+    return std::make_unique<CircularProfileGeometry>(rMin.getValue(), rMax.getValue(), phiMin.getValue(), phiMax.getValue());
 }

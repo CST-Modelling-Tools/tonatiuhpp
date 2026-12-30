@@ -145,21 +145,30 @@ bool InstanceNode::intersectGeometry(const Ray& rayIn, Intersection& best) const
     if (!m_node || m_node->getTypeId() != TShapeKit::getClassTypeId())
         return false;
 
-    Ray boundedRay = rayIn;
-    boundedRay.tMax = best.distance;
-    if (!m_box.intersect(boundedRay))
-        return false;
-
     auto* kit = static_cast<TShapeKit*>(m_node);
     auto* shape = static_cast<ShapeRT*>(kit->shapeRT.getValue());
     if (!shape)
         return false;
     auto* profile = static_cast<ProfileRT*>(kit->profileRT.getValue());
+    const auto preparedShape = shape->prepareShape();
+    if (!preparedShape)
+        return false;
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return intersectPreparedGeometry(rayIn, best, *preparedShape, preparedProfile.get());
+}
+
+bool InstanceNode::intersectPreparedGeometry(const Ray& rayIn, Intersection& best,
+    const SurfaceGeometry& shape, const ProfileGeometry* profile) const
+{
+    Ray boundedRay = rayIn;
+    boundedRay.tMax = best.distance;
+    if (!m_box.intersect(boundedRay))
+        return false;
 
     Ray rayLocal = m_transform.transformInverse(boundedRay);
     double distance = 0.;
     DifferentialGeometry geometry;
-    if (!shape->intersect(rayLocal, &distance, &geometry, profile))
+    if (!shape.intersect(rayLocal, &distance, &geometry, profile))
         return false;
     if (!std::isfinite(distance) || distance < rayIn.tMin)
         throw std::domain_error("Scientific integrity failure: invalid surface-intersection distance.");

@@ -16,6 +16,7 @@ class ShapeMapN: public ShapeRT
 public:
     static void initClass();
     ShapeMapN();
+    std::shared_ptr<const SurfaceGeometry> prepareShape() const override;
 
     bool intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, ProfileRT* profile) const;
 

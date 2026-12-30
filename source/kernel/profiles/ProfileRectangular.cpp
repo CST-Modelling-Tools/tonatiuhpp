@@ -22,10 +22,7 @@ ProfileRectangular::ProfileRectangular()
 
 Box2D ProfileRectangular::getBox() const
 {
-    return Box2D(
-        vec2d(uMin.getValue(), vMin.getValue()),
-        vec2d(uMax.getValue(), vMax.getValue())
-    );
+    return RectangularProfileGeometry(uMin.getValue(), uMax.getValue(), vMin.getValue(), vMax.getValue()).getBox();
 }
 
 void ProfileRectangular::setBox(const Box2D& box)
@@ -38,8 +35,7 @@ void ProfileRectangular::setBox(const Box2D& box)
 
 bool ProfileRectangular::isInside(double u, double v) const
 {
-    return uMin.getValue() <= u && u <= uMax.getValue() &&
-           vMin.getValue() <= v && v <= vMax.getValue();
+    return RectangularProfileGeometry(uMin.getValue(), uMax.getValue(), vMin.getValue(), vMax.getValue()).isInside(u, v);
 }
 
 QVector<vec2d> ProfileRectangular::makeMesh(QSize& dims) const
@@ -56,4 +52,9 @@ QVector<vec2d> ProfileRectangular::makeMesh(QSize& dims) const
         }
     }
     return ans;
+}
+
+std::unique_ptr<const ProfileGeometry> ProfileRectangular::prepareProfile() const
+{
+    return std::make_unique<RectangularProfileGeometry>(uMin.getValue(), uMax.getValue(), vMin.getValue(), vMax.getValue());
 }

@@ -1,10 +1,10 @@
-#include "Triangle.h"
+#include "MeshTriangle.h"
 
-#include "kernel/shape/DifferentialGeometry.h"
+#include "DifferentialGeometry.h"
 #include "libraries/math/3D/Ray.h"
 
 
-Triangle::Triangle(
+MeshTriangle::MeshTriangle(
     const vec3d& pA, const vec3d& pB, const vec3d& pC,
     const vec3d& nA, const vec3d& nB, const vec3d& nC
 ):
@@ -21,7 +21,7 @@ Triangle::Triangle(
     m_tolerance = m_eu.norm()*m_ev.norm()*1e-6;
 }
 
-bool Triangle::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg) const
+bool MeshTriangle::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg) const
 {
     // point
     // https://en.wikipedia.org/wiki/M%C3%B6ller%E2%80%93Trumbore_intersection_algorithm
@@ -54,7 +54,6 @@ bool Triangle::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg)
     dg->dpdu = vU;
     dg->dpdv = vV;
     dg->normal = vN;
-    dg->shape = 0;
     dg->isFront = dot(vN, ray.direction()) <= 0.;
     return true;
 }

@@ -1,4 +1,6 @@
 #include <QCoreApplication>
+#include <Inventor/SoDB.h>
+#include <Inventor/sensors/SoSensorManager.h>
 #include <QFileInfo>
 #include <QStringList>
 #include <QTextStream>
@@ -101,6 +103,8 @@ int main(int argc, char** argv)
     TonatiuhCore::setProjectSearchPaths(sceneFile);
     LoadedScene scene;
     if (!SceneLoader::readFile(sceneFile, &scene, &error)) { err << error << Qt::endl; return 1; }
+    // Resolve pending authored geometry before scientific preparation.
+    SoDB::getSensorManager()->processDelayQueue(TRUE);
     PhotonExporterPlugin photonPlugin;
     PhotonsSettings settings{};
     std::unique_ptr<PhotonsBuffer> buffer;

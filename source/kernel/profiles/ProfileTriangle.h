@@ -16,6 +16,7 @@ public:
     SoSFVec2f b;
     SoSFVec2f c;
 
+    std::unique_ptr<const ProfileGeometry> prepareProfile() const override;
     Box2D getBox() const;
     void setBox(const Box2D& box);
 
