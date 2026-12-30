@@ -3,19 +3,35 @@
 #include <optional>
 #include <QElapsedTimer>
 #include <QMap>
+#include <QStringList>
 #include "core/SimulationConfig.h"
 #include "core/TraceResult.h"
 #include "libraries/project/ScientificProjectReader.h"
 #include "libraries/simulation/ScientificTraceExecutor.h"
 
-// File-first native session. Uses the same numerical ray tracer, scheduler,
+struct NativePhotonExportOptions
+{
+    QString directory;
+    QString basename = "PhotonMap";
+    QString fileSize = "-1";
+    QStringList surfaceUrls;
+};
+class NativePhotonExport;
+
+// Native session. Uses the same numerical ray tracer, scheduler,
 // counts and result record as the legacy SimulationSession.
 class NativeScientificSession
 {
 public:
     enum class State { Idle, Prepared, Running, Completed, Cancelled, Failed };
     bool prepare(const QString& path, const SimulationConfig& config, bool updateTrackers,
-                 QString* error, ScientificRayTracer::HitCallback hit = {});
+                 QString* error, ScientificRayTracer::HitCallback hit = {},
+                 const NativePhotonExportOptions& photons = {});
+    // A script can trace an immutable copy of its in-memory authored revision
+    // without saving or reloading a project.
+    bool prepare(std::unique_ptr<ScientificDocument> document, const SimulationConfig& config,
+                 QString* error, ScientificRayTracer::HitCallback hit = {},
+                 const NativePhotonExportOptions& photons = {});
     bool start(QString* error);
     bool waitForFinished(QString* error);
     void cancel();
@@ -35,6 +51,9 @@ private:
     std::optional<PreparedScientificDocument> m_input;
     std::vector<std::pair<OccurrenceId, bool>> m_targets;
     ScientificRayTracer::HitCallback m_hit;
+    QString m_photonExportDirectory;
+    std::shared_ptr<NativePhotonExport> m_photons;
+    QVector<OccurrenceId> m_exportSurfaces;
     std::optional<ScientificTraceExecution> m_execution;
     // Destroy the executor first, ensuring any running workers are joined.
     ScientificTraceExecutor m_executor;

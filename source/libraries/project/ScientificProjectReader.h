@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <QString>
+#include <QByteArray>
 #include "libraries/TonatiuhLibraries.h"
 #include "libraries/simulation/ScientificDocument.h"
 
@@ -23,6 +24,13 @@ public:
     static std::unique_ptr<ScientificDocument> interpret(
         const ProjectDocument& project, QString* error = nullptr,
         TrackerPolicy trackers = TrackerPolicy::Reject);
+    // Transactional authored editing: reject ambiguous/shared occurrences,
+    // revalidate with the same interpreter, and preserve unrelated bytes.
+    static std::unique_ptr<ScientificDocument> replaceNodeBody(
+        ProjectDocument& project, const QString& path, const QByteArray& body, QString* error = nullptr);
+    static std::unique_ptr<ScientificDocument> setTransformField(
+        ProjectDocument& project, const QString& path, const QString& field,
+        const QString& value, QString* error = nullptr);
     static std::unique_ptr<ScientificDocument> read(
         const QString& fileName, QString* error = nullptr,
         TrackerPolicy trackers = TrackerPolicy::Reject);

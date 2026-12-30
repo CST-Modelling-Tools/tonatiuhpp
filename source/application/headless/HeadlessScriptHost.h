@@ -11,6 +11,8 @@ class QJSEngine;
 class CorePluginRegistry;
 #ifdef TPP_NATIVE_CLI_ONLY
 class NativeScientificSession;
+class NativeProjectEditor;
+struct SimulationConfig;
 using HeadlessTraceSession = NativeScientificSession;
 #else
 class SimulationSession;
@@ -30,6 +32,11 @@ public:
     Q_INVOKABLE bool validateScene(const QString& fileName);
     Q_INVOKABLE int runBenchmark(const QString& configFileName);
 #ifdef TPP_NATIVE_CLI_ONLY
+    Q_INVOKABLE bool loadScene(const QString& path);
+    Q_INVOKABLE bool saveScene(const QString& path);
+    Q_INVOKABLE QJSValue SetValue(const QJSValue& occurrence, const QJSValue& field, const QJSValue& value);
+    Q_INVOKABLE bool replaceNodeBody(const QString& occurrence, const QString& body);
+    Q_INVOKABLE QJSValue listSceneNodes();
     Q_INVOKABLE QJSValue runSurfacePowerAnalysis(const QJSValue& options);
 #endif
     Q_INVOKABLE QJSValue traceScene(const QJSValue& options);
@@ -47,6 +54,12 @@ public:
     QStringList errors() const { return m_errors; }
 
 private:
+#ifdef TPP_NATIVE_CLI_ONLY
+    QString nativePath(const QString& path) const;
+    bool prepareNative(NativeScientificSession& session, const QJSValue& options,
+                       const SimulationConfig& config, bool allowExport, QString* file, QString* error);
+    std::unique_ptr<NativeProjectEditor> m_editor;
+#endif
     void initializeSceneServices(const QString& fileName, CorePluginRegistry* plugins) const;
     void recordError(const QString& message);
     QString toDisplayString(const QJSValue& value) const;

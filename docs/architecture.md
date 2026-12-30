@@ -307,3 +307,32 @@ The full compatibility build retains legacy authoring, photon export and
 plugin support. Native result metadata distinguishes the backend; this
 boundary is transitional, not a claim that the full GUI or all scripts
 are yet Coin independent. See [scientific migration](scientific-coin-independence.md).
+
+### M4.5 — native authored editing and shared File photon export (locally accepted)
+
+The native-only CLI retains one authored ASCII project with lossless bytes and
+its derived ScientificDocument revision. Each supported edit is interpreted
+and validated before publication; failure leaves the prior revision and
+authored bytes intact. An active trace pins a scientific snapshot, independent
+of future project saves. Native scripts can use `tn.loadScene(path)`,
+`tn.listSceneNodes()`, `tn.SetValue(groupURL, "translation", "x y z")`
+(or rotation in persisted degrees, or scale), `tn.replaceNodeBody(url, "{ ... }")`
+and `tn.saveScene(path)`. Omitting `scene` from native trace/analysis options
+uses the loaded document, rather than a temporary Coin file. Edits reject
+ambiguous occurrence paths and implicit changes to shared definitions; only
+the supported scientific grammar is accepted.
+
+Native `trace-scene --photon-export-dir ABSOLUTE_EMPTY_DIRECTORY` and
+synchronous `tn.traceScene({noExport:false, photonExportDir:directory, ...})`
+reuse the File plugin's serialization implementation, with session-scoped
+occurrence identifiers and canonical surface paths. The original binary
+record format and metadata remain unchanged. Optional File basename, segment
+size and occurrence filters are supported; completion is required before
+metadata is written. Asynchronous script traces still require no export.
+
+This is not final M4.5 dependency closure. The full GUI still uses its
+Coin-owned editing and presentation adapters. Native authoring covers the
+supported grammar rather than all NodeObject operations and plugin forms.
+Direct Filament rendering of the authoritative native editable document and
+remaining GUI/plugin migration must precede retirement of Coin and SoQt.
+Windows scientific validation passed for this scope; benchmark results and remaining release gates are recorded in PROJECT_STATUS.md.

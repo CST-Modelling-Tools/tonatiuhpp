@@ -20,7 +20,7 @@ namespace {
 }
 
 enum class Kind { Word, String, Open, Close, List, End };
-struct Token { Kind kind; QByteArray value; };
+struct Token { Kind kind; QByteArray value; qsizetype begin = -1; qsizetype end = -1; };
 
 struct Node;
 using NodePtr = std::shared_ptr<const Node>;
@@ -32,6 +32,8 @@ struct Node {
     QByteArray type;
     QByteArray name;
     std::vector<Item> items;
+    qsizetype bodyBegin = -1;
+    qsizetype bodyEnd = -1;
 };
 
 // Consume the already validated project bytes, preserving quoted-vs-bare
@@ -57,6 +59,7 @@ private:
     Token next()
     {
         while (m_pos < m_bytes.size()) {
+            const qsizetype begin = m_pos;
             const char c = m_bytes.at(m_pos++);
             if (c == '#') {
                 while (m_pos < m_bytes.size() && m_bytes.at(m_pos) != '\n' && m_bytes.at(m_pos) != '\r')
@@ -64,7 +67,7 @@ private:
             } else if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',') {
                 continue;
             } else if (c == '{' || c == '}') {
-                return {c == '{' ? Kind::Open : Kind::Close, QByteArray(1, c)};
+                return {c == '{' ? Kind::Open : Kind::Close, QByteArray(1, c), begin, m_pos};
             } else if (c == '[') {
                 // Reuse the validated structural block index; only field
                 // declaration lists are accepted by the semantic schema.
@@ -72,12 +75,12 @@ private:
                 if (end == m_listEnds.cend()) reject("Missing list block index.");
                 const QByteArray raw=m_bytes.mid(m_pos,end.value()-m_pos-1);
                 m_pos = end.value();
-                return {Kind::List, raw};
+                return {Kind::List, raw, begin, m_pos};
             } else if (c == '"') {
                 QByteArray value;
                 while (m_pos < m_bytes.size()) {
                     const char d = m_bytes.at(m_pos++);
-                    if (d == '"') return {Kind::String, value};
+                    if (d == '"') return {Kind::String, value, begin, m_pos};
                     if (d == '\\') {
                         if (m_pos == m_bytes.size()) reject("Incomplete quoted value.");
                         const char e = m_bytes.at(m_pos++);
@@ -98,7 +101,7 @@ private:
                         d == '[' || d == ']' || d == '"') break;
                     ++m_pos;
                 }
-                return {Kind::Word, m_bytes.mid(start, m_pos - start)};
+                return {Kind::Word, m_bytes.mid(start, m_pos - start), begin, m_pos};
             }
         }
         return {Kind::End, {}};
@@ -143,8 +146,10 @@ private:
             n->name = word();
             n->type = word();
         } else n->type = first.value;
-        if (take().kind != Kind::Open)
+        const Token opening = take();
+        if (opening.kind != Kind::Open)
             reject("Expected node opening brace for " + QString::fromUtf8(n->type));
+        n->bodyBegin = opening.begin;
         while (peek().kind != Kind::Close) {
             Token t = take();
             if (t.kind == Kind::End || t.kind == Kind::Open)
@@ -154,7 +159,7 @@ private:
                 n->items.push_back({{}, nodeFrom(std::move(t), depth + 1)});
             } else n->items.push_back({std::move(t), {}});
         }
-        take();
+        n->bodyEnd = take().end;
         if (!n->name.isEmpty()) {
             if (m_definitions.contains(n->name)) m_ambiguous.insert(n->name);
             m_definitions.insert(n->name, n);
@@ -210,6 +215,13 @@ public:
     }
 
     bool has(const QByteArray& key) const { return m_values.contains(key); }
+    std::pair<qsizetype, qsizetype> scalarRange(const QByteArray& key) const
+    {
+        const auto values = m_values.value(key);
+        if (values.empty() || values.front().node || values.back().node)
+            reject("Cannot replace a non-scalar field.");
+        return {values.front().token.begin, values.back().token.end};
+    }
     NodePtr child(const QByteArray& key) const
     {
         if (!has(key)) return {};
@@ -278,12 +290,14 @@ double nonnegative(double number)
     return number;
 }
 
+Fields::Schema transformSchema() { return {{"translation",3},{"rotation",4},{"scale",3}}; }
+
 Transform placement(const NodePtr& node, vec3d* authoredScale = nullptr)
 {
     if (authoredScale) *authoredScale={1.,1.,1.};
     if (!node) return Transform::Identity;
     expectType(node, "TTransform");
-    Fields f(node, {{"translation",3},{"rotation",4},{"scale",3}});
+    Fields f(node, transformSchema());
     const auto t = f.vector("translation", {0.,0.,0.});
     const auto s = f.vector("scale", {1.,1.,1.});
     if (authoredScale) *authoredScale=s;
@@ -602,7 +616,9 @@ ScientificTrackerInput trackerInput(const Fields& f, std::size_t occurrence)
 class LayoutImporter
 {
 public:
-    explicit LayoutImporter(ScientificProjectReader::TrackerPolicy trackers): m_trackers(trackers) {}
+    explicit LayoutImporter(ScientificProjectReader::TrackerPolicy trackers, QString target = {}):
+        m_trackers(trackers), m_target(std::move(target)) {}
+    const std::vector<NodePtr>& matches() const { return m_matches; }
     std::vector<ScientificLayout::Node> build(const NodePtr& root)
     {
         expectType(root,"TSeparatorKit");
@@ -662,6 +678,7 @@ private:
         const QString defaultName = root ? "Node" : n->type == "TShapeKit" ? "Shape" : "";
         item.path=parent+"/"+(n->name.isEmpty()?defaultName:QString::fromUtf8(n->name));
         const auto index=m_nodes.size();
+        if (!m_target.isEmpty() && item.path == m_target) m_matches.push_back(n);
         if (n->type == "TShapeKit") {
             Fields f(n, {{"shapeRT",-1},{"profileRT",-1},{"materialRT",-1},{"material",-1}});
             if (auto visual=f.child("material")) expectType(visual,"MaterialGL");
@@ -741,6 +758,8 @@ private:
     }
 
     ScientificProjectReader::TrackerPolicy m_trackers;
+    QString m_target;
+    std::vector<NodePtr> m_matches;
     bool m_storedTrackers=false;
     QSet<const Node*> m_seenMutable;
     QHash<std::size_t,std::size_t> m_trackerIndices;
@@ -751,6 +770,60 @@ private:
     QHash<const Node*,std::shared_ptr<const ProfileGeometry>> m_profiles;
     QHash<const Node*,std::shared_ptr<const OpticalMaterial>> m_materials;
 };
+// Edits never implicitly modify shared definitions. The supported parser
+// resolves USE references to the original node; count expanded references
+// (including a shared ancestor) before touching its authored bytes.
+int occurrencesOf(const NodePtr& root, const Node* target, int& budget)
+{
+    if (--budget < 0) reject("Authored edit exceeds reference traversal budget.");
+    int count = root.get() == target ? 1 : 0;
+    for (const auto& item : root->items) {
+        if (item.node) count += occurrencesOf(item.node, target, budget);
+        if (count > 1) return count;
+    }
+    return count;
+}
+void countReferences(const NodePtr& root, QHash<const Node*,int>& counts, int& budget)
+{
+    if (--budget < 0) reject("Authored edit exceeds reference traversal budget.");
+    auto& count = counts[root.get()];
+    if (count < 2) ++count;
+    for (const auto& item : root->items)
+        if (item.node) countReferences(item.node, counts, budget);
+}
+void checkUniqueSubtree(const NodePtr& node, const QHash<const Node*,int>& counts)
+{
+    if (counts.value(node.get()) != 1)
+        reject("Cannot replace a body containing shared definitions or references.");
+    for (const auto& item : node->items)
+        if (item.node) checkUniqueSubtree(item.node, counts);
+}
+NodePtr editableNode(const NodePtr& root, const QString& path)
+{
+    Fields scene(root, {{"version",1},{"world",-1},{"group",-1}});
+    LayoutImporter importer(ScientificProjectReader::TrackerPolicy::UseStoredPlacements, path);
+    importer.build(scene.child("group"));
+    if (importer.matches().size() != 1)
+        reject("Expected one unambiguous authored occurrence: " + path);
+    const auto node = importer.matches().front();
+    int budget = 4000000;
+    if (occurrencesOf(root, node.get(), budget) != 1)
+        reject("Shared definition cannot be edited implicitly; make the occurrence unique first.");
+    return node;
+}
+std::unique_ptr<ScientificDocument> commitEdit(ProjectDocument& project,
+    QByteArray bytes, QString* error)
+{
+    ProjectDocument candidate;
+    if (!candidate.parse(bytes, error)) return {};
+    auto document = ScientificProjectReader::interpret(candidate, error,
+        ScientificProjectReader::TrackerPolicy::UseStoredPlacements);
+    if (!document) return {};
+    // Also resolve physical placements, validating the composed hierarchy.
+    document->layout().resolvePlacements(Transform::Identity);
+    project = std::move(candidate);
+    return document;
+}
 } // namespace
 
 std::unique_ptr<ScientificDocument> ScientificProjectReader::interpret(
@@ -782,4 +855,70 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::read(
     ProjectDocument project;
     if (!project.read(fileName,error)) return {};
     return interpret(project,error,trackers);
+}
+
+
+std::unique_ptr<ScientificDocument> ScientificProjectReader::replaceNodeBody(
+    ProjectDocument& project, const QString& path, const QByteArray& body, QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated authored document.");
+        const auto root = Parser(project).parse();
+        const auto target = editableNode(root, path);
+        QHash<const Node*,int> counts;
+        int budget = 4000000;
+        countReferences(root, counts, budget);
+        checkUniqueSubtree(target, counts);
+        // Use the lossless structural block replacement contract, including
+        // exact single-block validation; do not allow edits outside the node.
+        ProjectDocument candidate = project;
+        std::optional<std::size_t> block;
+        for (std::size_t i = 0; i < project.blocks().size(); ++i)
+            if (project.blocks()[i].begin == target->bodyBegin) { block = i; break; }
+        if (!block || !candidate.replaceBlock(*block, body, error)) return {};
+        return commitEdit(project, candidate.bytes(), error);
+    } catch (const std::exception& e) {
+        if (error) *error = QString::fromUtf8(e.what());
+        return {};
+    }
+}
+
+std::unique_ptr<ScientificDocument> ScientificProjectReader::setTransformField(
+    ProjectDocument& project, const QString& path, const QString& field,
+    const QString& value, QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated authored document.");
+        const auto key = field.toUtf8();
+        const auto schema = transformSchema();
+        if (!schema.contains(key)) reject("Unknown native transform field: " + field);
+        const auto parts = value.simplified().split(' ', Qt::SkipEmptyParts);
+        if (parts.size() != schema.value(key)) reject("Incorrect transform field arity.");
+        for (const auto& part : parts) {
+            bool ok = false;
+            const double n = part.toDouble(&ok);
+            if (!ok || !std::isfinite(n)) reject("Expected finite numeric transform components.");
+        }
+        const auto root = Parser(project).parse();
+        const auto node = editableNode(root, path);
+        expectType(node, "TSeparatorKit");
+        Fields group(node, {{"transform",-1},{"group",-1}});
+        const QByteArray numeric = parts.join(' ').toUtf8();
+        QByteArray bytes = project.bytes();
+        if (const auto transform = group.child("transform")) {
+            int budget = 4000000;
+            if (occurrencesOf(root, transform.get(), budget) != 1)
+                reject("Shared transform cannot be edited implicitly.");
+            expectType(transform, "TTransform");
+            Fields fields(transform, schema);
+            if (fields.has(key)) {
+                const auto [begin,end] = fields.scalarRange(key);
+                bytes.replace(begin, end - begin, numeric);
+            } else bytes.insert(transform->bodyEnd - 1, " " + key + " " + numeric + " ");
+        } else bytes.insert(node->bodyEnd - 1, " transform TTransform { " + key + " " + numeric + " } ");
+        return commitEdit(project, std::move(bytes), error);
+    } catch (const std::exception& e) {
+        if (error) *error = QString::fromUtf8(e.what());
+        return {};
+    }
 }

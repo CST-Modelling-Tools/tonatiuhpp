@@ -361,7 +361,8 @@ bool ScientificTraceExecutor::waitForFinished(ScientificTraceExecution* executio
 ScientificTraceExecution ScientificTraceExecutor::start(PreparedScientificDocument&& document,
     ulong rays, std::uint64_t masterSeed,
     std::vector<std::pair<OccurrenceId, bool>> powerTargets,
-    ScientificRayTracer::HitCallback hit)
+    ScientificRayTracer::HitCallback hit, ScientificRayTracer::PhotonSink photons,
+    QVector<OccurrenceId> exportSurfaces)
 {
     if (!document.scene || !document.illumination.solar || rays == 0) {
         ScientificTraceExecution failed;
@@ -378,6 +379,8 @@ ScientificTraceExecution ScientificTraceExecutor::start(PreparedScientificDocume
         std::shared_ptr<const PreparedScientificDocument> input;
         SurfacePowerSelectionFor<OccurrenceId> selection;
         ScientificRayTracer::HitCallback hit;
+        ScientificRayTracer::PhotonSink photons;
+        QVector<OccurrenceId> exportSurfaces;
         struct InteractionSink {
             SurfacePowerTallyFor<OccurrenceId>* tally;
             void operator()(OccurrenceId id, bool front, MaterialInteraction event) const
@@ -392,7 +395,7 @@ ScientificTraceExecution ScientificTraceExecutor::start(PreparedScientificDocume
             if (!counts.empty()) interaction = InteractionSink{&tally};
             ScientificRayTracer tracer(*input->scene, SunOccurrence, light.aperture,
                 light.launchTransform, light.solar.get(), light.air.get(), &random,
-                {}, {}, &exportFailed, hit, {}, firstRay, std::move(interaction));
+                photons, exportSurfaces, &exportFailed, hit, {}, firstRay, std::move(interaction));
             tracer(rays);
             return tracer.energyBudget();
         }
@@ -409,7 +412,7 @@ ScientificTraceExecution ScientificTraceExecutor::start(PreparedScientificDocume
         }
         return start(rays, masterSeed, powerTargets.size(),
             NativeChunk{std::make_shared<const PreparedScientificDocument>(std::move(document)),
-                std::move(selection), std::move(hit)});
+                std::move(selection), std::move(hit), std::move(photons), std::move(exportSurfaces)});
     } catch (const std::exception& error) {
         ScientificTraceExecution failed;
         failed.errorMessage = QString("Could not start ray tracing: %1").arg(error.what());

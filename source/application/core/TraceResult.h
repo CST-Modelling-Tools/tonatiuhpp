@@ -22,6 +22,7 @@ struct SurfacePowerResult
 
 struct RayTraceExecutorResult
 {
+    QString photonExportPath; // native File export destination after successful finalization
     QString scientificBackend; // empty for legacy compatibility output
     double elapsedSeconds = 0.;
     double raysPerSecond = 0.;

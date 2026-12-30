@@ -52,6 +52,10 @@ set(HEADERS
     random/Random.h
     random/StandardRandom.h
     simulation/ScientificLayout.h
+    project/PhotonFileWriter.h
+    project/PhotonDataAppend.h
+    project/PhotonFileOptions.h
+    project/NativeProjectEditor.h
     project/ProjectDocument.h
     project/ScientificProjectReader.h
     simulation/ScientificDocument.h
@@ -103,6 +107,8 @@ set(SOURCES
     tracking/TrackerSolvers.cpp
     random/StandardRandom.cpp
     simulation/ScientificLayout.cpp
+    project/PhotonFileWriter.cpp
+    project/NativeProjectEditor.cpp
     project/ProjectDocument.cpp
     project/ScientificProjectReader.cpp
     simulation/ScientificDocument.cpp

@@ -76,7 +76,8 @@ public:
     ScientificTraceExecution start(PreparedScientificDocument&& document,
         ulong rays, std::uint64_t masterSeed,
         std::vector<std::pair<OccurrenceId, bool>> powerTargets = {},
-        ScientificRayTracer::HitCallback hit = {});
+        ScientificRayTracer::HitCallback hit = {},
+        ScientificRayTracer::PhotonSink photons = {}, QVector<OccurrenceId> exportSurfaces = {});
     // As in the compatibility session, successful worker completion is not
     // sufficient to accept a cancelled or export-failed run. Check the
     // future, exportFailed(), and completed ray/chunk counts as well.

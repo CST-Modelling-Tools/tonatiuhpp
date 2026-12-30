@@ -24,6 +24,7 @@
 #include "updater/IfwUpdateService.h"
 #ifdef TPP_NATIVE_CLI_ONLY
 #include "core/NativeScientificSession.h"
+#include "libraries/project/PhotonFileOptions.h"
 #else
 #include "core/CorePluginRegistry.h"
 #include "core/PhotonExportFileService.h"
@@ -327,14 +328,14 @@ int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
 
 #ifdef TPP_NATIVE_CLI_ONLY
     const QString sceneFilePath = QFileInfo(parsed.sceneFileName).absoluteFilePath();
-    if (!parsed.noExport || !parsed.photonExportDirectory.isEmpty())
-        return printUsageError("Native CLI does not yet support File photon export; use --no-export or the compatibility build.");
     NativeScientificSession session;
     SimulationConfig config;
     config.rays = parsed.rays;
     config.masterSeed = parsed.seed;
     config.surfacePowerTargets = parsed.surfacePowerTargets;
-    if (!session.prepare(parsed.sceneFileName, config, parsed.updateTrackers, &errorMessage)) {
+    const NativePhotonExportOptions photons{parsed.photonExportDirectory, parsed.photonFileName,
+        parsed.photonFileSize, parsed.photonSurfaceUrls};
+    if (!session.prepare(parsed.sceneFileName, config, parsed.updateTrackers, &errorMessage, {}, photons)) {
         err << "Trace failed: " << errorMessage << Qt::endl;
         return 1;
     }
@@ -344,8 +345,9 @@ int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
         out << "scene_file: " << sceneFilePath << Qt::endl;
         out << "rays: " << parsed.rays << Qt::endl;
         out << "seed: " << parsed.seed << Qt::endl;
-        out << "photon_export: false" << Qt::endl;
-        out << "export_path: none" << Qt::endl;
+        out << "photon_export: " << (!parsed.photonExportDirectory.isEmpty() ? "true" : "false") << Qt::endl;
+        out << "export_path: " << (parsed.photonExportDirectory.isEmpty()
+            ? QStringLiteral("none") : parsed.photonExportDirectory) << Qt::endl;
         if (parsed.updateTrackers) out << "tracker_update: enabled" << Qt::endl;
     }
     out << "Tracing " << parsed.rays << " rays..." << Qt::endl;
@@ -627,17 +629,12 @@ bool HeadlessCommandRunner::parseTraceSceneArguments(const QStringList& args, Tr
     if ((parsed->hasPhotonFileName || parsed->hasPhotonFileSize) &&
         parsed->photonExportDirectory.isEmpty())
         return failParse(errorMessage, "File options require --photon-export-dir PATH.");
-#ifdef TPP_NATIVE_CLI_ONLY
-    if (!parsed->photonExportDirectory.isEmpty())
-        return failParse(errorMessage, "Native CLI does not support File photon export.");
-#else
     if (!parsed->photonExportDirectory.isEmpty()) {
         if (!PhotonExportFileService::validateFileOptions(
                 parsed->photonFileName, parsed->photonFileSize, errorMessage))
             return false;
     }
 
-#endif
     return true;
 }
 
@@ -674,7 +671,7 @@ void HeadlessCommandRunner::printUsage() const
     out << "Tonatiuh++ headless mode" << Qt::endl;
 #ifdef TPP_NATIVE_CLI_ONLY
     out << "Native scientific backend (no Coin3D). Supported ASCII projects only. "
-           "File photon export and editable scene scripting require the compatibility build." << Qt::endl;
+           "Supports native File photon export; unsupported authored nodes require the compatibility build." << Qt::endl;
 #endif
     out << Qt::endl;
     out << "Usage:" << Qt::endl;

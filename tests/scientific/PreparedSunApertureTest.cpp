@@ -14,6 +14,7 @@
 #include "libraries/random/StandardRandom.h"
 #include "libraries/project/ProjectDocument.h"
 #include "libraries/project/ScientificProjectReader.h"
+#include "libraries/project/NativeProjectEditor.h"
 #include <QTemporaryDir>
 #include <QDirIterator>
 #include <QDir>
@@ -896,6 +897,57 @@ void checkIndependentTracking(const QString& repository)
 
 }
 
+namespace {
+void checkNativeAuthoredEditing(const QString& repository)
+{
+    NativeProjectEditor editor;
+    QString error;
+    const QString fixture = repository + "/tests/scientific/fixtures/specular-two-reflections.tnhpp";
+    require(editor.load(fixture, &error), "native authored project failed to load");
+    QTemporaryDir directory;
+    require(directory.isValid(), "temporary directory unavailable");
+    const auto saved = directory.filePath("edited.tnhpp");
+    require(editor.setTransformField("//Node/Receiver", "translation", "100 0 -2", &error),
+            "native transform edit failed");
+    require(editor.save(saved, &error), "native edited project save failed");
+    ProjectDocument initial, reloaded;
+    require(initial.read(saved, &error), "edited project read failed");
+    require(!editor.setTransformField("//Node/Receiver", "scale", "0 1 1", &error),
+            "singular scale accepted");
+    require(!editor.replaceNodeBody("//Node/Receiver/Shape", "{ shapeRT UnsupportedShape {} }", &error),
+            "unsupported body accepted");
+    require(editor.save(saved, &error) && reloaded.read(saved, &error) &&
+            reloaded.bytes() == initial.bytes(), "rejected edit altered authored bytes");
+    require(editor.replaceNodeBody("//Node/Receiver/Shape",
+            "{ shapeRT ShapePlanar {} profileRT ProfileBox { uSize 4 vSize 3 } materialRT MaterialAbsorber {} }", &error),
+            "supported shape body replacement failed");
+    require(editor.snapshot(false, &error) != nullptr, "edited snapshot failed");
+    require(editor.save(saved, &error) && reloaded.read(saved, &error) &&
+            reloaded.bytes().contains("100 0 -2"), "authored translation not preserved");
+    // A group body must not change another occurrence's DEF/USE resource.
+    QFile original(fixture);
+    require(original.open(QIODevice::ReadOnly), "fixture unavailable");
+    QByteArray shared = original.readAll();
+    const auto at = shared.indexOf("DEF Shape TShapeKit");
+    require(at >= 0, "missing definition");
+    shared.replace(at, qsizetype(sizeof("DEF Shape TShapeKit") - 1), "DEF SharedShape TShapeKit");
+    shared.replace("DEF Second TSeparatorKit", "DEF Replica TSeparatorKit { group Group { USE SharedShape } } DEF Second TSeparatorKit");
+    const auto sharedFile = directory.filePath("shared.tnhpp");
+    ProjectDocument sharedProject;
+    require(sharedProject.parse(shared, &error) && sharedProject.write(sharedFile, false, &error),
+            "shared fixture construction failed");
+    NativeProjectEditor sharedEditor;
+    require(sharedEditor.load(sharedFile, &error), "shared fixture load failed");
+    require(!sharedEditor.replaceNodeBody("//Node/First", "{ group Group {} }", &error),
+            "edit of shared descendant accepted");
+    NativeProjectEditor roundtrip;
+    require(roundtrip.load(saved, &error), "native editor round trip failed");
+    require(roundtrip.scientific()->layout().size() == editor.scientific()->layout().size(),
+            "editable scene hierarchy did not round trip");
+    std::cout << "PASS: native transactional authored editing and save/reload\n";
+}
+}
+
 int main(int argc, char** argv)
 {
     try {
@@ -910,6 +962,7 @@ int main(int argc, char** argv)
         require(argc == 2, "repository fixture path required");
         checkProjectPersistence(QString::fromLocal8Bit(argv[1]));
         checkIndependentProjectInterpretation(QString::fromLocal8Bit(argv[1]));
+        checkNativeAuthoredEditing(QString::fromLocal8Bit(argv[1]));
         checkIndependentTracking(QString::fromLocal8Bit(argv[1]));
         checkParallelScientificExecution(QString::fromLocal8Bit(argv[1]));
         std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry, tracking and independent simulation\n";

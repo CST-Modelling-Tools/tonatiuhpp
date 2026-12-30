@@ -3,6 +3,49 @@
 #include <stdexcept>
 #include <utility>
 #include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
+#include "libraries/project/PhotonFileWriter.h"
+#include "libraries/project/PhotonFileOptions.h"
+
+class NativePhotonExport
+{
+public:
+    PhotonFileWriter writer;
+    QHash<quintptr, FilePhotonSurface> surfaces;
+
+    bool append(const std::vector<ScientificPhoton>& photons)
+    {
+        QMutexLocker lock(&mutex);
+        std::vector<FilePhotonRecord> records;
+        records.reserve(photons.size());
+        for (const auto& photon : photons)
+            records.push_back({photon.id, photon.pos, photon.surface, photon.isFront});
+        const SurfaceLookup lookup{&surfaces};
+        return writer.savePhotons(records, lookup) == records.size() && !writer.hasExportError();
+    }
+private:
+    struct SurfaceLookup
+    {
+        const QHash<quintptr, FilePhotonSurface>* surfaces;
+        FilePhotonSurface operator()(quintptr id) const
+        {
+            const auto found = surfaces->constFind(id);
+            if (found == surfaces->cend())
+                throw std::runtime_error("Unknown scientific photon occurrence.");
+            return found.value();
+        }
+    };
+    QMutex mutex;
+};
+namespace {
+struct NativePhotonSink
+{
+    std::shared_ptr<NativePhotonExport> target;
+    bool operator()(const std::vector<ScientificPhoton>& photons) const
+    { return target->append(photons); }
+};
+}
 
 bool NativeScientificSession::fail(const QString& message, QString* error)
 {
@@ -21,7 +64,24 @@ QMap<QString, int> NativeScientificSession::catalog(const ScientificLayout& layo
 }
 
 bool NativeScientificSession::prepare(const QString& path, const SimulationConfig& config,
-    bool updateTrackers, QString* error, ScientificRayTracer::HitCallback hit)
+    bool updateTrackers, QString* error, ScientificRayTracer::HitCallback hit,
+    const NativePhotonExportOptions& photons)
+{
+    if (isRunning()) {
+        if (error) *error = "Cannot prepare a simulation while another run is active.";
+        return false;
+    }
+    QString message;
+    using Policy = ScientificProjectReader::TrackerPolicy;
+    auto document = ScientificProjectReader::read(path, &message,
+        updateTrackers ? Policy::UpdateTrackers : Policy::UseStoredPlacements);
+    if (!document) return fail(message, error);
+    return prepare(std::move(document), config, error, std::move(hit), photons);
+}
+
+bool NativeScientificSession::prepare(std::unique_ptr<ScientificDocument> document,
+    const SimulationConfig& config, QString* error, ScientificRayTracer::HitCallback hit,
+    const NativePhotonExportOptions& photons)
 {
     if (isRunning()) {
         if (error) *error = "Cannot prepare a simulation while another run is active.";
@@ -30,25 +90,45 @@ bool NativeScientificSession::prepare(const QString& path, const SimulationConfi
     m_input.reset();
     m_execution.reset();
     m_targets.clear();
+    m_photons.reset();
+    m_photonExportDirectory = photons.directory;
+    m_exportSurfaces.clear();
     m_result = {};
     m_result.scientificBackend = "native";
     m_config = config;
     m_hit = std::move(hit);
     QString message;
     if (!config.validate(&message)) return fail(message, error);
-    using Policy = ScientificProjectReader::TrackerPolicy;
-    auto document = ScientificProjectReader::read(path, &message,
-        updateTrackers ? Policy::UpdateTrackers : Policy::UseStoredPlacements);
-    if (!document) return fail(message, error);
+    if (!document) return fail("No scientific document.", error);
     m_timer.start();
     try {
         m_input.emplace(document->prepare(config.sunWidthDivisions, config.sunHeightDivisions));
-        if (!config.surfacePowerTargets.empty()) {
+        if (!config.surfacePowerTargets.empty() || !photons.directory.isEmpty()) {
             const auto counts = catalog(document->layout());
             QHash<QString, OccurrenceId> ids;
             OccurrenceId id = 2;
             for (auto index : document->layout().traceLeaves())
                 ids.insert(document->layout().node(index).path, id++);
+            if (!photons.directory.isEmpty()) {
+                if (!PhotonExportFileService::validateFileOptions(photons.basename, photons.fileSize, &message) ||
+                    !PhotonExportFileService::validateFreshOutputDirectory(photons.directory, &message))
+                    return fail(message, error);
+                for (const auto& url : photons.surfaceUrls) {
+                    if (counts.value(url) != 1 || !ids.contains(url))
+                        return fail("Photon export target is absent, ambiguous or nontraceable: " + url, error);
+                    m_exportSurfaces.append(ids.value(url));
+                }
+                m_photons = std::make_shared<NativePhotonExport>();
+                m_photons->surfaces.insert(SunOccurrence, {"/Sun", m_input->illumination.launchTransform.inversed()});
+                OccurrenceId photonId = 2;
+                for (auto index : document->layout().traceLeaves()) {
+                    const auto& node = document->layout().node(index);
+                    m_photons->surfaces.insert(photonId++, {node.path, node.worldTransform.inversed()});
+                }
+                m_photons->writer.setParameter("ExportDirectory", photons.directory);
+                m_photons->writer.setParameter("ExportFile", photons.basename);
+                m_photons->writer.setParameter("FileSize", photons.fileSize);
+            }
             for (const auto& target : config.surfacePowerTargets) {
                 if (counts.value(target.surfaceUrl) != 1 || !ids.contains(target.surfaceUrl))
                     return fail("Surface power target is absent, ambiguous or nontraceable: " +
@@ -80,8 +160,15 @@ bool NativeScientificSession::start(QString* error)
         if (error) *error = "Simulation must be prepared before starting.";
         return false;
     }
+    ScientificRayTracer::PhotonSink sink;
+    if (m_photons) {
+        if (!m_photons->writer.startExport())
+            return fail("Cannot initialize the native File photon exporter.", error);
+        sink = NativePhotonSink{m_photons};
+    }
     m_execution.emplace(m_executor.start(std::move(*m_input), m_config.rays,
-        m_config.masterSeed, std::move(m_targets), std::move(m_hit)));
+        m_config.masterSeed, std::move(m_targets), std::move(m_hit), std::move(sink),
+        std::move(m_exportSurfaces)));
     m_input.reset();
     if (!m_execution->started) return fail(m_execution->errorMessage, error);
     m_state = State::Running;
@@ -118,6 +205,14 @@ bool NativeScientificSession::waitForFinished(QString* error)
         !m_result.energyBudget.matches(m_config.rays) ||
         m_execution->surfacePowerCounts.size() != m_config.surfacePowerTargets.size())
         return fail("Scientific integrity failure: incomplete trace.", error);
+    if (m_photons) {
+        m_photons->writer.setPhotonPower(m_result.powerPerRay);
+        if (!m_photons->writer.endExport()) {
+            m_result.exportFailed = true;
+            return fail("Photon export failed to finalize.", error);
+        }
+    }
+    m_result.photonExportPath = m_photonExportDirectory;
     for (std::size_t i=0; i<m_config.surfacePowerTargets.size(); ++i) {
         const auto& t = m_config.surfacePowerTargets[i];
         m_result.surfacePower.push_back({t.surfaceUrl, t.isFront, m_execution->surfacePowerCounts[i]});

@@ -1,0 +1,62 @@
+#include "NativeProjectEditor.h"
+#include <QFileInfo>
+#include <utility>
+
+namespace {
+bool fail(QString* error, const QString& message)
+{
+    if (error) *error = message;
+    return false;
+}
+}
+
+bool NativeProjectEditor::load(const QString& path, QString* error)
+{
+    ProjectDocument candidate;
+    if (!candidate.read(path, error)) return false;
+    auto revision = ScientificProjectReader::interpret(candidate, error,
+        ScientificProjectReader::TrackerPolicy::UseStoredPlacements);
+    if (!revision) return false;
+    m_project = std::move(candidate);
+    m_scientific = std::move(revision);
+    m_sourcePath = QFileInfo(path).absoluteFilePath();
+    return true;
+}
+bool NativeProjectEditor::save(const QString& path, QString* error)
+{
+    if (!isValid()) return fail(error, "No authored project loaded.");
+    // Match existing script save semantics: atomically replace an intentional
+    // output path. Never overwrite an unrelated file through a symlink.
+    if (QFileInfo(path).isSymLink()) return fail(error, "Refusing symbolic-link project destination.");
+    if (!m_project.write(path, true, error)) return false;
+    m_sourcePath = QFileInfo(path).absoluteFilePath();
+    return true;
+}
+bool NativeProjectEditor::setTransformField(const QString& occurrence,
+    const QString& field, const QString& value, QString* error)
+{
+    auto updated = ScientificProjectReader::setTransformField(m_project, occurrence, field, value, error);
+    if (!updated) return false;
+    m_scientific = std::move(updated);
+    return true;
+}
+bool NativeProjectEditor::replaceNodeBody(const QString& occurrence,
+    const QByteArray& body, QString* error)
+{
+    auto updated = ScientificProjectReader::replaceNodeBody(m_project, occurrence, body, error);
+    if (!updated) return false;
+    m_scientific = std::move(updated);
+    return true;
+}
+std::unique_ptr<ScientificDocument> NativeProjectEditor::snapshot(bool updateTrackers, QString* error) const
+{
+    if (!m_scientific) {
+        fail(error, "No authored project loaded.");
+        return {};
+    }
+    if (updateTrackers)
+        return ScientificProjectReader::interpret(m_project, error,
+            ScientificProjectReader::TrackerPolicy::UpdateTrackers);
+    if (error) error->clear();
+    return std::make_unique<ScientificDocument>(*m_scientific);
+}

@@ -19,6 +19,7 @@
 #include "script/ScriptHost.h"
 #ifdef TPP_NATIVE_CLI_ONLY
 #include "core/NativeScientificSession.h"
+#include "libraries/project/NativeProjectEditor.h"
 #include "core/SurfacePowerFiles.h"
 #include <QJsonObject>
 #include <QJSValueIterator>
@@ -207,6 +208,16 @@ QJSValue makeTraceSummary(QJSEngine* engine, const QString& sceneFilePath, ulong
     summary.setProperty("power_per_ray", QJSValue(result.powerPerRay));
     if (!result.scientificBackend.isEmpty()) {
         summary.setProperty("scientific_backend", QJSValue(result.scientificBackend));
+        if (sceneFilePath.isEmpty()) {
+            summary.setProperty("scene_file", QJSValue(QJSValue::NullValue));
+            summary.setProperty("scene_source", QJSValue(QStringLiteral("in_memory")));
+            summary.setProperty("cli_replayable", QJSValue(false));
+        }
+        if (!result.photonExportPath.isEmpty()) {
+            summary.setProperty("no_export", QJSValue(false));
+            summary.setProperty("photon_export", QJSValue(true));
+            summary.setProperty("export_path", QJSValue(result.photonExportPath));
+        }
         summary.setProperty("surface_absorbed", QJSValue(static_cast<double>(result.energyBudget.surfaceAbsorbed)));
         summary.setProperty("air_absorbed", QJSValue(static_cast<double>(result.energyBudget.airAbsorbed)));
         summary.setProperty("escaped", QJSValue(static_cast<double>(result.energyBudget.escaped)));
@@ -346,11 +357,150 @@ int HeadlessScriptApi::runBenchmark(const QString& requestedConfigFileName)
 }
 
 #ifdef TPP_NATIVE_CLI_ONLY
+QString HeadlessScriptApi::nativePath(const QString& path) const
+{
+    auto* host = qobject_cast<ScriptHost*>(m_engine->globalObject().property("__tonatiuhppScriptHost").toQObject());
+    return host ? host->resolvePath(path) : absoluteFilePath(path);
+}
+
+bool HeadlessScriptApi::loadScene(const QString& path)
+{
+    QString error;
+    if (m_pendingTrace || path.trimmed().isEmpty() ||
+        QFileInfo(path).suffix().compare("tnhpp",Qt::CaseInsensitive) != 0) {
+        recordError("tn.loadScene requires a project path and no active trace.");
+        return false;
+    }
+    auto editor = std::make_unique<NativeProjectEditor>();
+    if (!editor->load(nativePath(path), &error)) {
+        recordError("tn.loadScene: " + error);
+        return false;
+    }
+    m_editor = std::move(editor);
+    return true;
+}
+bool HeadlessScriptApi::saveScene(const QString& path)
+{
+    QString error;
+    if (m_pendingTrace || !m_editor || path.trimmed().isEmpty() ||
+        QFileInfo(path).suffix().compare("tnhpp",Qt::CaseInsensitive) != 0) {
+        recordError("tn.saveScene requires a loaded project, output path and no active trace.");
+        return false;
+    }
+    if (!m_editor->save(nativePath(path), &error)) {
+        recordError("tn.saveScene: " + error);
+        return false;
+    }
+    return true;
+}
+QJSValue HeadlessScriptApi::SetValue(const QJSValue& occurrence, const QJSValue& field, const QJSValue& value)
+{
+    QString error;
+    if (!m_editor || m_pendingTrace || !occurrence.isString() || !field.isString() ||
+        (!value.isNumber() && !value.isString())) {
+        m_engine->throwError(QStringLiteral("tn.SetValue requires a loaded project, group URL, transform field and numeric value."));
+        return {};
+    }
+    if (!m_editor->setTransformField(occurrence.toString(), field.toString(), value.toString(), &error))
+        m_engine->throwError("tn.SetValue: " + error);
+    return {};
+}
+bool HeadlessScriptApi::replaceNodeBody(const QString& occurrence, const QString& body)
+{
+    QString error;
+    if (!m_editor || m_pendingTrace) {
+        m_engine->throwError(QStringLiteral("tn.replaceNodeBody requires a loaded project and no active trace."));
+        return false;
+    }
+    if (!m_editor->replaceNodeBody(occurrence, body.toUtf8(), &error)) {
+        m_engine->throwError("tn.replaceNodeBody: " + error);
+        return false;
+    }
+    return true;
+}
+QJSValue HeadlessScriptApi::listSceneNodes()
+{
+    if (!m_editor) {
+        m_engine->throwError(QStringLiteral("tn.listSceneNodes requires a loaded project."));
+        return {};
+    }
+    const auto& layout = m_editor->scientific()->layout();
+    QJSValue nodes = m_engine->newArray(static_cast<uint>(layout.size()));
+    for (std::size_t i = 0; i < layout.size(); ++i) {
+        const auto& node = layout.node(i);
+        auto row = m_engine->newObject();
+        row.setProperty("url", QJSValue(node.path));
+        const QString kind = node.kind == ScientificLayout::Kind::Group ? "group" :
+            node.kind == ScientificLayout::Kind::Surface ? "surface" : "other";
+        row.setProperty("kind", QJSValue(kind));
+        nodes.setProperty(static_cast<quint32>(i), row);
+    }
+    return nodes;
+}
+bool HeadlessScriptApi::prepareNative(NativeScientificSession& session, const QJSValue& options,
+    const SimulationConfig& config, bool allowExport, QString* file, QString* error)
+{
+    const auto scene = options.property("scene");
+    const auto update = options.property("updateTrackers");
+    const auto noExport = options.property("noExport");
+    const auto directory = options.property("photonExportDir");
+    if ((!update.isUndefined() && !update.isBool()) ||
+        (!scene.isUndefined() && (!scene.isString() || scene.toString().trimmed().isEmpty())) ||
+        !noExport.isBool() ||
+        (noExport.toBool() && !directory.isUndefined()) ||
+        (!noExport.toBool() && (!allowExport || !directory.isString() || directory.toString().trimmed().isEmpty()))) {
+        *error = "Invalid native trace options; use noExport:true or synchronous noExport:false with photonExportDir.";
+        return false;
+    }
+    NativePhotonExportOptions photons;
+    if (!noExport.toBool()) {
+        photons.directory = nativePath(directory.toString());
+        const auto name = options.property("photonFileName");
+        const auto size = options.property("photonFileSize");
+        const auto targets = options.property("photonSurfaces");
+        if ((!name.isUndefined() && !name.isString()) ||
+            (!size.isUndefined() && !size.isNumber() && !size.isString()) ||
+            (!targets.isUndefined() && !targets.isArray())) {
+            *error = "Invalid File photon export options.";
+            return false;
+        }
+        if (!name.isUndefined()) photons.basename = name.toString();
+        if (!size.isUndefined()) photons.fileSize = size.toString();
+        if (targets.isArray()) {
+            for (quint32 i = 0; i < targets.property("length").toUInt(); ++i) {
+                const auto target = targets.property(i);
+                if (!target.isString() || target.toString().isEmpty() ||
+                    photons.surfaceUrls.contains(target.toString())) {
+                    *error = "Invalid or duplicate photon export target.";
+                    return false;
+                }
+                photons.surfaceUrls.append(target.toString());
+            }
+        }
+    } else if (!options.property("photonFileName").isUndefined() ||
+               !options.property("photonFileSize").isUndefined() ||
+               !options.property("photonSurfaces").isUndefined()) {
+        *error = "File photon options require an export directory.";
+        return false;
+    }
+    if (!scene.isUndefined()) {
+        *file = nativePath(scene.toString());
+        return session.prepare(*file, config, update.toBool(), error, {}, photons);
+    }
+    file->clear();
+    if (!m_editor) {
+        *error = "Load a project or specify options.scene before tracing.";
+        return false;
+    }
+    auto document = m_editor->snapshot(update.toBool(), error);
+    return document && session.prepare(std::move(document), config, error, {}, photons);
+}
+
 QJSValue HeadlessScriptApi::runSurfacePowerAnalysis(const QJSValue& options)
 {
     const QString prefix = "tn.runSurfacePowerAnalysis: ";
     if (m_pendingTrace || !options.isObject() || options.isArray() || options.isCallable()) {
-        recordError(prefix + "Expected a file-based options object and no active trace.");
+        recordError(prefix + "Expected an options object and no active trace.");
         return {};
     }
     const QStringList keys{"scene", "rays", "seed", "updateTrackers", "surfaces", "outputDir"};
@@ -364,13 +514,15 @@ QJSValue HeadlessScriptApi::runSurfacePowerAnalysis(const QJSValue& options)
     }
     const auto scene = options.property("scene");
     const auto output = options.property("outputDir");
-    if (!scene.isString() || scene.toString().trimmed().isEmpty() ||
+    const bool live = scene.isUndefined();
+    if ((!live && (!scene.isString() || scene.toString().trimmed().isEmpty())) ||
+        (live && !m_editor) ||
         (!output.isUndefined() && (!output.isString() || output.toString().trimmed().isEmpty()))) {
-        recordError(prefix + "Specify a saved scene path and optionally a new output directory.");
+        recordError(prefix + "Load a project or specify a saved scene path; optionally specify a new output directory.");
         return {};
     }
     auto* host = qobject_cast<ScriptHost*>(m_engine->globalObject().property("__tonatiuhppScriptHost").toQObject());
-    const QString path = host ? host->resolvePath(scene.toString()) : absoluteFilePath(scene.toString());
+    const QString path = live ? QString() : nativePath(scene.toString());
     const QString directory = output.isUndefined() ? QString() :
         (host ? host->resolvePath(output.toString()) : absoluteFilePath(output.toString()));
     QJsonObject parameters = QJsonObject::fromVariantMap(options.toVariant().toMap());
@@ -384,10 +536,12 @@ QJSValue HeadlessScriptApi::runSurfacePowerAnalysis(const QJSValue& options)
     NativeScientificSession session;
     if (!SurfacePowerFiles::parseAnalysisParameters(parameters, &config, &updateTrackers, &error) ||
         (!directory.isEmpty() && !SurfacePowerFiles::validateNewResultDirectory(directory, &error)) ||
-        !session.prepare(path, config, updateTrackers, &error) ||
+        !(live ? session.prepare(m_editor->snapshot(updateTrackers, &error), config, &error) :
+                  session.prepare(path, config, updateTrackers, &error)) ||
         !session.start(&error) || !session.waitForFinished(&error) ||
         (!directory.isEmpty() && !SurfacePowerFiles::saveSurfacePowerResults(directory, path,
-            static_cast<ulong>(config.masterSeed), updateTrackers, false, session.result(), &error))) {
+            static_cast<ulong>(config.masterSeed), updateTrackers, false, session.result(), &error,
+            live, live, live ? m_editor->sourcePath() : QString()))) {
         recordError(prefix + error);
         return {};
     }
@@ -411,11 +565,13 @@ QJSValue HeadlessScriptApi::traceScene(const QJSValue& optionsValue)
     }
 
     const QJSValue sceneValue = optionsValue.property("scene");
+#ifndef TPP_NATIVE_CLI_ONLY
     if (!sceneValue.isString() || sceneValue.toString().trimmed().isEmpty()) {
         recordError("tn.traceScene failed: options.scene must be a non-empty scene path.");
         return QJSValue();
     }
 
+#endif
     ulong rays = 0;
     QString errorMessage;
     const QJSValue raysValue = optionsValue.property("rays");
@@ -431,26 +587,21 @@ QJSValue HeadlessScriptApi::traceScene(const QJSValue& optionsValue)
         return QJSValue();
     }
 
+#ifndef TPP_NATIVE_CLI_ONLY
     const QJSValue noExportValue = optionsValue.property("noExport");
     if (!noExportValue.isBool() || !noExportValue.toBool()) {
         recordError("tn.traceScene failed: options.noExport must be true; photon export is not supported in headless scripts.");
         return QJSValue();
     }
 
+#endif
     QString sceneFileName = sceneValue.toString();
 #ifdef TPP_NATIVE_CLI_ONLY
-    auto* host = qobject_cast<ScriptHost*>(m_engine->globalObject().property("__tonatiuhppScriptHost").toQObject());
-    if (host) sceneFileName = host->resolvePath(sceneFileName);
     NativeScientificSession session;
     SimulationConfig config;
     config.rays = rays;
     config.masterSeed = seed;
-    const QJSValue update = optionsValue.property("updateTrackers");
-    if (!update.isUndefined() && !update.isBool()) {
-        recordError("tn.traceScene failed: options.updateTrackers must be boolean.");
-        return QJSValue();
-    }
-    if (!session.prepare(sceneFileName, config, update.toBool(), &errorMessage)
+    if (!prepareNative(session, optionsValue, config, true, &sceneFileName, &errorMessage)
 #else
     TonatiuhCore::initializeCoin();
     auto plugins = std::make_shared<CorePluginRegistry>();
@@ -477,7 +628,7 @@ QJSValue HeadlessScriptApi::traceScene(const QJSValue& optionsValue)
         return QJSValue();
     }
 
-    return makeTraceSummary(m_engine, absoluteFilePath(sceneFileName), rays, seed, session.result());
+    return makeTraceSummary(m_engine, sceneFileName.isEmpty() ? QString() : absoluteFilePath(sceneFileName), rays, seed, session.result());
 }
 
 QJSValue HeadlessScriptApi::startTrace(const QJSValue& options)
@@ -490,9 +641,11 @@ QJSValue HeadlessScriptApi::startTrace(const QJSValue& options)
         return failStartTrace(m_engine, "options must be an object.");
 
     const QJSValue sceneValue = options.property("scene");
+#ifndef TPP_NATIVE_CLI_ONLY
     if (!sceneValue.isString() || sceneValue.toString().trimmed().isEmpty())
         return failStartTrace(m_engine, "options.scene must be a non-empty scene path.");
 
+#endif
     ulong rays = 0;
     QString error;
     const QJSValue raysValue = options.property("rays");
@@ -505,6 +658,7 @@ QJSValue HeadlessScriptApi::startTrace(const QJSValue& options)
     if (!seedValue.isUndefined()
         && !readIntegerOption(seedValue, "options.seed", true, &seed, &error))
         return failStartTrace(m_engine, error);
+#ifndef TPP_NATIVE_CLI_ONLY
     const QJSValue noExport = options.property("noExport");
     if (!noExport.isBool() || !noExport.toBool())
         return failStartTrace(m_engine, "options.noExport must be true; photon export is not supported.");
@@ -515,15 +669,14 @@ QJSValue HeadlessScriptApi::startTrace(const QJSValue& options)
         .property("__tonatiuhppScriptHost").toQObject());
     const QString path = host ? host->resolvePath(sceneValue.toString())
                               : absoluteFilePath(sceneValue.toString());
+#endif
 #ifdef TPP_NATIVE_CLI_ONLY
+    QString path;
     auto session = std::make_unique<HeadlessTraceSession>();
     SimulationConfig config;
     config.rays = rays;
     config.masterSeed = seed;
-    const QJSValue update = options.property("updateTrackers");
-    if (!update.isUndefined() && !update.isBool())
-        return failStartTrace(m_engine, "options.updateTrackers must be boolean.");
-    if (!session->prepare(path, config, update.toBool(), &error) || !session->start(&error))
+    if (!prepareNative(*session, options, config, false, &path, &error) || !session->start(&error))
         return failStartTrace(m_engine, QString("cannot start %1: %2").arg(path, error));
 #else
     TonatiuhCore::initializeCoin();
@@ -545,14 +698,14 @@ QJSValue HeadlessScriptApi::startTrace(const QJSValue& options)
 
 #endif
     m_pendingTrace = std::move(session);
-    m_pendingSceneFile = absoluteFilePath(path);
+    m_pendingSceneFile = path.isEmpty() ? QString() : absoluteFilePath(path);
     m_pendingRays = rays;
     m_pendingSeed = seed;
     QJSValue started = m_engine->newObject();
     started.setProperty("status", QJSValue(QStringLiteral("running")));
     started.setProperty("rays_requested", QJSValue(static_cast<double>(rays)));
     started.setProperty("seed", QJSValue(static_cast<double>(seed)));
-    started.setProperty("scene_file", QJSValue(m_pendingSceneFile));
+    started.setProperty("scene_file", m_pendingSceneFile.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(m_pendingSceneFile));
     return started;
 }
 
@@ -776,11 +929,13 @@ int HeadlessScriptHost::runScript(const QString& fileName) const
     getScene: sceneApi.getScene,
     Clear: sceneApi.Clear,
     InsertScene: sceneApi.InsertScene,
-    saveScene: sceneApi.saveScene,
-    loadScene: sceneApi.loadScene,
+    saveScene: sceneApi.saveScene || api.saveScene,
+    loadScene: sceneApi.loadScene || api.loadScene,
     FindInterception: sceneApi.FindInterception,
     ChangeSunPosition: sceneApi.ChangeSunPosition,
-    SetValue: sceneApi.SetValue,
+    SetValue: sceneApi.SetValue || api.SetValue,
+    replaceNodeBody: api.replaceNodeBody,
+    listSceneNodes: api.listSceneNodes,
     SetRaysGrid: sceneApi.SetRaysGrid,
     SetRaysNumber: sceneApi.SetRaysNumber,
     SetExportAllPhotonMap: sceneApi.SetExportAllPhotonMap,

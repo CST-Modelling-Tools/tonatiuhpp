@@ -1,0 +1,25 @@
+#pragma once
+
+#include <memory>
+#include "ProjectDocument.h"
+#include "ScientificProjectReader.h"
+
+// One authored byte document plus its validated, derived scientific revision.
+// Changes commit together. No graphics object or legacy node is authoritative.
+class TONATIUH_LIBRARIES NativeProjectEditor
+{
+public:
+    bool load(const QString& path, QString* error);
+    bool save(const QString& path, QString* error);
+    bool setTransformField(const QString& occurrence, const QString& field,
+                           const QString& value, QString* error);
+    bool replaceNodeBody(const QString& occurrence, const QByteArray& body, QString* error);
+    std::unique_ptr<ScientificDocument> snapshot(bool updateTrackers, QString* error) const;
+    bool isValid() const { return bool(m_scientific); }
+    const QString& sourcePath() const { return m_sourcePath; }
+    const ScientificDocument* scientific() const { return m_scientific.get(); }
+private:
+    ProjectDocument m_project;
+    std::unique_ptr<ScientificDocument> m_scientific;
+    QString m_sourcePath;
+};
