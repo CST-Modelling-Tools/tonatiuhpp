@@ -1,0 +1,627 @@
+#include "ScientificProjectReader.h"
+#include "ProjectDocument.h"
+
+#include <QHash>
+#include <QSet>
+#include <QList>
+#include <QRegularExpression>
+#include <cmath>
+#include <initializer_list>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include "libraries/math/gcf.h"
+#include "libraries/optics/OpticalMaterial.h"
+
+namespace {
+[[noreturn]] void reject(const QString& message)
+{
+    throw std::invalid_argument(message.toStdString());
+}
+
+enum class Kind { Word, String, Open, Close, List, End };
+struct Token { Kind kind; QByteArray value; };
+
+struct Node;
+using NodePtr = std::shared_ptr<const Node>;
+struct Item {
+    Token token;
+    NodePtr node;
+};
+struct Node {
+    QByteArray type;
+    QByteArray name;
+    std::vector<Item> items;
+};
+
+// Consume the already validated project bytes, preserving quoted-vs-bare
+// values. The supported grammar is intentionally smaller than Inventor.
+class Parser
+{
+public:
+    explicit Parser(const ProjectDocument& project): m_bytes(project.bytes())
+    {
+        for (const auto& block : project.blocks())
+            if (block.delimiter == '[')
+                m_listEnds.insert(block.begin, block.end);
+    }
+    NodePtr parse()
+    {
+        auto root = node(0);
+        if (peek().kind != Kind::End)
+            reject("Unexpected data following project root.");
+        return root;
+    }
+
+private:
+    Token next()
+    {
+        while (m_pos < m_bytes.size()) {
+            const char c = m_bytes.at(m_pos++);
+            if (c == '#') {
+                while (m_pos < m_bytes.size() && m_bytes.at(m_pos) != '\n' && m_bytes.at(m_pos) != '\r')
+                    ++m_pos;
+            } else if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ',') {
+                continue;
+            } else if (c == '{' || c == '}') {
+                return {c == '{' ? Kind::Open : Kind::Close, QByteArray(1, c)};
+            } else if (c == '[') {
+                // Reuse the validated structural block index; only field
+                // declaration lists are accepted by the semantic schema.
+                const auto end = m_listEnds.constFind(m_pos-1);
+                if (end == m_listEnds.cend()) reject("Missing list block index.");
+                const QByteArray raw=m_bytes.mid(m_pos,end.value()-m_pos-1);
+                m_pos = end.value();
+                return {Kind::List, raw};
+            } else if (c == '"') {
+                QByteArray value;
+                while (m_pos < m_bytes.size()) {
+                    const char d = m_bytes.at(m_pos++);
+                    if (d == '"') return {Kind::String, value};
+                    if (d == '\\') {
+                        if (m_pos == m_bytes.size()) reject("Incomplete quoted value.");
+                        const char e = m_bytes.at(m_pos++);
+                        if (e != '"' && e != '\\')
+                            reject("Unsupported string escape in authored project.");
+                        value.append(e);
+                    } else value.append(d);
+                }
+                reject("Incomplete quoted value.");
+            } else if (c == ']') {
+                reject("Unexpected list delimiter.");
+            } else {
+                const auto start = m_pos - 1;
+                while (m_pos < m_bytes.size()) {
+                    const char d = m_bytes.at(m_pos);
+                    if (d == ' ' || d == '\t' || d == '\r' || d == '\n' ||
+                        d == ',' || d == '#' || d == '{' || d == '}' ||
+                        d == '[' || d == ']' || d == '"') break;
+                    ++m_pos;
+                }
+                return {Kind::Word, m_bytes.mid(start, m_pos - start)};
+            }
+        }
+        return {Kind::End, {}};
+    }
+
+    const Token& peek()
+    {
+        if (!m_pending) m_pending = next();
+        return *m_pending;
+    }
+    Token take()
+    {
+        if (!m_pending) return next();
+        Token result = std::move(*m_pending);
+        m_pending.reset();
+        return result;
+    }
+    QByteArray word()
+    {
+        Token t = take();
+        if (t.kind != Kind::Word) reject("Expected authored identifier.");
+        return t.value;
+    }
+
+    NodePtr node(int depth)
+    {
+        Token first = take();
+        return nodeFrom(std::move(first), depth);
+    }
+    NodePtr nodeFrom(Token first, int depth)
+    {
+        if (depth > 256 || first.kind != Kind::Word)
+            reject("Invalid or excessively nested authored node.");
+        if (first.value == "USE") {
+            const auto name = word();
+            if (m_ambiguous.contains(name) || !m_definitions.contains(name))
+                reject("Unresolved or ambiguous USE: " + QString::fromUtf8(name));
+            return m_definitions.value(name);
+        }
+        auto n = std::make_shared<Node>();
+        if (first.value == "DEF") {
+            n->name = word();
+            n->type = word();
+        } else n->type = first.value;
+        if (take().kind != Kind::Open)
+            reject("Expected node opening brace for " + QString::fromUtf8(n->type));
+        while (peek().kind != Kind::Close) {
+            Token t = take();
+            if (t.kind == Kind::End || t.kind == Kind::Open)
+                reject("Malformed body for " + QString::fromUtf8(n->type));
+            if (t.kind == Kind::Word &&
+                (t.value == "DEF" || t.value == "USE" || peek().kind == Kind::Open)) {
+                n->items.push_back({{}, nodeFrom(std::move(t), depth + 1)});
+            } else n->items.push_back({std::move(t), {}});
+        }
+        take();
+        if (!n->name.isEmpty()) {
+            if (m_definitions.contains(n->name)) m_ambiguous.insert(n->name);
+            m_definitions.insert(n->name, n);
+        }
+        return n;
+    }
+
+    const QByteArray& m_bytes;
+    QHash<qsizetype,qsizetype> m_listEnds;
+    qsizetype m_pos = 0;
+    std::optional<Token> m_pending;
+    QHash<QByteArray, NodePtr> m_definitions;
+    QSet<QByteArray> m_ambiguous;
+};
+
+void expectType(const NodePtr& node, const QByteArray& type)
+{
+    if (!node || node->type != type)
+        reject("Expected " + QString::fromUtf8(type));
+}
+
+// Known fields and their exact arities. -1 denotes a node, -2 a metadata
+// list. An extra field is never silently discarded from a scientific node.
+class Fields
+{
+public:
+    using Schema = QHash<QByteArray, int>;
+    Fields(const NodePtr& node, Schema schema)
+    {
+        schema.insert("fields", -2);
+        for (std::size_t i = 0; i < node->items.size();) {
+            const auto& key = node->items[i++];
+            if (key.node || key.token.kind != Kind::Word)
+                reject("Expected field name in " + QString::fromUtf8(node->type));
+            const auto k = key.token.value;
+            if (!schema.contains(k) || m_values.contains(k))
+                reject("Unsupported or duplicate field " + QString::fromUtf8(node->type + "." + k));
+            const int arity = schema.value(k);
+            const auto count = static_cast<std::size_t>(arity < 0 ? 1 : arity);
+            if (count > node->items.size() - i)
+                reject("Missing value for " + QString::fromUtf8(k));
+            std::vector<Item> values;
+            for (std::size_t j = 0; j < count; ++j) {
+                const auto& v = node->items[i++];
+                if ((arity == -1 && !v.node) ||
+                    (arity == -2 && (v.node || v.token.kind != Kind::List)) ||
+                    (arity >= 0 && (v.node || (v.token.kind != Kind::Word && v.token.kind != Kind::String))))
+                    reject("Unexpected value type for " + QString::fromUtf8(k));
+                values.push_back(v);
+            }
+            m_values.insert(k, std::move(values));
+        }
+    }
+
+    bool has(const QByteArray& key) const { return m_values.contains(key); }
+    NodePtr child(const QByteArray& key) const
+    {
+        if (!has(key)) return {};
+        return m_values.value(key).front().node;
+    }
+    QByteArray atom(const QByteArray& key, const QByteArray& fallback, Kind kind = Kind::Word) const
+    {
+        if (!has(key)) return fallback;
+        const auto v = m_values.value(key).front().token;
+        if (v.kind != kind) reject("Invalid scalar type for " + QString::fromUtf8(key));
+        return v.value;
+    }
+    double number(const QByteArray& key, double fallback, bool units = false, std::size_t index = 0) const
+    {
+        if (!has(key)) return fallback;
+        const auto v = m_values.value(key).at(index).token;
+        if (v.kind != Kind::Word) reject("Expected numeric field " + QString::fromUtf8(key));
+        QByteArray value = v.value;
+        double scale = 1.;
+        if (units && value.endsWith('d')) { scale = gcf::degree; value.chop(1); }
+        bool ok = false;
+        const double result = value.toDouble(&ok)*scale;
+        if (!ok || !std::isfinite(result)) reject("Invalid numeric field " + QString::fromUtf8(key));
+        return result;
+    }
+    double floatNumber(const QByteArray& key, double fallback, std::size_t index = 0) const
+    {
+        const float value=static_cast<float>(number(key,fallback,false,index));
+        if (!std::isfinite(value)) reject("Invalid float-authored field "+QString::fromUtf8(key));
+        return value;
+    }
+    QByteArray list(const QByteArray& key) const
+    {
+        if (!has(key)) return {};
+        const auto v=m_values.value(key).front().token;
+        if (v.kind!=Kind::List) reject("Expected bracketed list for "+QString::fromUtf8(key));
+        return v.value;
+    }
+    vec3d vector(const QByteArray& key, vec3d fallback) const
+    {
+        return {floatNumber(key, fallback.x, 0), floatNumber(key, fallback.y, 1),
+                floatNumber(key, fallback.z, 2)};
+    }
+private:
+    QHash<QByteArray, std::vector<Item>> m_values;
+};
+
+int choice(const QByteArray& value, std::initializer_list<QByteArray> names)
+{
+    int i = 0;
+    for (const auto& name : names) {
+        if (value == name) return i;
+        ++i;
+    }
+    reject("Unsupported enumeration: " + QString::fromUtf8(value));
+}
+
+double positive(double number)
+{
+    if (!(number > 0.)) reject("Expected a positive scientific parameter.");
+    return number;
+}
+double nonnegative(double number)
+{
+    if (number < 0.) reject("Expected a nonnegative scientific parameter.");
+    return number;
+}
+
+Transform placement(const NodePtr& node)
+{
+    if (!node) return Transform::Identity;
+    expectType(node, "TTransform");
+    Fields f(node, {{"translation",3},{"rotation",4},{"scale",3}});
+    const auto t = f.vector("translation", {0.,0.,0.});
+    const auto s = f.vector("scale", {1.,1.,1.});
+    if (s.x == 0. || s.y == 0. || s.z == 0.) reject("Singular authored scale.");
+    const auto axis = f.vector("rotation", {0.,0.,1.});
+    const auto angle = f.floatNumber("rotation", 0., 3)*gcf::degree;
+    if (angle != 0. && (!(axis.norm2() > 0.) || !std::isfinite(axis.norm2())))
+        reject("Invalid authored rotation axis.");
+    const auto r = angle == 0. ? Transform::Identity : Transform::rotate(angle, axis);
+    const Transform result=Transform::translate(t)*r*Transform::scale(s.x,s.y,s.z);
+    const auto direct=result.getMatrix(), inverse=result.inversed().getMatrix();
+    for (int i=0;i<4;++i)
+        for (int j=0;j<4;++j)
+            if (!std::isfinite(direct->m[i][j]) || !std::isfinite(inverse->m[i][j]))
+                reject("Nonfinite authored placement matrix.");
+    return result;
+}
+
+std::shared_ptr<const SurfaceGeometry> shape(const NodePtr& n)
+{
+    if (!n) return std::make_shared<SurfaceGeometry>();
+    if (n->type == "ShapePlanar") { Fields f(n, {}); return std::make_shared<SurfaceGeometry>(); }
+    if (n->type == "ShapeSphere") { Fields f(n, {}); return std::make_shared<SphereSurfaceGeometry>(); }
+    if (n->type == "ShapeCube") { Fields f(n, {}); return std::make_shared<CubeSurfaceGeometry>(); }
+    if (n->type == "ShapeCylinder") {
+        Fields f(n, {{"caps",1}});
+        return std::make_shared<CylinderSurfaceGeometry>(choice(f.atom("caps","none"), {"none","bottom","top","both"}));
+    }
+    if (n->type == "ShapeCone") {
+        Fields f(n, {{"dr",1}});
+        return std::make_shared<ConeSurfaceGeometry>(f.number("dr",-1.));
+    }
+    if (n->type == "ShapeParabolic") {
+        Fields f(n, {{"fX",1},{"fY",1}});
+        const double x = f.number("fX",1.), y = f.number("fY",1.);
+        if (x == 0. || y == 0.) reject("Zero parabolic focal length.");
+        return std::make_shared<ParabolicSurfaceGeometry>(x,y);
+    }
+    if (n->type == "ShapeElliptic" || n->type == "ShapeHyperbolic") {
+        Fields f(n, {{"aX",1},{"aY",1},{"aZ",1}});
+        const double x = positive(f.number("aX",1.)), y = positive(f.number("aY",1.)), z = positive(f.number("aZ",1.));
+        if (n->type == "ShapeElliptic") return std::make_shared<EllipticSurfaceGeometry>(x,y,z);
+        return std::make_shared<HyperbolicSurfaceGeometry>(x,y,z);
+    }
+    reject("Unsupported scientific shape: " + QString::fromUtf8(n->type));
+}
+
+std::shared_ptr<const ProfileGeometry> profile(const NodePtr& n)
+{
+    if (!n) return std::make_shared<BoxProfileGeometry>(1.,1.);
+    if (n->type == "ProfileBox") {
+        Fields f(n, {{"uSize",1},{"vSize",1}});
+        return std::make_shared<BoxProfileGeometry>(positive(f.number("uSize",1.,true)),positive(f.number("vSize",1.,true)));
+    }
+    if (n->type == "ProfileRectangular") {
+        Fields f(n, {{"uMin",1},{"uMax",1},{"vMin",1},{"vMax",1}});
+        double u0=f.number("uMin",-.5,true), u1=f.number("uMax",.5,true);
+        double v0=f.number("vMin",-.5,true), v1=f.number("vMax",.5,true);
+        if (!(u0 < u1 && v0 < v1)) reject("Invalid rectangular profile limits.");
+        return std::make_shared<RectangularProfileGeometry>(u0,u1,v0,v1);
+    }
+    if (n->type == "ProfileCircular") {
+        Fields f(n, {{"rMin",1},{"rMax",1},{"phiMin",1},{"phiMax",1}});
+        double r0=nonnegative(f.number("rMin",0.)), r1=positive(f.number("rMax",1.));
+        double p0=f.number("phiMin",-180.*gcf::degree,true), p1=f.number("phiMax",180.*gcf::degree,true);
+        if (!(r0 < r1 && p0 < p1)) reject("Invalid circular profile limits.");
+        return std::make_shared<CircularProfileGeometry>(r0,r1,p0,p1);
+    }
+    if (n->type == "ProfileRegular") {
+        Fields f(n, {{"r",1},{"n",1}});
+        double count = f.number("n",6.);
+        if (count < 3. || count > 100000. || std::floor(count) != count) reject("Invalid polygon side count.");
+        return std::make_shared<RegularProfileGeometry>(positive(f.number("r",1.)),static_cast<int>(count));
+    }
+    if (n->type == "ProfileTriangle") {
+        Fields f(n, {{"a",2},{"b",2},{"c",2}});
+        const vec2d a(f.floatNumber("a",.5,0),f.floatNumber("a",-.5,1));
+        const vec2d b(f.floatNumber("b",-.5,0),f.floatNumber("b",.5,1));
+        const vec2d c(f.floatNumber("c",-.5,0),f.floatNumber("c",-.5,1));
+        const vec2d ac=a-c, bc=b-c;
+        const double determinant=cross(ac,bc);
+        if (!std::isfinite(determinant) || determinant==0.) reject("Degenerate triangle profile.");
+        Box2D box;
+        box.expand(a); box.expand(b); box.expand(c);
+        return std::make_shared<TriangleProfileGeometry>(ac,bc,c,determinant,box);
+    }
+    if (n->type == "ProfilePolygon") {
+        Fields f(n, {{"points",-2}});
+        QPolygonF polygon;
+        if (f.has("points")) {
+            // MFVec2f is a float-authored field. Preserve its storage precision.
+            const auto values=QString::fromUtf8(f.list("points")).split(
+                QRegularExpression("[,\\s]+"),Qt::SkipEmptyParts);
+            if (values.size()<6 || values.size()%2!=0 || values.size()>200000)
+                reject("Invalid polygon point list.");
+            for (qsizetype i=0;i<values.size();i+=2) {
+                bool xOk=false,yOk=false;
+                const float x=values[i].toFloat(&xOk), y=values[i+1].toFloat(&yOk);
+                if (!xOk || !yOk || !std::isfinite(x) || !std::isfinite(y))
+                    reject("Unsupported or invalid polygon point value.");
+                polygon.append(QPointF(x,y));
+            }
+        } else {
+            polygon << QPointF(0.,0.) << QPointF(.5,0.) << QPointF(.5,.5)
+                    << QPointF(-.5,.5) << QPointF(-.5,-.5) << QPointF(0.,-.5);
+        }
+        Box2D box;
+        for (const auto& point : polygon) box.expand(vec2d(point.x(),point.y()));
+        if (!(box.area()>0.)) reject("Degenerate polygon profile bounds.");
+        return std::make_shared<PolygonProfileGeometry>(polygon,box);
+    }
+    reject("Unsupported scientific profile: " + QString::fromUtf8(n->type));
+}
+
+std::shared_ptr<const OpticalMaterial> material(const NodePtr& n)
+{
+    if (!n) return std::make_shared<AbsorbingMaterial>();
+    if (n->type == "MaterialAbsorber") { Fields f(n, {}); return std::make_shared<AbsorbingMaterial>(); }
+    if (n->type == "MaterialTransparent") { Fields f(n, {}); return {}; } // legacy non-intersecting leaf
+    if (n->type == "MaterialVirtual") { Fields f(n, {}); return std::make_shared<PassThroughMaterial>(); }
+    if (n->type == "MaterialSpecular") {
+        Fields f(n, {{"reflectivity",1},{"distribution",1},{"slope",1}});
+        const double reflectivity = nonnegative(f.number("reflectivity",.95));
+        if (reflectivity > 1.) reject("Invalid specular reflectivity.");
+        return std::make_shared<SpecularOpticalMaterial>(reflectivity,
+            choice(f.atom("distribution","Gaussian"), {"pillbox","Gaussian"}),nonnegative(f.number("slope",.002)));
+    }
+    if (n->type == "MaterialFresnelUnpolarized") {
+        Fields f(n, {{"nFront",1},{"nBack",1},{"distribution",1},{"slope",1}});
+        return std::make_shared<FresnelOpticalMaterial>(positive(f.number("nFront",1.)),positive(f.number("nBack",1.5)),
+            choice(f.atom("distribution","Gaussian"), {"pillbox","Gaussian"}),nonnegative(f.number("slope",.002)));
+    }
+    if (n->type == "MaterialRough") {
+        Fields f(n, {{"specular",1},{"diffuse",1},{"distribution",1},{"roughness",1}});
+        double s=nonnegative(f.number("specular",0.)), d=nonnegative(f.number("diffuse",1.));
+        if (s+d > 1.) reject("Invalid rough material probabilities.");
+        return std::make_shared<RoughOpticalMaterial>(s,d,choice(f.atom("distribution","Beckmann"),{"Beckmann","Trowbridge"}),nonnegative(f.number("roughness",0.)));
+    }
+    reject("Unsupported optical material: " + QString::fromUtf8(n->type));
+}
+
+std::shared_ptr<const SolarDistribution> solar(const NodePtr& n)
+{
+    if (!n || n->type == "SunShapePillbox") {
+        double theta=4.65e-3;
+        if (n) { Fields f(n, {{"thetaMax",1}}); theta=nonnegative(f.number("thetaMax",theta)); }
+        if (theta > gcf::pi/2.) reject("Invalid sun angular radius.");
+        return std::make_shared<PillboxDistribution>(theta,std::sin(theta));
+    }
+    if (n->type == "SunGaussian") {
+        Fields f(n, {{"sigma",1}});
+        double sigma=positive(f.number("sigma",2.51e-3));
+        if (sigma>gcf::pi/20.) reject("Gaussian solar extent exceeds a hemisphere.");
+        return std::make_shared<GaussianDistribution>(sigma);
+    }
+    if (n->type == "SunBuie") {
+        Fields f(n, {{"csr",1}});
+        const double csr=positive(f.number("csr",.02));
+        if (csr < .000001 || csr > .849) reject("Circumsolar ratio outside the legacy Buie range.");
+        return std::make_shared<BuieDistribution>(csr);
+    }
+    reject("Unsupported sun distribution: " + QString::fromUtf8(n->type));
+}
+
+std::shared_ptr<const AtmosphericTransmission> air(const NodePtr& n)
+{
+    if (!n) return {};
+    if (n->type == "AirVacuum") { Fields f(n, {}); return {}; }
+    if (n->type == "AirExponential") {
+        Fields f(n, {{"constant",1}});
+        return std::make_shared<ExponentialTransmission>(nonnegative(f.number("constant",.001)));
+    }
+    if (n->type == "AirMirval") { Fields f(n, {}); return std::make_shared<MirvalTransmission>(); }
+    if (n->type == "AirPolynomial") {
+        Fields f(n, {{"coefficients",1},{"a0",1},{"a1",1},{"a2",1},{"a3",1}});
+        if (f.atom("coefficients","Custom") != "Custom")
+            reject("Polynomial preset evaluation is not supported by the independent reader.");
+        return std::make_shared<PolynomialTransmission>(f.number("a0",1.),f.number("a1",0.),f.number("a2",0.),f.number("a3",0.));
+    }
+    reject("Unsupported atmospheric transmission: " + QString::fromUtf8(n->type));
+}
+
+ScientificWorld world(const NodePtr& n)
+{
+    ScientificWorld result;
+    double azimuth=0., elevation=90.;
+    NodePtr sun;
+    if (n) {
+        expectType(n,"WorldKit");
+        Fields f(n, {{"sun",-1},{"air",-1},{"location",-1},{"terrain",-1},{"camera",-1}});
+        if (auto location=f.child("location")) expectType(location,"LocationNode");
+        if (auto terrain=f.child("terrain")) expectType(terrain,"TerrainKit");
+        if (auto camera=f.child("camera")) expectType(camera,"TCameraKit");
+        sun=f.child("sun");
+        if (auto a=f.child("air")) {
+            expectType(a,"AirKit");
+            Fields af(a, {{"transmission",-1}});
+            result.air=air(af.child("transmission"));
+        }
+    }
+    NodePtr distribution;
+    if (sun) {
+        expectType(sun,"SunKit");
+        Fields f(sun, {{"position",-1},{"shape",-1},{"aperture",-1}});
+        distribution=f.child("shape");
+        if (auto p=f.child("position")) {
+            expectType(p,"SunPosition");
+            Fields pf(p, {{"azimuth",1},{"elevation",1},{"irradiance",1},{"trackable",1}});
+            azimuth=pf.number("azimuth",0.);
+            elevation=pf.number("elevation",90.);
+            result.irradiance=nonnegative(pf.number("irradiance",1000.));
+            choice(pf.atom("trackable","TRUE"), {"FALSE","TRUE"});
+        }
+        if (auto a=f.child("aperture")) {
+            expectType(a,"SunAperture");
+            Fields af(a, {{"disabledNodes",1}});
+            result.disabledPaths=QString::fromUtf8(af.atom("disabledNodes",{},Kind::String)).split(';',Qt::SkipEmptyParts);
+        }
+    }
+    if (elevation < -90. || elevation > 90.) reject("Invalid solar elevation.");
+    // Native double-precision transforms using the existing numerical
+    // implementation, not a reconstruction of Coin's quaternion arithmetic.
+    result.worldToSun=(Transform::rotateZ(-azimuth*gcf::degree)*
+                       Transform::rotateX((90.+elevation)*gcf::degree)).inversed();
+    result.solar=solar(distribution);
+    return result;
+}
+
+class LayoutImporter
+{
+public:
+    explicit LayoutImporter(ScientificProjectReader::TrackerPolicy trackers): m_trackers(trackers) {}
+    std::vector<ScientificLayout::Node> build(const NodePtr& root)
+    {
+        expectType(root,"TSeparatorKit");
+        if (root->name.isEmpty())
+            reject("Explicitly named scientific layout root required.");
+        append(root, "/", true, 0);
+        return std::move(m_nodes);
+    }
+private:
+    template<class Resource, class Factory>
+    std::shared_ptr<const Resource> resource(const NodePtr& n,
+        QHash<const Node*, std::shared_ptr<const Resource>>& cache, Factory factory)
+    {
+        if (cache.contains(n.get())) return cache.value(n.get());
+        auto r=factory(n);
+        cache.insert(n.get(),r);
+        return r;
+    }
+    std::size_t append(const NodePtr& n, const QString& parent, bool root, int depth)
+    {
+        if (depth > 256 || m_nodes.size() >= 1000000)
+            reject("Scientific hierarchy exceeds supported expansion budget.");
+        ScientificLayout::Node item;
+        if (n->name.contains('+'))
+            reject("Generated DEF aliases in scientific occurrence names are not yet supported.");
+        const QString defaultName = root ? "Node" : n->type == "TShapeKit" ? "Shape" : "";
+        item.path=parent+"/"+(n->name.isEmpty()?defaultName:QString::fromUtf8(n->name));
+        const auto index=m_nodes.size();
+        if (n->type == "TShapeKit") {
+            Fields f(n, {{"shapeRT",-1},{"profileRT",-1},{"materialRT",-1},{"material",-1}});
+            if (auto visual=f.child("material")) expectType(visual,"MaterialGL");
+            item.kind=ScientificLayout::Kind::Surface;
+            item.shape=resource(f.child("shapeRT"), m_shapes, shape);
+            item.profile=resource(f.child("profileRT"),m_profiles,profile);
+            item.material=resource(f.child("materialRT"),m_materials,material);
+            item.localBox=item.shape->getBox(item.profile.get());
+            if (!isFinitePreparedBox(item.localBox)) reject("Invalid analytical bounds.");
+            item.apertureEligible=true;
+            m_nodes.push_back(std::move(item));
+            return index;
+        }
+        if (n->type == "TrackerKit" &&
+            m_trackers == ScientificProjectReader::TrackerPolicy::UseStoredPlacements) {
+            // A tracker is not a traceable shape. No aiming or changes to
+            // sibling TTransform fields occur in the as-authored mode.
+            Fields f(n, {{"armature",-1},{"target",-1},{"enabled",1},{"shape",1}});
+            choice(f.atom("enabled","TRUE"), {"FALSE","TRUE"});
+            f.atom("shape",{},Kind::String);
+            item.kind=ScientificLayout::Kind::Other;
+            m_nodes.push_back(std::move(item));
+            return index;
+        }
+        if (n->type != "TSeparatorKit")
+            reject("Unsupported scientific layout node (tracker updates, arrays or extensions require legacy loading): "+QString::fromUtf8(n->type));
+        Fields f(n, {{"transform",-1},{"group",-1}});
+        item.kind=ScientificLayout::Kind::Group;
+        item.localTransform=placement(f.child("transform"));
+        m_nodes.push_back(std::move(item));
+        if (auto group=f.child("group")) {
+            expectType(group,"Group");
+            for (std::size_t i=0; i<group->items.size(); ++i) {
+                const auto& child=group->items[i];
+                if (!child.node && i==0 && child.token.kind==Kind::Word &&
+                    child.token.value=="fields" && group->items.size()>1 &&
+                    !group->items[1].node && group->items[1].token.kind==Kind::List) {
+                    ++i;
+                    continue;
+                }
+                if (!child.node) reject("Unsupported group metadata or non-node child.");
+                const auto childIndex=append(child.node,m_nodes[index].path,false,depth+1);
+                m_nodes[index].children.push_back(childIndex);
+            }
+        }
+        return index;
+    }
+
+    ScientificProjectReader::TrackerPolicy m_trackers;
+    std::vector<ScientificLayout::Node> m_nodes;
+    QHash<const Node*,std::shared_ptr<const SurfaceGeometry>> m_shapes;
+    QHash<const Node*,std::shared_ptr<const ProfileGeometry>> m_profiles;
+    QHash<const Node*,std::shared_ptr<const OpticalMaterial>> m_materials;
+};
+} // namespace
+
+std::unique_ptr<ScientificDocument> ScientificProjectReader::interpret(
+    const ProjectDocument& project, QString* error, TrackerPolicy trackers)
+{
+    try {
+        if (!project.isValid()) reject("No validated ASCII project.");
+        auto root=Parser(project).parse();
+        expectType(root,"TSceneKit");
+        if (!root->name.isEmpty()) reject("Named top-level scene roots require legacy loading.");
+        Fields f(root, {{"version",1},{"world",-1},{"group",-1}});
+        if (f.atom("version","2020",Kind::String)!="2020") reject("Unsupported project version.");
+        auto document=std::make_unique<ScientificDocument>(LayoutImporter(trackers).build(f.child("group")));
+        document->setWorld(world(f.child("world")));
+        if (error) error->clear();
+        return document;
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return {};
+    }
+}
+
+std::unique_ptr<ScientificDocument> ScientificProjectReader::read(
+    const QString& fileName, QString* error, TrackerPolicy trackers)
+{
+    ProjectDocument project;
+    if (!project.read(fileName,error)) return {};
+    return interpret(project,error,trackers);
+}

@@ -29,7 +29,7 @@ target_compile_definitions(tonatiuhpp_scientific_equivalence_tests PRIVATE
 )
 
 # The fixture uses the real MaterialSpecular scene factory plugin.
-add_dependencies(tonatiuhpp_scientific_equivalence_tests MaterialSpecular ShapeFunctionXYZ)
+add_dependencies(tonatiuhpp_scientific_equivalence_tests MaterialSpecular ShapeFunctionXYZ SunBuie)
 
 # TONATIUHPP_P1_CENTRAL_WIN_RUNTIME: Windows plugins already live under
 # build/bin/<config>/plugins. Do not place a second PhotonsFile DLL near tests.

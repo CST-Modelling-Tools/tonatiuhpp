@@ -358,3 +358,58 @@ release, the 500-million-ray reference gate and cross-platform verification
 remain pending. M4.4.4 will address the independent interpretation of
 persisted scientific project data and construction of ScientificDocument
 while retaining legacy compatibility. No push or merge authorized.
+
+## M4.4.4 — independent scientific interpretation (local scientific acceptance closed)
+
+`ScientificProjectReader` uses the structural project document and an explicit
+authored-field schema to construct the existing numerical `ScientificDocument`.
+It maps supported analytical shapes, profiles, materials, sun and air models
+to their shared physical implementations, with the original authored defaults,
+units and float field storage where applicable. Standard transforms use the
+existing double-precision numerical implementation rather than reimplementing
+Coin's quaternion and matrix rounding. Qt remains the only file/text dependency;
+there is no new mathematical or rendering dependency and no second tracer.
+
+The interpreter preserves distinct shared-resource occurrences and rejects
+unresolved/ambiguous references, unsupported scientific fields and unsupported
+scientific node types. A native caller may explicitly choose
+`TrackerPolicy::UseStoredPlacements` for layouts with saved tracker orientations.
+This represents the as-saved system, not a tracker-update operation. The default
+rejects trackers; procedural/asset-backed shapes, generated aliases, other
+extensions, air polynomial presets and binary project imports remain on the
+existing compatibility path. Presentation-only information is not used as
+scientific geometry. The GUI, ordinary CLI, and legacy plugin loading are
+unchanged. This is an initial independently usable scientific reader, not
+complete replacement of the Coin authoring model.
+
+Independent validation constructs and traces a shared-resource project and real
+fixtures including the 3,944-surface benchmark field as saved, checks malformed
+and unsupported input rejection, and compares native and legacy input bounds,
+placements, sun direction, aperture and aggregate energy accounting. The direct
+comparison's limits are 10 micrometres for small-scene placements, 1 mm for
+field placements, 2% relative aperture area, 2 percentage points of launched
+rays for surface absorption/escape, and 4% of incident power for total absorbed
+power. These are preliminary acceptance bounds, not a receiver flux accuracy
+certification. No tolerance is introduced into the existing 26 exact scientific
+comparisons or exact binary flux-grid comparison. Direct receiver-specific
+native-path equivalence and performance, complete tracking/plugin/asset
+interpretation, GUI adoption, and cross-platform verification remain open.
+On 2026-12-30 the maintainer reported successful Windows Release validation
+(evidence directory `TonatiuhPP-M444-20261230-195415768`): independent
+numerical build and direct native-reader comparisons passed, all 26 exact
+scientific compatibility-path comparisons passed (including shared and tracker
+save/reload), the binary field flux grid matched exactly, and all 235 native
+CTests passed (188 scientific).
+
+The matched legacy-path 10-million-ray benchmark retained identical receiver
+power (42.22007492893063 MW). Before: 1.322 s, 7564296.52 rays/s. After:
+1.375 s, 7272727.27 rays/s (+4.01% elapsed time, -3.85% throughput).
+This short pair is not sufficient to establish a sustained regression or
+quantify native-reader performance. Consolidated paired assessment against
+the published stable release and the independent 500-million-ray release
+gate remain pending. Direct receiver-specific native-path equivalence and
+cross-platform verification also remain open.
+
+M4.4.5 will address independent tracker interpretation and orchestration,
+reusing the existing tracking solvers migrated in M4.2.4.
+No push or merge authorized.

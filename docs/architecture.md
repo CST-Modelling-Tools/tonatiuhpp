@@ -110,6 +110,25 @@ documented in PROJECT_STATUS.md; final performance and cross-platform
 acceptance remain pending. M4.4.4 targets independent interpretation of
 persisted scientific fields.
 
+M4.4.4 introduces `ScientificProjectReader`, a typed interpreter of the
+supported existing ASCII project subset. It builds independently owned
+`ScientificDocument` resources, retaining shared resource identity and
+distinct occurrences, with analytical bounds and the same numerical
+implementations. Unsupported scientific fields or ambiguous references
+fail explicitly. A caller must explicitly permit stored tracker
+placements; no active aiming is performed by this reader. The default
+GUI/CLI loading path remains unchanged. Native double-precision placement
+and sun frames are compared to legacy float-derived frames using physical
+tolerances, while the established compatibility path must still pass exact
+before/after comparisons. Full native plugin/asset interpretation, tracking
+orchestration and editable application adoption remain open.
+Local M4.4.4 scientific acceptance passed: independent reader validation,
+26 exact compatibility-path comparisons, identical field flux grid and
+235 native CTests. The legacy-path benchmark variation is documented in
+PROJECT_STATUS.md. Direct receiver-specific native-path equivalence, final
+performance and cross-platform acceptance remain pending. M4.4.5 targets
+independent tracker interpretation and orchestration.
+
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
 The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.

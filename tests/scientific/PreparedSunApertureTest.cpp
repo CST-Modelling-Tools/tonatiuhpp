@@ -11,6 +11,7 @@
 #include "libraries/simulation/ScientificDocument.h"
 #include "libraries/random/StandardRandom.h"
 #include "libraries/project/ProjectDocument.h"
+#include "libraries/project/ScientificProjectReader.h"
 #include <QTemporaryDir>
 #include <QDirIterator>
 #include <QDir>
@@ -610,6 +611,119 @@ void checkProjectPersistence(const QString& repository)
 }
 }
 
+namespace {
+void checkIndependentProjectInterpretation(const QString& repository)
+{
+    const QByteArray bytes = R"PROJECT(#Inventor V2.1 ascii
+TSceneKit {
+ version "2020"
+ world WorldKit {
+  sun SunKit { position SunPosition { azimuth 0 elevation 90 irradiance 850 }
+    shape SunShapePillbox { thetaMax 0 }
+    aperture SunAperture { disabledNodes "//Node/B" }
+  }
+  air AirKit { transmission AirExponential { constant 0.02 } }
+ }
+ group DEF Node TSeparatorKit { group Group {
+  DEF A TSeparatorKit { transform TTransform { translation 0 0 2 }
+   group Group { DEF Shared TShapeKit {
+    shapeRT ShapePlanar {}
+    profileRT ProfileBox { uSize 4 vSize 4 }
+    materialRT MaterialAbsorber {}
+   } }
+  }
+  DEF B TSeparatorKit { transform TTransform { translation 0 0 1 }
+   group Group { USE Shared }
+  }
+ } }
+}
+)PROJECT";
+    ProjectDocument project;
+    QString error;
+    require(project.parse(bytes,&error), "authored scientific fixture parse failed");
+    auto document=ScientificProjectReader::interpret(project,&error);
+    if (!document) throw std::runtime_error(error.toStdString());
+    require(document->layout().size()==5, "distinct shared occurrences lost");
+    const auto& a=document->layout().node(2);
+    const auto& b=document->layout().node(4);
+    require(a.path=="//Node/A/Shared" && b.path=="//Node/B/Shared", "occurrence path changed");
+    require(a.shape==b.shape && a.profile==b.profile && a.material==b.material,
+            "shared authored resources were not reused");
+    require(document->world().disabledPaths==QStringList{"//Node/B"},
+            "disabled aperture paths not read");
+    require(document->world().air &&
+        std::abs(document->world().air->transmission(5.)-std::exp(-.1))<1e-14,
+        "authored atmospheric parameters changed");
+    auto prepared=document->prepare(100,100);
+    PreparedIntersection hit;
+    require(prepared.scene->shapeCount()==2 &&
+        prepared.scene->findNearestHit(Ray(vec3d(0.,0.,5.),vec3d(0.,0.,-1.)),hit) &&
+        hit.occurrence==2 && std::abs(hit.distance-3.)<1e-12,
+        "native project placement or nearest physical hit changed");
+    require(prepared.illumination.irradiance==850. &&
+        prepared.illumination.aperture.getArea()>0. &&
+        prepared.illumination.launchTransform.transformVector(vec3d::UnitZ).z < -.999999,
+        "authored sun position or aperture changed");
+    StandardRandom rng(12345);
+    ScientificRayTracer tracer(*prepared.scene,SunOccurrence,prepared.illumination.aperture,
+        prepared.illumination.launchTransform,prepared.illumination.solar.get(),
+        prepared.illumination.air.get(),&rng);
+    tracer(2000);
+    require(tracer.energyBudget().matches(2000) && tracer.energyBudget().surfaceAbsorbed>0,
+        "independent persisted project trace failed energy accounting");
+
+    // Unsupported scientific inputs must fail rather than be silently ignored.
+    for (const QByteArray& replacement : {
+         QByteArray("ShapeMesh {}"), QByteArray("ShapePlanar { unknownParameter 1 }"),
+         QByteArray("ShapePlanar { unsupported 1 }")}) {
+        QByteArray malformed=bytes;
+        malformed.replace("ShapePlanar {}",replacement);
+        require(project.parse(malformed,&error), "malformed test fixture was not structurally valid");
+        require(!ScientificProjectReader::interpret(project,&error) && !error.isEmpty(),
+            "unsupported scientific geometry or field was accepted");
+    }
+    QByteArray malformed=bytes;
+    malformed.replace("USE Shared","USE Missing");
+    require(project.parse(malformed,&error) && !ScientificProjectReader::interpret(project,&error),
+        "unresolved DEF/USE accepted");
+    malformed=bytes;
+    malformed.replace("USE Shared","DEF Shared TShapeKit {} USE Shared");
+    require(project.parse(malformed,&error) && !ScientificProjectReader::interpret(project,&error),
+        "ambiguous DEF/USE accepted");
+    malformed=bytes;
+    malformed.replace("translation 0 0 1","scale 1 0 1");
+    require(project.parse(malformed,&error) && !ScientificProjectReader::interpret(project,&error),
+        "singular transformation accepted");
+    const QString fixtures=repository+"/tests/scientific/fixtures/";
+    for (const QString& file : {repository+"/examples/benchmarks/cylinder.tnhpp",
+                               fixtures+"specular-two-reflections.tnhpp",
+                               fixtures+"fresnel-two-surface.tnhpp"}) {
+        auto actual=ScientificProjectReader::read(file,&error);
+        if (!actual) throw std::runtime_error((file+": "+error).toStdString());
+        auto scene=actual->prepare(100,100);
+        require(scene.scene->isActive() && scene.illumination.aperture.getArea()>0.,
+            "existing legacy fixture failed independent preparation");
+    }
+    require(!ScientificProjectReader::read(fixtures+"one-axis-tracker.tnhpp",&error) &&
+        !error.isEmpty(),"unsupported tracker was silently accepted");
+    const QString field=repository+"/examples/benchmarks/benchmark_heliostat_field_v1.tnhpp";
+    auto actual=ScientificProjectReader::read(field,&error,
+        ScientificProjectReader::TrackerPolicy::UseStoredPlacements);
+    if (!actual) throw std::runtime_error((field+": "+error).toStdString());
+    auto plant=actual->prepare(200,200);
+    require(plant.scene->shapeCount()==3944 && plant.illumination.aperture.getArea()>0.,
+        "actual benchmark field lost authored scientific surfaces");
+    StandardRandom fieldRandom(12345);
+    ScientificRayTracer fieldTracer(*plant.scene,SunOccurrence,plant.illumination.aperture,
+        plant.illumination.launchTransform,plant.illumination.solar.get(),
+        plant.illumination.air.get(),&fieldRandom);
+    fieldTracer(10000);
+    require(fieldTracer.energyBudget().matches(10000) &&
+        fieldTracer.energyBudget().surfaceAbsorbed>0,"independent actual-field trace failed");
+    std::cout << "PASS: independent persisted scientific interpretation, shared occurrences, trace and rejection cases; actual field 3944 surfaces\n";
+}
+}
+
 int main(int argc, char** argv)
 {
     try {
@@ -623,6 +737,7 @@ int main(int argc, char** argv)
         checkScientificDocument();
         require(argc == 2, "repository fixture path required");
         checkProjectPersistence(QString::fromLocal8Bit(argv[1]));
+        checkIndependentProjectInterpretation(QString::fromLocal8Bit(argv[1]));
         std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry, tracking and independent simulation\n";
         return 0;
     } catch (const std::exception& error) {

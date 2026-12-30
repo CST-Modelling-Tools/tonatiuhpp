@@ -4,6 +4,8 @@
 #include <QMutex>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <iostream>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -64,6 +66,10 @@
 #include "kernel/run/InstanceNode.h"
 #include "kernel/run/RayTracer.h"
 #include "kernel/run/SceneBvh.h"
+#include "kernel/run/SceneLayoutAdapter.h"
+#include "kernel/node/TonatiuhFunctions.h"
+#include "libraries/project/ScientificProjectReader.h"
+#include "libraries/simulation/ScientificRayTracer.h"
 #include "kernel/scene/TSceneKit.h"
 #include "kernel/scene/TSeparatorKit.h"
 #include "kernel/scene/TShapeKit.h"
@@ -3083,6 +3089,102 @@ TEST(ScientificCoinDelayQueue, PreservesLargeEqualPriorityQueue)
     ASSERT_EQ(order.size(), static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i)
         ASSERT_EQ(order[i], i);
+}
+
+TEST(ScientificProjectInterpretation, IndependentStaticFixturesMatchLegacyPhysicalInputs)
+{
+    // Geometry/frame differences are bounded in metres or unit-vector
+    // components, not rounded into an artificial exact hit signature.
+    constexpr double areaRelativeTolerance = .02;
+    constexpr ulong rays = 20000;
+    constexpr double terminalFractionTolerance = .02;
+    const QString field=QFileInfo(fixturePath()).absoluteDir().filePath("benchmark_heliostat_field_v1.tnhpp");
+    const QStringList files={fixturePath(ScientificScene::CylinderVacuum),
+        fixturePath(ScientificScene::FresnelTwoSurfaceVacuum),
+        fixturePath(ScientificScene::SpecularTwoReflections),field};
+    for (const QString& file : files) {
+        const bool actualField=file==field;
+        // The large field spans hundreds of metres; old matrices are float
+        // rounded, so use an absolute 1 mm limit there and 10 um otherwise.
+        const double placementTolerance=actualField?1e-3:1e-5;
+        SCOPED_TRACE(file.toStdString());
+        QString error;
+        auto native=ScientificProjectReader::read(file,&error,actualField?
+            ScientificProjectReader::TrackerPolicy::UseStoredPlacements:
+            ScientificProjectReader::TrackerPolicy::Reject);
+        ASSERT_TRUE(native) << error.toStdString();
+        LoadedScene legacy;
+        ASSERT_TRUE(SceneLoader::readFile(file,&legacy,&error)) << error.toStdString();
+        auto tree=SceneInstanceBuilder::build(legacy.get());
+        ASSERT_NE(tree.layoutRoot,nullptr);
+        SceneLayoutAdapter layout(tree.layoutRoot,SceneLayoutAdapter::Placement::ResolveLocal);
+        layout.resolveAndProject(Transform::Identity);
+        auto* sun=static_cast<SunKit*>(legacy.get()->getPart("world.sun",false));
+        ASSERT_NE(sun,nullptr);
+        sun->setBox(layout.layout().bounds());
+        auto* sp=static_cast<SunPosition*>(sun->getPart("position",false));
+        auto* distribution=static_cast<SunShape*>(sun->getPart("shape",false));
+        auto* aperture=static_cast<SunAperture*>(sun->getPart("aperture",false));
+        ASSERT_NE(sp,nullptr);
+        ASSERT_NE(distribution,nullptr);
+        ASSERT_NE(aperture,nullptr);
+        ScientificWorld world;
+        world.worldToSun=sun->worldToSun();
+        world.irradiance=sp->irradiance.getValue();
+        world.solar=distribution->prepareDistribution();
+        world.disabledPaths=QString(aperture->disabledNodes.getValue().getString()).split(";",Qt::SkipEmptyParts);
+        layout.document().setWorld(std::move(world));
+        auto oldIllum=layout.document().prepareResolvedIllumination(
+            200,200,tgf::makeTransform(sun->m_transform));
+        ASSERT_TRUE(oldIllum);
+        SceneBvh oldBvh(layout);
+        auto prepared=native->prepare(200,200);
+        ASSERT_EQ(native->layout().size(),layout.layout().size());
+        ASSERT_EQ(prepared.scene->shapeCount(),oldBvh.preparedScene().shapeCount());
+        for (std::size_t i=0;i<native->layout().size();++i) {
+            const auto& a=native->layout().node(i);
+            const auto& b=layout.layout().node(i);
+            EXPECT_EQ(a.path,b.path);
+            EXPECT_EQ(a.kind,b.kind);
+            if (a.kind==ScientificLayout::Kind::Other) continue;
+            for (int axis=0;axis<3;++axis) {
+                EXPECT_NEAR(a.worldBox.min()[axis],b.worldBox.min()[axis],placementTolerance);
+                EXPECT_NEAR(a.worldBox.max()[axis],b.worldBox.max()[axis],placementTolerance);
+            }
+            for (const vec3d point : {vec3d::Zero,vec3d::UnitX,vec3d::UnitY,vec3d::UnitZ})
+                EXPECT_LT((a.worldTransform(point)-b.worldTransform(point)).norm(),placementTolerance);
+        }
+        EXPECT_EQ(prepared.illumination.irradiance,oldIllum->irradiance);
+        EXPECT_LT((prepared.illumination.launchTransform.transformVector(vec3d::UnitZ)-
+                   oldIllum->launchTransform.transformVector(vec3d::UnitZ)).norm(),placementTolerance);
+        const double legacyArea=oldIllum->aperture.getArea();
+        ASSERT_GT(legacyArea,0.);
+        EXPECT_NEAR(prepared.illumination.aperture.getArea(),legacyArea,
+                    legacyArea*areaRelativeTolerance);
+        StandardRandom r1(12345),r2(12345);
+        ScientificRayTracer t1(*prepared.scene,SunOccurrence,prepared.illumination.aperture,
+            prepared.illumination.launchTransform,prepared.illumination.solar.get(),
+            prepared.illumination.air.get(),&r1);
+        ScientificRayTracer t2(oldBvh.preparedScene(),SunOccurrence,oldIllum->aperture,
+            oldIllum->launchTransform,oldIllum->solar.get(),oldIllum->air.get(),&r2);
+        t1(rays);
+        t2(rays);
+        const auto a=t1.energyBudget(), b=t2.energyBudget();
+        ASSERT_TRUE(a.matches(rays));
+        ASSERT_TRUE(b.matches(rays));
+        EXPECT_NEAR(double(a.surfaceAbsorbed),double(b.surfaceAbsorbed),rays*terminalFractionTolerance);
+        EXPECT_NEAR(double(a.escaped),double(b.escaped),rays*terminalFractionTolerance);
+        EXPECT_EQ(a.airAbsorbed,b.airAbsorbed);
+        const double nativePower=prepared.illumination.aperture.getArea()*
+            prepared.illumination.irradiance*double(a.surfaceAbsorbed)/rays;
+        const double legacyPower=legacyArea*oldIllum->irradiance*double(b.surfaceAbsorbed)/rays;
+        // Total absorbed power across all surfaces (not receiver flux).
+        EXPECT_NEAR(nativePower,legacyPower,legacyArea*oldIllum->irradiance*.04);
+        std::cout << "Native/legacy " << QFileInfo(file).fileName().toStdString()
+                  << ": aperture area "<<prepared.illumination.aperture.getArea()
+                  << "/"<<legacyArea<<"; absorbed "<<a.surfaceAbsorbed<<"/"<<b.surfaceAbsorbed
+                  << "; total absorbed W "<<nativePower<<"/"<<legacyPower<<'\n';
+    }
 }
 
 int main(int argc, char** argv)

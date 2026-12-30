@@ -53,6 +53,7 @@ set(HEADERS
     random/StandardRandom.h
     simulation/ScientificLayout.h
     project/ProjectDocument.h
+    project/ScientificProjectReader.h
     simulation/ScientificDocument.h
     simulation/ScientificWorld.h
     simulation/PreparedScene.h
@@ -101,6 +102,7 @@ set(SOURCES
     random/StandardRandom.cpp
     simulation/ScientificLayout.cpp
     project/ProjectDocument.cpp
+    project/ScientificProjectReader.cpp
     simulation/ScientificDocument.cpp
     simulation/PreparedScene.cpp
     simulation/ScientificRayTracer.cpp
