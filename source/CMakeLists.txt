@@ -142,6 +142,64 @@ if(DEFINED Qt6_DIR)
   endforeach()
 endif()
 
+# --- Eigen3 (robust: config -> module -> header-only fallback) ---
+# Allow user to point to headers
+if(DEFINED ENV{EIGEN3_ROOT} AND NOT DEFINED EIGEN3_INCLUDE_DIR)
+  set(EIGEN3_INCLUDE_DIR "$ENV{EIGEN3_ROOT}" CACHE PATH "Eigen3 include root (must contain Eigen/Core)")
+endif()
+
+find_package(Eigen3 QUIET CONFIG)
+if(NOT Eigen3_FOUND)
+  find_package(Eigen3 QUIET) # module mode
+endif()
+
+if(NOT Eigen3_FOUND)
+  if(NOT EIGEN3_INCLUDE_DIR)
+    find_path(EIGEN3_INCLUDE_DIR
+      NAMES Eigen/Core
+      HINTS
+        $ENV{EIGEN3_ROOT}
+        ${CMAKE_PREFIX_PATH}/include/eigen3
+        ${CMAKE_PREFIX_PATH}/eigen3
+      PATHS
+        "/usr/include/eigen3" "/usr/local/include/eigen3"
+        "C:/eigen-3.4.1" "C:/eigen3"
+    )
+  endif()
+
+  if(NOT EIGEN3_INCLUDE_DIR)
+    message(FATAL_ERROR
+      "Eigen3 headers not found.\n"
+      "Place Eigen in a standard location or set EIGEN3_INCLUDE_DIR to the folder containing Eigen/Core.")
+  endif()
+
+  add_library(Eigen3::Eigen INTERFACE IMPORTED)
+  set_target_properties(Eigen3::Eigen PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES "${EIGEN3_INCLUDE_DIR}"
+  )
+  set(Eigen3_FOUND TRUE)
+endif()
+
+# Build the actual numerical library without Coin discovery or linkage.
+# This is an independently consumable scientific component, not a second kernel.
+option(TONATIUHPP_NUMERICAL_ONLY "Build the Coin-independent numerical library only" OFF)
+if(TONATIUHPP_NUMERICAL_ONLY)
+  find_package(Qt6 REQUIRED COMPONENTS Core Gui)
+  add_subdirectory(libraries)
+  if(BUILD_TESTING)
+    add_executable(tonatiuhpp_prepared_aperture_test
+      ../tests/scientific/PreparedSunApertureTest.cpp)
+    target_include_directories(tonatiuhpp_prepared_aperture_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(tonatiuhpp_prepared_aperture_test PRIVATE TonatiuhppLibraries Qt6::Core Qt6::Gui)
+    add_test(NAME scientific.prepared_sun_aperture COMMAND tonatiuhpp_prepared_aperture_test)
+    if(WIN32)
+      set_tests_properties(scientific.prepared_sun_aperture PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Gui>")
+    endif()
+  endif()
+  return()
+endif()
+
 # Coin/SoQt: if not given, try from third_party/_install
 foreach(_pkg Coin SoQt)
   if(NOT DEFINED ${_pkg}_DIR)
@@ -397,44 +455,6 @@ if(APPLE)
     tonatiuh_scrub_macos_agl_from_known_targets("dependency import")
     tonatiuh_scrub_macos_agl_from_variables("dependency import")
   endif()
-endif()
-
-# --- Eigen3 (robust: config -> module -> header-only fallback) ---
-# Allow user to point to headers
-if(DEFINED ENV{EIGEN3_ROOT} AND NOT DEFINED EIGEN3_INCLUDE_DIR)
-  set(EIGEN3_INCLUDE_DIR "$ENV{EIGEN3_ROOT}" CACHE PATH "Eigen3 include root (must contain Eigen/Core)")
-endif()
-
-find_package(Eigen3 QUIET CONFIG)
-if(NOT Eigen3_FOUND)
-  find_package(Eigen3 QUIET) # module mode
-endif()
-
-if(NOT Eigen3_FOUND)
-  if(NOT EIGEN3_INCLUDE_DIR)
-    find_path(EIGEN3_INCLUDE_DIR
-      NAMES Eigen/Core
-      HINTS
-        $ENV{EIGEN3_ROOT}
-        ${CMAKE_PREFIX_PATH}/include/eigen3
-        ${CMAKE_PREFIX_PATH}/eigen3
-      PATHS
-        "/usr/include/eigen3" "/usr/local/include/eigen3"
-        "C:/eigen-3.4.1" "C:/eigen3"
-    )
-  endif()
-
-  if(NOT EIGEN3_INCLUDE_DIR)
-    message(FATAL_ERROR
-      "Eigen3 headers not found.\n"
-      "Place Eigen in a standard location or set EIGEN3_INCLUDE_DIR to the folder containing Eigen/Core.")
-  endif()
-
-  add_library(Eigen3::Eigen INTERFACE IMPORTED)
-  set_target_properties(Eigen3::Eigen PROPERTIES
-    INTERFACE_INCLUDE_DIRECTORIES "${EIGEN3_INCLUDE_DIR}"
-  )
-  set(Eigen3_FOUND TRUE)
 endif()
 
 # For informative status output

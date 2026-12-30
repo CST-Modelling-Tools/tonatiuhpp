@@ -11,9 +11,9 @@
 #include "kernel/run/InstanceNode.h"
 #include "kernel/run/SceneBvh.h"
 #include "kernel/photons/PhotonsBuffer.h"
-#include "sun/SunAperture.h"
-#include "sun/SunShape.h"
-#include "air/AirTransmission.h"
+#include "libraries/sun/PreparedSunAperture.h"
+#include "libraries/optics/SolarDistribution.h"
+#include "libraries/optics/AtmosphericTransmission.h"
 
 namespace
 {
@@ -71,9 +71,10 @@ void endHistory(RayTracerHistory& history, const Ray& ray,
 
 RayTracer::RayTracer(const SceneBvh& sceneBvh,
     InstanceNode* instanceSun,
-    SunAperture* sunAperture,
-    SunShape* sunShape,
-    AirTransmission* air,
+    const PreparedSunAperture& sunAperture,
+    const Transform& sunTransform,
+    const SolarDistribution* sunShape,
+    const AtmosphericTransmission* air,
     Random* rand,
     PhotonsBuffer* photonBuffer,
     QMutex* mutexPhotons,
@@ -88,7 +89,7 @@ RayTracer::RayTracer(const SceneBvh& sceneBvh,
     m_instanceSun(instanceSun),
     m_sunAperture(sunAperture),
     m_sunShape(sunShape),
-    m_sunTransform(instanceSun->getTransform()),
+    m_sunTransform(sunTransform),
     m_air(air),
     m_rand(rand),
     m_photonBuffer(photonBuffer),
@@ -98,7 +99,7 @@ RayTracer::RayTracer(const SceneBvh& sceneBvh,
     m_historyCallback(historyCallback),
     m_firstRayIndex(firstRayIndex),
     m_exportSurfaceList(exportSuraceList),
-    m_sunCells(sunAperture->getCells()),
+    m_sunCells(sunAperture.getCells()),
     m_surfacePowerTally(surfacePowerTally)
 {
 
@@ -276,7 +277,7 @@ bool RayTracer::NewPrimitiveRay(Ray* ray, Random& rand)
     int index = int(rand.RandomDouble()*m_sunCells.size());
     QPair<int, int> cell = m_sunCells[index];
 
-    vec3d origin = m_sunAperture->Sample(rand.RandomDouble(), rand.RandomDouble(), cell.first, cell.second);
+    vec3d origin = m_sunAperture.Sample(rand.RandomDouble(), rand.RandomDouble(), cell.first, cell.second);
     vec3d direction = m_sunShape->generateRay(rand);
     *ray = m_sunTransform(Ray(origin, direction));
     return true;

@@ -112,7 +112,7 @@ double PreparedTraceContext::sunApertureArea() const
 
 double PreparedTraceContext::irradiance() const
 {
-    return m_sunPosition ? m_sunPosition->irradiance.getValue() : 0.;
+    return m_irradiance;
 }
 
 double PreparedTraceContext::powerPerRay() const
@@ -126,6 +126,10 @@ double PreparedTraceContext::powerPerRay() const
 // PreparedTraceContext; this method never creates an extra instance tree.
 bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
                                             SunKit* sunKit,
+                                            SunShape* sunShape,
+                                            AirTransmission* tracingAir,
+                                            SunAperture* sunAperture,
+                                            SunPosition* sunPosition,
                                             const SimulationConfig& configuration,
                                             const TracePreparationProgress& progress,
                                             const QString& invalidBoundsMessage,
@@ -200,6 +204,15 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
 
     // Store the entire validated effective configuration once: propagation,
     // result normalization and diagnostics must agree on rays, seed and grid.
+    prepared.m_sunShape = sunShape->prepareDistribution();
+    if (!prepared.m_sunShape) return fail(errorMessage, "Sun distribution preparation failed.");
+    if (tracingAir) {
+        prepared.m_tracingAir = tracingAir->prepareTransmission();
+        if (!prepared.m_tracingAir) return fail(errorMessage, "Atmospheric transmission preparation failed.");
+    }
+    prepared.m_sunAperture.emplace(sunAperture->prepared());
+    prepared.m_sunTransform = prepared.m_sunInstance->getTransform();
+    prepared.m_irradiance = sunPosition->irradiance.getValue();
     prepared.m_configuration = configuration;
     *context = std::move(prepared);
     return true;
@@ -224,8 +237,11 @@ bool TracePreparation::prepareGuiTrace(const GuiTracePreparationInput& input,
 
     PreparedTraceContext prepared;
     SunKit* sunKit = nullptr;
-    if (!resolveSun(input.scene, &sunKit, &prepared.m_sunShape, &prepared.m_sunAperture,
-                    &prepared.m_sunPosition, errorMessage))
+    SunShape* sunShape = nullptr;
+    SunAperture* sunAperture = nullptr;
+    SunPosition* sunPosition = nullptr;
+    if (!resolveSun(input.scene, &sunKit, &sunShape, &sunAperture,
+                    &sunPosition, errorMessage))
         return false;
 
     // GUI owns the tree and sun instance; synchronization updates its scene
@@ -237,13 +253,12 @@ bool TracePreparation::prepareGuiTrace(const GuiTracePreparationInput& input,
     prepared.m_scene = input.scene;
     prepared.m_layoutRoot = input.layoutRoot;
     prepared.m_sunInstance = input.sunInstance;
-    prepared.m_tracingAir = input.tracingAir;
     prepared.m_photonBuffer = input.photonBuffer;
     prepared.m_exportSurfaceList = input.exportSurfaceList;
     prepared.m_hitCallback = input.hitCallback;
     prepared.m_historyCallback = input.historyCallback;
 
-    return prepareResolvedTrace(std::move(prepared), sunKit, input.configuration,
+    return prepareResolvedTrace(std::move(prepared), sunKit, sunShape, input.tracingAir, sunAperture, sunPosition, input.configuration,
                                 TracePreparationProgress(),
                                 "GUI scene has no valid analytical ray-tracing bounds.",
                                 false, context, errorMessage);
@@ -260,8 +275,11 @@ bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput&
 
     PreparedTraceContext prepared;
     SunKit* sunKit = nullptr;
-    if (!resolveSun(input.scene, &sunKit, &prepared.m_sunShape, &prepared.m_sunAperture,
-                    &prepared.m_sunPosition, errorMessage))
+    SunShape* sunShape = nullptr;
+    SunAperture* sunAperture = nullptr;
+    SunPosition* sunPosition = nullptr;
+    if (!resolveSun(input.scene, &sunKit, &sunShape, &sunAperture,
+                    &sunPosition, errorMessage))
         return false;
 
     reportProgress(input.progress, "Preparing scene.");
@@ -308,13 +326,13 @@ bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput&
     AirTransmission* air = static_cast<AirTransmission*>(
         input.scene->getPart("world.air.transmission", false));
     // Retain the original headless policy through the shared helper.
-    prepared.m_tracingAir = effectiveTracingAir(air);
+    AirTransmission* tracingAir = effectiveTracingAir(air);
 
     prepared.m_photonBuffer = input.photonBuffer;
     prepared.m_hitCallback = input.hitCallback;
     prepared.m_historyCallback = input.historyCallback;
 
-    return prepareResolvedTrace(std::move(prepared), sunKit, input.configuration,
+    return prepareResolvedTrace(std::move(prepared), sunKit, sunShape, tracingAir, sunAperture, sunPosition, input.configuration,
                                 input.progress,
                                 "Scene layout has no valid ray-tracing bounds. Check that it contains ray-traceable surfaces with shape and profile data.",
                                 true, context, errorMessage);

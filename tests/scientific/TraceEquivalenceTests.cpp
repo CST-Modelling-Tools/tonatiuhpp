@@ -117,6 +117,25 @@ public:
         return AirExponential::transmission(distance);
     }
 
+    std::unique_ptr<const AtmosphericTransmission> prepareTransmission() const override
+    {
+        class CountedTransmission final : public AtmosphericTransmission
+        {
+        public:
+            CountedTransmission(double constant, std::atomic<std::uint64_t>& calls):
+                m_model(constant), m_calls(calls) {}
+            double transmission(double distance) const override
+            {
+                m_calls.fetch_add(1, std::memory_order_relaxed);
+                return m_model.transmission(distance);
+            }
+        private:
+            ExponentialTransmission m_model;
+            std::atomic<std::uint64_t>& m_calls;
+        };
+        return std::make_unique<CountedTransmission>(constant.getValue(), m_calls);
+    }
+
     std::uint64_t calls() const
     {
         return m_calls.load(std::memory_order_relaxed);
@@ -1071,6 +1090,9 @@ TEST(SceneBvhRegression, FixedSeedPropagationIsRepeatableAndMatchesLinearOracle)
         auto* aperture = static_cast<SunAperture*>(sun->getPart("aperture", false));
         ASSERT_NE(sunShape, nullptr);
         ASSERT_NE(aperture, nullptr);
+        auto distribution = sunShape->prepareDistribution();
+        auto transmission = input.tracingAir ? input.tracingAir->prepareTransmission() : nullptr;
+        ASSERT_NE(distribution, nullptr);
 
         InstanceNode* firstSharedShape = nullptr;
         InstanceNode* duplicatedSharedShape = nullptr;
@@ -1106,15 +1128,15 @@ TEST(SceneBvhRegression, FixedSeedPropagationIsRepeatableAndMatchesLinearOracle)
             PropagationObservation firstObservation;
             PropagationObservation secondObservation;
 
-            RayTracer firstTracer(bvh, &sunInstance, aperture, sunShape,
-                                   input.tracingAir, &firstRandom,
+            RayTracer firstTracer(bvh, &sunInstance, aperture->prepared(), sunInstance.getTransform(), distribution.get(),
+                                   transmission.get(), &firstRandom,
                                    &firstPhotons, &firstMutex, {}, nullptr,
                                    [&firstHits](const RayTracerHit& hit) { firstHits.add(hit); },
                                    [&firstObservation](const RayTracerHistory& history) {
                                        firstObservation.history(history);
                                    }, firstRayIndex);
-            RayTracer secondTracer(bvh, &sunInstance, aperture, sunShape,
-                                input.tracingAir, &secondRandom,
+            RayTracer secondTracer(bvh, &sunInstance, aperture->prepared(), sunInstance.getTransform(), distribution.get(),
+                                transmission.get(), &secondRandom,
                                 &secondPhotons, &secondMutex, {}, nullptr,
                                 [&secondHits](const RayTracerHit& hit) { secondHits.add(hit); },
                                 [&secondObservation](const RayTracerHistory& history) {
@@ -2509,6 +2531,12 @@ TEST(ScientificTracePreparation, VacuumExcludedAndExponentialRetained)
     ASSERT_EQ(selected, atmosphere);
     EXPECT_EQ(TracePreparation::effectiveTracingAir(selected), selected);
     EXPECT_LT(selected->transmission(2.), 1.);
+    const auto prepared = selected->prepareTransmission();
+    ASSERT_NE(prepared, nullptr);
+    const double original = prepared->transmission(2.);
+    atmosphere->constant.setValue(0.1);
+    EXPECT_DOUBLE_EQ(prepared->transmission(2.), original);
+    EXPECT_NE(selected->transmission(2.), original);
 }
 
 // This exercises the REAL dynamically loaded MaterialSpecular plugin, not
@@ -2639,6 +2667,20 @@ TEST(ScientificSunSizing, RepeatedPreparationPreservesOrderedApertureCells)
             referencePower = context.powerPerRay();
             ASSERT_GT(referenceArea, 0.);
             ASSERT_GT(referencePower, 0.);
+            // A prepared trace owns its launch data even if the authored
+            // aperture is refreshed before the context is consumed.
+            const auto savedArea = context.sunApertureArea();
+            const auto savedPower = context.powerPerRay();
+            const double savedIrradiance = context.irradiance();
+            auto* position = static_cast<SunPosition*>(sun->getPart("position", false));
+            ASSERT_NE(position, nullptr);
+            const double originalIrradiance = position->irradiance.getValue();
+            aperture->setSize(-2., 2., -2., 2., 0.5);
+            position->irradiance = originalIrradiance + 1.;
+            EXPECT_DOUBLE_EQ(savedArea, context.sunApertureArea());
+            EXPECT_DOUBLE_EQ(savedPower, context.powerPerRay());
+            EXPECT_DOUBLE_EQ(savedIrradiance, context.irradiance());
+            position->irradiance = originalIrradiance;
         } else {
             EXPECT_EQ(referenceCells, aperture->getCells());
             EXPECT_DOUBLE_EQ(referenceArea, context.sunApertureArea());

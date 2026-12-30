@@ -21,6 +21,7 @@ public:
     ~AirPolynomial();
 
     double transmission(double distance) const;
+    std::unique_ptr<const AtmosphericTransmission> prepareTransmission() const override;
 
     SoSFEnum coefficients;
 

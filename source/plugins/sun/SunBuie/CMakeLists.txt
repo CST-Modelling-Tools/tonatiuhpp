@@ -33,6 +33,7 @@ target_link_libraries(${ProjectName} PRIVATE
     Qt6::Core 
     Qt6::Gui 
     TonatiuhppKernel
+    TonatiuhppLibraries
 )
 
 # Specify the plugin output directory

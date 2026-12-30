@@ -17,5 +17,10 @@ AirExponential::AirExponential()
 
 double AirExponential::transmission(double distance) const
 {
-    return exp(-constant.getValue()*distance);
+    return ExponentialTransmission(constant.getValue()).transmission(distance);
+}
+
+std::unique_ptr<const AtmosphericTransmission> AirExponential::prepareTransmission() const
+{
+    return std::make_unique<ExponentialTransmission>(constant.getValue());
 }

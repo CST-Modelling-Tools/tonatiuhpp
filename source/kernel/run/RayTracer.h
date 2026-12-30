@@ -26,9 +26,9 @@ struct RayTracerPhoton;
 class QMutex;
 class QPoint;
 class PhotonsBuffer;
-class SunAperture;
-class SunShape;
-class AirTransmission;
+class PreparedSunAperture;
+class SolarDistribution;
+class AtmosphericTransmission;
 
 struct TONATIUH_KERNEL RayTracerHit
 {
@@ -75,9 +75,10 @@ public:
 
     RayTracer(const SceneBvh& sceneBvh,
               InstanceNode* instanceSun,
-              SunAperture* sunAperture,
-              SunShape* sunShape,
-              AirTransmission* air,
+              const PreparedSunAperture& sunAperture,
+              const Transform& sunTransform,
+              const SolarDistribution* sunShape,
+              const AtmosphericTransmission* air,
               Random* rand,
               PhotonsBuffer* photonBuffer,
               QMutex* mutexPhotons,
@@ -101,10 +102,10 @@ private:
 
     const SceneBvh& m_sceneBvh;
     InstanceNode* m_instanceSun;
-    SunAperture* m_sunAperture;
-    SunShape* m_sunShape;
+    const PreparedSunAperture& m_sunAperture;
+    const SolarDistribution* m_sunShape;
     Transform m_sunTransform;
-    AirTransmission* m_air;
+    const AtmosphericTransmission* m_air;
     Random* m_rand;
     PhotonsBuffer* m_photonBuffer;
     QMutex* m_mutexPhotonsBuffer;

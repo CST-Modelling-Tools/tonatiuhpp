@@ -1,6 +1,6 @@
 # Production C++ lambda policy check
 
-Production C++ sources in `source/` must not introduce lambda expressions under the policy in `AGENT.md`. The scanner is a conservative lexical screen, **not** a compiler AST proof. A candidate makes CI fail and requires manual grammatical review; do not automatically rewrite production C++ to satisfy a false positive.
+Production C++ sources in `source/` must not introduce lambda expressions under the policy in `AGENTS.md`. The scanner is a conservative lexical screen, **not** a compiler AST proof. A candidate makes CI fail and requires manual grammatical review; do not automatically rewrite production C++ to satisfy a false positive.
 
 The CI matrix invokes this check on **every** PR and push, including Markdown-only diffs, before any native build. It uses only Python's standard library. Local equivalents from the repository root:
 

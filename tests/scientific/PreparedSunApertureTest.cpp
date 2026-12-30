@@ -1,0 +1,129 @@
+#include "libraries/sun/PreparedSunAperture.h"
+
+#include "libraries/optics/AtmosphericTransmission.h"
+#include "libraries/optics/SolarDistribution.h"
+#include <cmath>
+#include <initializer_list>
+#include <iostream>
+#include <stdexcept>
+
+namespace
+{
+void require(bool condition, const char* message)
+{
+    if (!condition)
+        throw std::runtime_error(message);
+}
+
+class SequenceRandom final : public Random
+{
+public:
+    SequenceRandom(std::initializer_list<double> values): m_values(values) {}
+    double RandomDouble() override
+    {
+        if (m_index >= m_values.size())
+            throw std::runtime_error("unexpected additional random draw");
+        return m_values[m_index++];
+    }
+    std::size_t draws() const { return m_index; }
+private:
+    std::vector<double> m_values;
+    std::size_t m_index = 0;
+};
+
+void checkOpticalModels()
+{
+    const VacuumTransmission vacuum;
+    const ExponentialTransmission exponential(0.001);
+    const PolynomialTransmission polynomial(1., -0.1, 0.02, -0.001);
+    const MirvalTransmission mirval;
+    require(vacuum.transmission(1234.) == 1., "vacuum transmission changed");
+    require(std::abs(exponential.transmission(1000.) - std::exp(-1.)) < 1e-14,
+            "exponential model changed");
+    require(std::abs(polynomial.transmission(1000.) - 0.919) < 1e-14,
+            "polynomial model or distance units changed");
+    require(std::abs(mirval.transmission(1000.) - 0.89531) < 1e-14,
+            "MIRVAL short-distance branch changed");
+    require(std::abs(mirval.transmission(2000.) - std::exp(-0.2212)) < 1e-14,
+            "MIRVAL long-distance branch changed");
+
+    const double thetaMax = 4.65e-3;
+    const PillboxDistribution pillbox(thetaMax, std::sin(thetaMax));
+    SequenceRandom pillboxSamples{0., 0.25};
+    const auto p = pillbox.generateRay(pillboxSamples);
+    require(pillboxSamples.draws() == 2 && p.y == 0.
+            && std::abs(p.x - 0.5*std::sin(thetaMax)) < 1e-14,
+            "pillbox sample or stream order changed");
+
+    const GaussianDistribution gaussian(2.51e-3);
+    SequenceRandom gaussianSamples{0., 0.1, 0.};
+    const auto g = gaussian.generateRay(gaussianSamples);
+    require(gaussianSamples.draws() == 3 && g.y == 0.
+            && std::abs(g.x - std::sin(2.51e-3)) < 1e-14,
+            "Gaussian accepted sample or stream order changed");
+
+    const BuieDistribution buie(0.02);
+    SequenceRandom buieSamples{0., 0., 0.5, 0.};
+    const auto b = buie.generateRay(buieSamples);
+    require(buieSamples.draws() == 4 && b.y == 0.
+            && std::abs(b.x - std::sin(thetaMax/2.)) < 1e-14,
+            "Buie disk sample or stream order changed");
+    require(buie.shape(0.05) == 0., "Buie angular cutoff changed");
+}
+
+void checkPreparedAperture()
+{
+    PreparedSunAperture aperture;
+    // Expanded x/y bounds are exactly [-2, 2] and [-1, 1].
+    // The projected box covers the entire 8 by 4, half-metre grid.
+    aperture.setSize(-1.5, 1.5, -0.5, 0.5, 0.5);
+    const QVector<ApertureSurface> surfaces{
+        {Box3D(vec3d(-2., -1., -0.1), vec3d(2., 1., 0.1)), Transform::Identity}
+    };
+    aperture.findTexture(8, 4, surfaces);
+
+    const auto& cells = aperture.getCells();
+    require(cells.size() == 32, "full projected box must cover 32 cells");
+    for (int i = 0; i < 8; ++i)
+        for (int j = 0; j < 4; ++j)
+            require(cells[4*i+j] == QPair<int, int>(i,j), "cell ordering changed");
+    require(aperture.getArea() == 8., "full-grid area must be 8 square metres");
+    const auto p = aperture.Sample(0.25, 0.75, 2, 1);
+    require(p.x == -0.875 && p.y == -0.125 && p.z == 0., "sample differs");
+
+    // A translated planar box must activate cells only around its actual
+    // projection, not around the local origin or the whole aperture.
+    aperture.setSize(0.5, 7.5, 0.5, 7.5, 0.5);
+    const QVector<ApertureSurface> translated{
+        {Box3D(vec3d(0., 0., 0.), vec3d(0.25, 0.25, 0.)), Transform::translate(5., 5., 0.)}
+    };
+    aperture.findTexture(8, 8, translated);
+    require(!aperture.getCells().empty(), "translated surface must activate cells");
+    require(aperture.getCells().size() < 64, "translated surface must not cover grid");
+    for (const auto& cell : aperture.getCells())
+        require(cell.first >= 4 && cell.first <= 6 && cell.second >= 4 && cell.second <= 6,
+                "translation or one-cell dilation changed");
+    require(aperture.getArea() == static_cast<double>(aperture.getCells().size()),
+            "one-square-metre cell area changed");
+
+    // Copy owns the occupied cells and bounds, not mutable authored data.
+    const PreparedSunAperture saved = aperture;
+    aperture.findTexture(8, 8, {});
+    require(aperture.getCells().empty(), "empty aperture retained stale cells");
+    require(aperture.getArea() == 0., "empty grid must have zero area");
+    require(!saved.getCells().empty(), "prepared value lost its own cells");
+}
+}
+
+int main()
+{
+    try {
+        checkPreparedAperture();
+        checkOpticalModels();
+        std::cout << "PASS: prepared aperture and all active atmospheric and solar distribution models\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

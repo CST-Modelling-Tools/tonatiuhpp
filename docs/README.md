@@ -25,7 +25,7 @@ This folder documents **the current codebase**, not the sequence of changes used
 - [Graphics benchmark](graphics-benchmark.md), [render diagnostics](render-diagnostics.md) and [instancing experiment](instancing-experiment.md) document optional development benchmarks.
 
 - `../PROJECT_STATUS.md` holds a concise snapshot of the current project state and outstanding work.
-- `../AGENT.md` contains persistent engineering and review rules.
+- `../AGENTS.md` contains persistent engineering and review rules.
 - The application help sources in `../help/` are separate from this developer documentation.
 
 Historical milestones, superseded design plans, prior-release notes, and dated acceptance diaries are not maintained in this folder. Git history retains earlier versions if they are ever needed.

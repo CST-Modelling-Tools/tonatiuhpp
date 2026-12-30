@@ -6,8 +6,9 @@ The native GUI may stage the separate C ABI v5 bridge and its five precompiled
 materials beside the executable in a private `filament/` directory. They
 are located relative to the application, not the current directory or a
 developer's SDK. The scientific CLI, model, physical propagation and photon
-export do not depend on the bridge. Coin3D remains the startup renderer and
-fallback while production acceptance is pending. The approved Linux build and
+export do not depend on the bridge. Filament is the automatic startup candidate on supported native platforms with
+a configured runtime, with a remembered user choice and Coin3D fallback. Windows
+local acceptance passed; final cross-platform release acceptance remains pending. The approved Linux build and
 release baseline is Ubuntu 26.04 LTS; older Linux distribution compatibility
 is not guaranteed. The candidate release workflow builds and stages the
 standalone ABI module, matching materials and redistribution notices on all
@@ -15,6 +16,25 @@ three desktop targets; the installed CLI and scientific kernel remain
 independent of Filament. Sky and atmospheric haze are independent visual-only controls through ABI v5; the scientific World Air transmission model and saved project schema remain unchanged. See the
 [renderer deployment instructions](../experiments/renderer/README.md).
 
+
+## Scientific architecture independence (M4)
+
+The M3 renderer boundary is presentation-only; the current scientific scene,
+optical class fields and legacy document services still depend on Coin. M4
+will retain the existing numerical algorithms and migrate their data and
+ownership boundaries. See the [audited dependency inventory and migration
+plan](scientific-coin-independence.md). M4.1 extracts the existing solar aperture rasterization and sampling into
+`PreparedSunAperture` in the numerical library. The Coin adapter resolves
+authored analytical bounds; the prepared trace owns the aperture, Sun
+transform and irradiance. The same numerical library can be built with
+`TONATIUHPP_NUMERICAL_ONLY=ON` (Qt Core/Gui and Eigen; no Coin or SoQt).
+M4.1 local Windows acceptance is complete (234/234 full regression and
+exact before/after signatures and histories). M4.2.1 extracts atmospheric
+transmission and solar direction distributions, including active plugins.
+The same prepared context owns the neutral models consumed by workers;
+the legacy nodes retain authored fields and notifications. Native acceptance
+of M4.2.1 is pending; materials, shapes, profiles, tracking and document
+services still use Coin.
 
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
@@ -39,8 +59,8 @@ Desktop integration is presentation and installer functionality only. Windows fi
 
 | Target | Current responsibility |
 | --- | --- |
-| `TonatiuhppKernel` | Scientific and optical scene/ray-tracing types and algorithms |
-| `TonatiuhppLibraries` | Nonvisual utility and numerical support |
+| `TonatiuhppKernel` | Scientific and optical scene/ray-tracing types and algorithms; legacy Coin fields |
+| `TonatiuhppLibraries` | Coin-independent numerical support, solar aperture, atmosphere and solar distributions |
 | `TonatiuhSimulation` | Shared preparation, execution, and simulation-session services |
 | `TonatiuhScriptRuntime` | GUI-independent script execution and shared runtime services |
 | `TonatiuhScripting` | Shared scene/document and scripting services |
@@ -120,3 +140,11 @@ The Windows desktop executable is linked for the GUI subsystem. The dedicated CL
 ## Shared installation update response
 
 The GUI and CLI share `IfwUpdateService`, which launches the discovered MaintenanceTool with `check-updates`. A successful process response is classified structurally with QtCore's XML reader: the `updates` root contains zero or more `update` records with nonempty component IDs and versions. Timestamped IFW log lines around XML are excluded from parsing but retained in displayed details. Explicit legacy status lines remain supported, including IFW 4.7's no-update message. Invalid, contradictory or unknown responses fail without fabricating an available/absent update; failed processes retain failure status even if output looks valid. Installer execution, discovery and the scientific kernel are unchanged.
+
+## Dependency minimization and reuse
+
+Use the C++ standard library, Qt and Eigen where suitable; inspect the
+existing project before adding functionality. Retain one implementation of
+CSP-specific physics. New dependencies need demonstrated benefit and
+portable maintenance; review redundant mathematical utilities separately
+from behavior-preserving migrations. See [AGENTS.md](../AGENTS.md).

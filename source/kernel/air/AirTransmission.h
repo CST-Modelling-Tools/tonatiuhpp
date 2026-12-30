@@ -1,6 +1,8 @@
 #pragma once
 
 #include "kernel/node/TNode.h"
+#include "libraries/optics/AtmosphericTransmission.h"
+#include <memory>
 
 
 class TONATIUH_KERNEL AirTransmission: public TNode
@@ -11,6 +13,7 @@ public:
     static void initClass();
 
     virtual double transmission(double distance) const = 0;
+    virtual std::unique_ptr<const AtmosphericTransmission> prepareTransmission() const = 0;
 
     NAME_ICON_FUNCTIONS("Air", ":/images/AirX.png")
 };

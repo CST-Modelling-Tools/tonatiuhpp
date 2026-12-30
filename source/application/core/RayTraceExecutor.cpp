@@ -257,9 +257,10 @@ RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
                 SurfacePowerTally tally{workerContext->m_surfacePowerSelection, counts};
                 RayTracer tracer(*workerContext->m_sceneBvh,
                                  workerContext->m_sunInstance,
-                                 workerContext->m_sunAperture,
-                                 workerContext->m_sunShape,
-                                 workerContext->m_tracingAir,
+                                 *workerContext->m_sunAperture,
+                                 workerContext->m_sunTransform,
+                                 workerContext->m_sunShape.get(),
+                                 workerContext->m_tracingAir.get(),
                                  &random,
                                  workerContext->m_photonBuffer,
                                  workerContext->m_photonBuffer ? &executor->m_photonBufferMutex : nullptr,

@@ -1,10 +1,4 @@
 #pragma once
 
-#include "kernel/TonatiuhKernel.h"
-
-class TONATIUH_KERNEL Random
-{
-public:
-    virtual ~Random() = default;
-    virtual double RandomDouble() = 0;
-};
+// Compatibility include for existing scientific consumers.
+#include "libraries/random/Random.h"

@@ -12,6 +12,7 @@ public:
     AirMirval();
 
     double transmission(double distance) const;
+    std::unique_ptr<const AtmosphericTransmission> prepareTransmission() const override;
 
     NAME_ICON_FUNCTIONS("Mirval", ":/AirMirval.png")
 };

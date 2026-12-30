@@ -1,6 +1,6 @@
 #pragma once
 
-#include "libraries/TonatiuhLibraries.h"
+#include "kernel/TonatiuhKernel.h"
 
 #include <QStringList>
 
@@ -10,7 +10,7 @@
 
 class FieldEditor;
 
-class TONATIUH_LIBRARIES UserMField: public SoMField
+class TONATIUH_KERNEL UserMField: public SoMField
 {
     typedef SoMField inherited;
 

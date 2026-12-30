@@ -1,0 +1,99 @@
+# M4 — Scientific architecture independence from Coin3D
+
+## Decision and audited baseline
+
+Source archive `tonatiuhpp-v0.1.8.33-m4-baseline-46f989b4.zip`, embedded Git archive commit `46f989b4442fe7d893ab45dd0228c830aca17b80`. Archive CRC verification passed. This is the locally accepted M3 baseline, not a published release. Review scope: active scientific kernel, numerical library, simulation, headless and scripting services, official plugins and the native/Filament presentation boundary. This is a source review, not a runtime dependency measurement or validation of a new implementation.
+
+**Decision:** retain the existing analytical optical algorithms and create a Coin-independent scientific model and execution boundary. Neither Coin rendering nor Filament display triangles are a scientific geometry representation. M3's snapshot is explicitly presentation-only, uses tessellated geometry and display appearance, and does not own optical models. Do not promote it to the scientific scene.
+
+M4 has two distinct acceptance levels: (1) the scientific model and computation build and execute without Coin, and (2) the complete CLI supports its ordinary project, script and plugin workflows without Coin after legacy import and authoring are migrated. Coin may remain in an isolated compatibility GUI/import adapter until those consumers are replaced; removing it from the entire installation is a separate final packaging/UI decision. Qt Core, Qt Concurrent, QImage/QPainter for the solar aperture, and existing Eigen numerical support are not targets of this migration.
+
+## Dependency inventory
+
+Counts are direct textual `#include <Inventor/...>` (or quoted equivalent) in C++ headers/sources, including historical files in those directories, not compiled dependency counts. Transitive dependencies through Coin-backed base classes and build targets are additional.
+
+| Source area | C++ files | Direct Inventor include |
+| --- | ---: | ---: |
+| `source/kernel` | 143 | 49 |
+| `source/libraries` | 65 | 3 |
+| `source/application/core` | 25 | 3 |
+| `source/application/headless` | 8 | 0 |
+| `source/application/script` | 33 | 5 |
+| `source/application` (includes preceding application areas) | 185 | 48 |
+| `source/plugins` | 59 | 12 |
+
+Zero direct includes in the headless directory does **not** imply zero Coin dependencies: `HeadlessCommandRunner` calls `TonatiuhCore::initializeCoin()`, creates `CorePluginRegistry`, loads via `SceneLoader` and prepares a shared Coin-backed scene. The active root CMake configuration requires Coin; `TonatiuhppLibraries`, `TonatiuhppKernel`, `TonatiuhSimulation`, `TonatiuhScripting`, `tonatiuhpp-cli` and the eleven active official optical/export plugins link it directly. The existing one-kernel and no-Widgets/SoQt checks are valuable but do not establish Coin independence.
+
+| Boundary | Current dependency | Migration responsibility |
+| --- | --- | --- |
+| Numerical utilities | `libraries/math`, `sun`, `DistMesh` use local numerical types; the same library also compiles `Coin3D/MFVec2`, `UserMField`, `UserSField`. | Reuse existing math; separate Coin-backed field support into compatibility linkage, retaining a single implementation/export owner. |
+| Authored model | `TSceneKit`, `WorldKit`, `TSeparatorKit`, `TShapeKit`, `TArrayKit`, `TTransform`; Coin node-kit parts, fields, reference counts, sensors, name/type system. | Neutral resource definitions and ordered distinct occurrences; a compatibility adapter initially owns legacy Coin data. |
+| Optical models | `TNode : SoNode`; `ShapeRT`, `ProfileRT`, `MaterialRT`, `SunShape`, `AirTransmission`, `TrackerArmature` inherit it. Their parameters, plugin factory initialization and field callbacks are Coin-backed. Some shapes generate Coin display meshes. | Extract each existing physical implementation and value parameters once. Legacy fields delegate to the same numerical implementation; rebuild official plugins, not a second plugin physics stack. |
+| Transform and tracking | `tgf::makeTransform(TTransform*)` builds/transposes a float `SbMatrix`; `TSceneKit::updateTrackers` and `TrackerKit` resolve parent transforms, targets, armatures and write Coin transforms. Tracker shape sensors also build display OBJ meshes. | Preserve coordinate convention, operation order, existing rounding and authored/solved distinction. Separate solver values from parent writes and display responsibilities; preserve headless tracker opt-in. |
+| Preparation and launch | `TracePreparation`, `SunKit`, `SunAperture`. World bounds, Sun pose, disabled URLs, optical boxes and `QPainter` raster determine aperture cells and weight. | Extract neutral prepared aperture data and construction, preserving the existing raster, dilation and cell order. Move field resolution to the adapter. |
+| Occurrence traversal and intersection | `SceneInstanceBuilder` traverses Coin kits. `InstanceNode` stores a borrowed `SoNode*`, owns children, computes bounds from shape/profile, resolves optical material and tests exact Coin types in intersection. `SceneBvh::collect` branches on Coin type IDs; unary-chain/nearest-hit tie rules matter. | One prepared occurrence representation with typed immutable scientific resources, ordered children, equivalent world transforms/bounds and identity. Preserve the existing BVH and intersection code, not a second traversal or mesh ray tracer. |
+| Propagation and output | `RayTracer` uses prepared geometry, Sun aperture/shape, air and material; `MaterialRT::interact` makes the one categorical roulette decision. `Photon`, ISPA selection, exports and `PhotonsFile` rely on occurrence pointer identity, URL and world-to-object transform, including sun origin records. | Retain ray loop, random streams, observation policies, worker/chunk scheduling and physical normalization. Provide neutral identity and metadata with lifetime spanning trace, export and scripted append. |
+| Document I/O, scripting and factories | `SceneLoader` reads `#Inventor V2.1` via `SoInput/SoDB::readAll`, checks TSceneKit version 2020; `ScriptSceneDocument` writes with SoWriteAction; `NodeObject` and ScriptSceneServices expose fields and node structure; `ScientificFactoryCatalog` shares built-ins. | Native authored model, stable typed field registry and file compatibility adapter; preserve existing URLs, DEF/USE sharing, version, custom plugin fields, asset paths, external scripts and error behavior. Do not silently drop unsupported content. |
+| GUI and visualization | Coin/SoQt editor, tree, camera, draggers, field notifications and display graph; Filament extracts authored mesh/appearance/occurrences via `experiments/renderer/native` and currently falls back for unsupported nodes. | Both viewers become consumers of canonical scientific state. Filament processes display meshes only. Keep Coin compatibility until editing/rendering parity and legacy support are accepted. |
+
+### Existing scientific strengths and invariants
+
+- `Ray`, `vec3d`, `Transform`, `Matrix4x4`, `Box3D`, random engines, and the mathematical portions of intersections, probabilities and tracker solvers are local implementations. Coin does not perform solar photon propagation. A full rewrite is not justified.
+- `SimulationSession`, `TracePreparation::prepareResolvedTrace`, `RayTraceExecutor`, `SceneBvh` and `RayTracer` are already shared between GUI/CLI/scripting. Build new boundaries around these rather than introducing a parallel simulation service.
+- Preserve single categorical material sampling, air-vacuum no-draw policy, random draw count/order, power-per-ray calculation, rays/chunks/seeds and photon record order/meaning. Preserve exact same-platform deterministic results including aperture ordered cells, hit coordinates/distances, front/back, oriented power and local/global photon exports. Do not optimize/change precision during migration.
+- Keep shared resource identity distinct from occurrence identity (including coincident instances and ambiguous duplicate URLs), world transform precision/conventions, authored order, disabled-node selection and tracker policy. A neutral ID must not rely on a GPU entity, URL uniqueness or pointer reuse across documents.
+- Keep lifetime and synchronization semantics: current prepared context borrows GUI or owned headless scene, workers join before resources release, and script append pins the tree. Do not copy entire optical geometry per ray, silently resolve stale IDs, or mutate scene parameters while tracing.
+
+## Implementation sequence
+
+Use a few reviewable architectural milestones, each with a working existing GUI/CLI; no release or branch merge is implied by local acceptance.
+
+1. **M4.1 — Prepared solar aperture and launch boundary.** First extract the existing grid bounds, pixel occupancy, ordered cells, sampling and area into a Coin-free scientific value/service accepting pre-resolved local `Box3D` and transforms in authored order. `SunAperture` retains legacy disabled-node field and graphical bounding behavior; `SunKit` remains adapter for Sun pose and shape/profile resolution. Preserve the grid pixel format, six polygon draw order, point rasterization, no-antialiasing and neighborhood dilation. Move launch data to the existing prepared context with stable lifetime; keep sun occurrence identity for physical photon records. Split numerical support from Coin fields where needed to build this component without Coin. Do not replace QPainter or change precision. The existing `ScientificSunSizing.RepeatedPreparationPreservesOrderedApertureCells`, fixed-seed native signature/history checks and full scientific regression are the primary validation; confirm the isolated aperture implementation builds/links without Coin, while the compatibility adapter and complete program still pass. No general scene schema or new testing framework in this milestone.
+2. **M4.2 — Optical resources and tracking.** Move existing material, air, sunshape, profile, shape and tracker operations and parameters to independent reusable scientific types, including active official plugins. Introduce neutral implementations in coherent groups, adapting existing Coin fields/factories and visualization generation to them. Rebuild plugin binaries against the evolving API; don't promise third-party binary ABI compatibility. No duplicate roulette, analytic intersection, Sun distribution or tracker algorithms. Cover all active plugin types, imported geometry/assets, field edits and saved/solved tracking.
+3. **M4.3 — Prepared scientific scene and common simulation.** Replace live Coin node/type access with typed resources and stable occurrences in the existing preparation/instance/BVH/ray tracer path. Preserve ownership, nearest-hit ties, ISPA orientation, selection filters, export and script append semantics. A Coin-free build of the scientific targets must execute representative simulations without loading Coin (including transitive dependencies), using exactly the same implementation as the GUI. A temporary legacy adapter may still link Coin to resolve older documents; this is not yet a Coin-free ordinary CLI.
+4. **M4.4 — Authoritative authored model, legacy I/O, scripts and plugins.** Transfer scientific authority from Coin to the neutral document model. Keep a single source of truth for edits and tracking, with one-way adapter projections where needed; no long-lived independently editable mirrored model. Migrate normal CLI file loading, scene validation/catalog, scripts, factory registry, saving and asset resolution. Design/verify a portable versioned project representation and lossless support or explicit migration of current .tnhpp files, including DEF/USE and official plugin fields. If legacy reading needs an isolated Coin converter initially, disclose that separately; a Coin-free CLI requires removing that runtime requirement from the ordinary workflow.
+5. **M4.5 — Integration and dependency closure.** Verify GUI and CLI use the same scientific core, render both presentation choices until compatibility is explicitly retired, and validate Windows/Linux/macOS native builds/loaded dependency closure. Remove obsolete Coin link and init paths only when their consumers are migrated. Coin-free scientific targets and ordinary CLI are the objective; complete removal of Coin/SoQt from the GUI/installer is conditional on replacement of the remaining editor/rendering/legacy adapters.
+
+## Acceptance and release discipline
+
+Reuse the existing noninstalled suites (`tests/scientific`, `tests/integration`, `tests/architecture`) rather than instrument the production application or add an assessment platform. Compare the exact pre-migration archive/baseline and same-machine candidate using existing fixed-seed trace/history signatures, photon exports, aperture cells, independent BVH oracles, ISPA, flux grids, tracking, document round-trips and script tests. The baseline recorded 234 native Windows CTests, including 187 scientific labels; that is prior evidence, not a new M4 result. For unchanged physics, require retained deterministic outputs, investigate first divergence rather than relax tolerances or rewrite references. Compare controlled performance against the last published release separately from correctness; do not infer performance from theoretical decoupling.
+
+Final acceptance includes a configured scientific build/link/run without Coin discovery or load, native cross-platform GUI/CLI and installer compatibility, same-revision CI, exact fresh canonical 500M gate with immutable historical reference and controlled previous-release comparison per [release checklist](release-cycle-checklist.md). Local M3 sign-off does not waive these gates. Work may proceed locally on M4 as requested; no push, merge, tag or publication is authorized.
+
+## M4.1 local acceptance
+
+The dependency inventory above records the audited M3 baseline. M4.1 now
+places `PreparedSunAperture` in the existing numerical library; the old Coin
+node delegates to it after resolving analytical local bounds and transforms.
+The prepared context owns the aperture, Sun transform and irradiance. The
+legacy sun occurrence remains the identity used by photon records. The
+physical propagation, SunShape and AirTransmission interfaces are unchanged.
+
+The same numerical target builds independently with
+`-DTONATIUHPP_NUMERICAL_ONLY=ON`, Qt Core/Gui and Eigen. The three legacy
+Coin field implementation units are owned by the kernel target instead.
+The optional isolated test runs against the real numerical library, not a
+second scientific implementation; the normal regression suite remains the
+primary acceptance gate. Build all native components and official plugins
+from the same revision because internal C++ symbol ownership changed.
+
+The maintainer confirmed the independent Windows numerical build/test,
+DLL imports without Coin/SoQt, complete Release build, exact pre/post
+hit signatures and ordered ray histories, and 234/234 native CTests.
+Cross-platform and release acceptance remain open.
+
+## M4.2.1 implementation candidate
+
+Atmospheric transmission (Vacuum, Exponential, Polynomial, MIRVAL) and
+solar distributions (Pillbox, Gaussian, Buie) are now neutral models in
+the existing numerical target. Coin adapters resolve parameters and
+retain field/sensor behavior, including cached solar distribution state.
+The prepared context owns immutable models. Null atmosphere keeps its
+historical no-roulette behavior; the established Random stream and
+physical propagation are unchanged. No general-purpose mathematical
+functionality or external dependency has been added.
+
+Validate with the independent numerical target, exact fixed-seed before/after
+traces (including finite solar spread and non-vacuum air), and the native
+regression suite. M4.2 is not closed: materials, profiles, shapes, and
+tracking are the remaining migration groups.

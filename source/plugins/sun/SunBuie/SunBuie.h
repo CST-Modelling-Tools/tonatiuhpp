@@ -15,6 +15,7 @@ public:
     vec3d generateRay(Random& rand) const;
     double getThetaMax() const;
     double shape(double theta) const;
+    std::unique_ptr<const SolarDistribution> prepareDistribution() const override;
 
     SoSFDouble csr;
 
@@ -23,25 +24,8 @@ public:
 protected:
      ~SunBuie();
 
-     double chiValue(double csr) const;
-     double phi(double theta) const;
-     double pdfTheta(double theta) const;
-     double zenithAngle(Random& rand) const;
      void updateState(double csrValue);
-
-	 double m_chi;
-	 double m_k;
-	 double m_gamma;
-     double m_exp;
-
-     double m_thetaSD; // solar disk
-     double m_thetaCS; // circumsolar
-     double m_deltaThetaCSSD; // difference
-
-	 double m_alpha;
-     double m_heightSD;
-     double m_heightCS;
-     double m_probabilitySD;
+     BuieDistribution m_distribution;
 
      static const double s_csrMin;
      static const double s_csrMax;

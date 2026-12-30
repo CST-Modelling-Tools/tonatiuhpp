@@ -9,9 +9,12 @@ project(${ProjectName} VERSION ${ProjectVersion})
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
-# Header files
+# Header files (legacy Coin fields live here, not in the numerical library).
 set(HEADERS 
     TonatiuhKernel.h
+    ../libraries/Coin3D/MFVec2.h
+    ../libraries/Coin3D/UserMField.h
+    ../libraries/Coin3D/UserSField.h
     air/AirExponential.h
     air/AirKit.h
     air/AirPolynomial.h
@@ -92,6 +95,9 @@ set(HEADERS
 
 # Source files
 set(SOURCES 
+    ../libraries/Coin3D/MFVec2.cpp
+    ../libraries/Coin3D/UserMField.cpp
+    ../libraries/Coin3D/UserSField.cpp
     air/AirExponential.cpp
     air/AirKit.cpp
     air/AirPolynomial.cpp

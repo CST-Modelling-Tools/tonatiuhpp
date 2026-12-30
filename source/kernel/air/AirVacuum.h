@@ -11,7 +11,8 @@ public:
     static void initClass();
     AirVacuum();
 
-    double transmission(double /*distance*/) const {return 1.;}
+    double transmission(double distance) const {return VacuumTransmission().transmission(distance);}
+    std::unique_ptr<const AtmosphericTransmission> prepareTransmission() const override;
 
     NAME_ICON_FUNCTIONS("Vacuum", ":/air/AirAbstract.png")
 };

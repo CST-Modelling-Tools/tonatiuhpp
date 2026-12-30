@@ -43,6 +43,11 @@
 - Keep clear separation between core logic and interface layers.
 - Do not duplicate domain logic across modules.
 - Prefer simple, maintainable designs over over-engineering.
+- Before adding general-purpose functionality, check existing Tonatiuh++ code, the C++ standard library, Qt and Eigen. Reuse a suitable existing implementation rather than duplicate it.
+- Treat Qt as the cross-platform application foundation and Eigen as the preferred general-purpose linear algebra library. Add other external dependencies only for a documented, substantial benefit that justifies portability and maintenance costs.
+- Keep application-specific CSP physics and scientific model algorithms in Tonatiuh++ with one authoritative implementation. Do not create a parallel mathematical or ray-tracing library.
+- Review existing redundant vector, matrix, transformation and numerical utilities against Eigen and Qt separately; replace them only when numerical accuracy, deterministic results, performance and API consequences have been verified. Do not combine unrelated mathematical refactors with a behavior-preserving migration.
+- Keep independent assessment code under tests or external tooling; do not add production test instrumentation or a new assessment framework.
 
 ## Workflow behavior
 

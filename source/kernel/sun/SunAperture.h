@@ -12,7 +12,7 @@
 
 #include "kernel/shape/ShapeRT.h"
 #include "kernel/node/TonatiuhTypes.h"
-#include "libraries/math/3D/vec3d.h"
+#include "libraries/sun/PreparedSunAperture.h"
 
 class Transform;
 class TShapeKit;
@@ -27,12 +27,13 @@ public:
     SunAperture();
 
     double getArea() const;
-    const std::vector< QPair<int, int> >& getCells() const {return m_cells;}
+    const std::vector< QPair<int, int> >& getCells() const {return m_prepared.getCells();}
 
     vec3d Sample(double u, double v, int w, int h) const;
 
     void setSize(double xMin, double xMax, double yMin, double yMax, double delta);
-    void findTexture(int widthDivisions, int heightDivisions, QVector< QPair<TShapeKit*, Transform> > surfaces, SunKit* sunKit);
+    void findTexture(int widthDivisions, int heightDivisions, const QVector<QPair<TShapeKit*, Transform>>& surfaces);
+    const PreparedSunAperture& prepared() const { return m_prepared; }
 
     SoSFString disabledNodes;
 
@@ -42,13 +43,5 @@ protected:
 //    void generatePrimitives(SoAction* action);
 
 private:
-    double m_xMin;
-    double m_xMax;
-    double m_yMin;
-    double m_yMax;
-    double m_delta;
-
-    int m_xCells;
-    int m_yCells;
-    std::vector< QPair<int, int> > m_cells;
+    PreparedSunAperture m_prepared;
 };

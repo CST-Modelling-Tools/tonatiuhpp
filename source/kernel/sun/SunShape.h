@@ -1,7 +1,8 @@
 #pragma once
 
 #include "kernel/node/TNode.h"
-#include "kernel/random/Random.h"
+#include "libraries/optics/SolarDistribution.h"
+#include <memory>
 #include "libraries/math/3D/vec3d.h"
 
 
@@ -15,6 +16,7 @@ public:
     virtual vec3d generateRay(Random& rand) const = 0;
     virtual double getThetaMax() const = 0;
     virtual double shape(double theta) const = 0;
+    virtual std::unique_ptr<const SolarDistribution> prepareDistribution() const = 0;
 
     NAME_ICON_FUNCTIONS("X", ":/images/SunX.png")
 };

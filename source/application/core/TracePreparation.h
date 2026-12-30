@@ -3,6 +3,8 @@
 #include <functional>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include "libraries/sun/PreparedSunAperture.h"
 
 #include <QVector>
 #include <QString>
@@ -20,6 +22,8 @@ class SunAperture;
 class SunKit;
 class SunPosition;
 class SunShape;
+class SolarDistribution;
+class AtmosphericTransmission;
 class TSceneKit;
 struct RayTraceExecutorResult;
 struct RayTracerHit;
@@ -92,10 +96,11 @@ private:
 
     InstanceNode* m_layoutRoot = nullptr;
     InstanceNode* m_sunInstance = nullptr;
-    SunPosition* m_sunPosition = nullptr;
-    SunAperture* m_sunAperture = nullptr;
-    SunShape* m_sunShape = nullptr;
-    AirTransmission* m_tracingAir = nullptr;
+    std::optional<PreparedSunAperture> m_sunAperture;
+    Transform m_sunTransform;
+    double m_irradiance = 0.;
+    std::unique_ptr<const SolarDistribution> m_sunShape;
+    std::unique_ptr<const AtmosphericTransmission> m_tracingAir;
     SimulationConfig m_configuration;
     PhotonsBuffer* m_photonBuffer = nullptr;
     QVector<InstanceNode*> m_exportSurfaceList;
@@ -133,6 +138,10 @@ private:
     // inputs) must be performed by this single implementation.
     static bool prepareResolvedTrace(PreparedTraceContext&& prepared,
                                      SunKit* sunKit,
+                                     SunShape* sunShape,
+                                     AirTransmission* tracingAir,
+                                     SunAperture* sunAperture,
+                                     SunPosition* sunPosition,
                                      const SimulationConfig& configuration,
                                      const TracePreparationProgress& progress,
                                      const QString& invalidBoundsMessage,
