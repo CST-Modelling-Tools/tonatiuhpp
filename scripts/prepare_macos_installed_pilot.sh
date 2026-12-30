@@ -15,9 +15,16 @@ ln -s "$prefix" "$work/dist"
 cd "$work"
 APP_BUNDLE="dist/tonatiuhpp-gui.app"
 APP_EXEC="${APP_BUNDLE}/Contents/MacOS/tonatiuhpp-gui"
-macdeployqt "$APP_BUNDLE" -verbose=1
 FRAMEWORKS_DIR="${APP_BUNDLE}/Contents/Frameworks"
 MACOS_DIR="${APP_BUNDLE}/Contents/MacOS"
+FILAMENT_DIR="${MACOS_DIR}/filament"
+FILAMENT_BRIDGE="${FILAMENT_DIR}/libtonatiuhpp-filament-bridge.dylib"
+if [ -d "$FILAMENT_DIR" ]; then
+  [ -f "$FILAMENT_BRIDGE" ] || { echo "Missing staged Filament bridge" >&2; exit 1; }
+  macdeployqt "$APP_BUNDLE" "-executable=$FILAMENT_BRIDGE" -verbose=1
+else
+  macdeployqt "$APP_BUNDLE" -verbose=1
+fi
 APP_RESOURCES_DIR="${APP_BUNDLE}/Contents/Resources"
 APP_PLUGINS_DIR="${MACOS_DIR}/plugins"
 if [ ! -x dist/bin/tonatiuhpp-cli ]; then
@@ -93,6 +100,13 @@ rewrite_private_refs() {
 
 ensure_rpath "${APP_EXEC}" "@executable_path/../Frameworks"
 ensure_rpath "${MACOS_DIR}/tonatiuhpp-cli" "@executable_path/../Frameworks"
+if [ -f "$FILAMENT_BRIDGE" ]; then
+  ensure_rpath "$FILAMENT_BRIDGE" "@loader_path/../../Frameworks"
+fi
+AUDIT_DIRS=("$FRAMEWORKS_DIR" "$APP_PLUGINS_DIR")
+if [ -d "$FILAMENT_DIR" ]; then
+  AUDIT_DIRS+=("$FILAMENT_DIR")
+fi
 
 for dylib in "${PRIVATE_DYLIBS[@]}"; do
   src="dist/bin/${dylib}"
@@ -172,7 +186,7 @@ normalize_development_rpaths "$APP_EXEC"
 normalize_development_rpaths "$MACOS_DIR/tonatiuhpp-cli"
 while IFS= read -r -d '' binary; do
   normalize_development_rpaths "$binary"
-done < <(find "$APP_BUNDLE/Contents/Frameworks" "$APP_BUNDLE/Contents/MacOS/plugins" -type f -print0)
+done < <(find "${AUDIT_DIRS[@]}" -type f -print0)
 
 audit_macho() {
   local candidate="$1" dependency rpath
@@ -210,5 +224,5 @@ audit_macho "$APP_EXEC"
 audit_macho "$MACOS_DIR/tonatiuhpp-cli"
 while IFS= read -r -d '' binary; do
   audit_macho "$binary"
-done < <(find "$APP_BUNDLE/Contents/Frameworks" "$APP_BUNDLE/Contents/MacOS/plugins" -type f -print0)
+done < <(find "${AUDIT_DIRS[@]}" -type f -print0)
 echo "MACOS_BUNDLE_RUNTIME_PATH_AUDIT=PASS"

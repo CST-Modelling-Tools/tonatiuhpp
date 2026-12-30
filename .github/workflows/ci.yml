@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        os: [ubuntu-26.04, macos-latest, windows-latest]
 
     steps:
       - name: Checkout
@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Classify changed paths per platform to preserve the existing stable
+      # Classify changed paths per platform to preserve the configured
       # build (OS) check names: path-filtered workflows can leave required checks
       # pending, while skipped jobs do not run meaningful doc validation.
       # Conservatively run full native CI unless ALL changed paths end in .md.
@@ -199,13 +199,20 @@ jobs:
         if: ${{ steps.changes.outputs.docs_only != 'true' && (runner.os == 'Linux') }}
         shell: bash
         run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 26.04
+          echo "Linux build baseline: $PRETTY_NAME"
+          getconf GNU_LIBC_VERSION
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libboost-dev \
             libeigen3-dev \
             libsimage-dev \
-            libgl1-mesa-dev \
-            libglu1-mesa-dev \
+            libgl-dev libglx-dev libegl-dev libglu1-mesa-dev \
+            libx11-dev libxcb1-dev libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 \
             pkg-config \
             ninja-build
 
@@ -360,7 +367,7 @@ jobs:
             third_party/_install
             third_party/_build
           # Cache validity follows dependency inputs, not routine CI YAML edits.
-          key: deps-v2-qt6.6.3-${{ runner.os }}-${{ hashFiles(
+          key: deps-v2-qt6.6.3-${{ runner.os == 'Linux' && matrix.os || runner.os }}-${{ hashFiles(
             'requirements-build.txt',
             'scripts/build_deps.py',
             'scripts/dependency_sources.py',

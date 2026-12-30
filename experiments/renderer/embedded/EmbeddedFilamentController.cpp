@@ -15,6 +15,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QFileInfo>
+#include <QCoreApplication>
+#include <QDir>
+#include <QStringList>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QItemSelectionModel>
@@ -36,6 +39,29 @@ namespace embedded_filament {
 using namespace visualization;
 namespace {
 void require(bool ok,const char* message) { if (!ok) throw std::runtime_error(message); }
+QString bridgePath()
+{
+    // An explicit developer override is never silently replaced by the packaged copy.
+    const auto overridePath=qEnvironmentVariable("TONATIUHPP_FILAMENT_BRIDGE");
+    if (!overridePath.isEmpty()) return overridePath;
+#if defined(Q_OS_WIN)
+    const auto name=QStringLiteral("tonatiuhpp-filament-bridge.dll");
+#elif defined(Q_OS_MACOS)
+    const auto name=QStringLiteral("libtonatiuhpp-filament-bridge.dylib");
+#else
+    const auto name=QStringLiteral("libtonatiuhpp-filament-bridge.so");
+#endif
+    return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("filament/")+name);
+}
+void checkMaterialFiles(const QDir& directory)
+{
+    const QStringList names={"heliostat.filamat","transparent.filamat","grid.filamat","mirror.filamat","hud.filamat"};
+    for (const auto& name:names) {
+        const QFileInfo file(directory.filePath(name));
+        if (!file.isFile() || !file.isReadable() || file.size()==0)
+            throw std::runtime_error(("Missing Filament material: "+file.absoluteFilePath()).toStdString());
+    }
+}
 uint32_t requestedBackend()
 {
     const auto name=qEnvironmentVariable("TONATIUHPP_FILAMENT_BACKEND").toLower();
@@ -120,9 +146,10 @@ void Controller::toggle(bool enabled)
 #if defined(Q_OS_LINUX)
         require(QGuiApplication::platformName()=="xcb","Filament requires the xcb native platform on Linux");
 #endif
-        const auto path=qEnvironmentVariable("TONATIUHPP_FILAMENT_BRIDGE");
-        const QFileInfo file(path);
-        require(file.isAbsolute() && file.isFile(),"Set TONATIUHPP_FILAMENT_BRIDGE to the absolute bridge library path");
+        const QFileInfo file(bridgePath());
+        if (!file.isAbsolute() || !file.isFile() || !file.isReadable())
+            throw std::runtime_error(("Filament bridge not found: "+file.filePath()).toStdString());
+        checkMaterialFiles(file.absoluteDir());
         requestedApi_=requestedBackend();
         // Keep the module resident until process exit, but destroy all
         // engine/swapchain resources before the native child is removed.

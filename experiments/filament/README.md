@@ -316,8 +316,7 @@ subsequently passed the official SDK and matc checks, native compile/link,
 19 Python tests, geometry CTest and offscreen CLI help. M2.3 compile
 feasibility is closed; Windows/macOS passed earlier revisions and still
 require same-revision confirmation before production integration.
-Production CI remains on Ubuntu 24.04; before renderer integration, explicitly validate support
-on that baseline or approve a revised minimum supported Linux distribution.
+The maintainer has approved Ubuntu 26.04 LTS as the new production Linux build and release baseline. The official SDK is the preferred integration route; Ubuntu 24.04 compatibility is no longer a release requirement. Full production CI, native embedded rendering, runtime packaging and installer acceptance on the new baseline remain separate validation gates.
 
 M3.1 adds a second CTest for the renderer-independent scene contract;
 the 19 Python tests and both CTests are display-free; offscreen

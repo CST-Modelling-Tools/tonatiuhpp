@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: ubuntu-26.04
             ifw_platform: linux
             asset_arch: x64
             macos_arch: ""
@@ -156,15 +156,23 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          set -euo pipefail
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 26.04
+          echo "Linux release baseline: $PRETTY_NAME"
+          getconf GNU_LIBC_VERSION
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libboost-dev \
             libeigen3-dev \
             libsimage-dev \
-            libgl1-mesa-dev \
-            libglu1-mesa-dev \
+            libgl-dev libglx-dev libegl-dev libglu1-mesa-dev \
+            libx11-dev libxcb1-dev libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 \
             pkg-config \
             ninja-build \
+            clang-21 libc++-21-dev libc++abi-21-dev \
             patchelf
 
       - name: Install Boost + Eigen (macOS)
@@ -205,7 +213,7 @@ jobs:
           path: |
             third_party/_install
             third_party/_build
-          key: release-deps-${{ runner.os }}-${{ matrix.asset_arch }}-${{ hashFiles(
+          key: release-deps-${{ runner.os == 'Linux' && matrix.os || runner.os }}-${{ matrix.asset_arch }}-${{ hashFiles(
             'requirements-build.txt',
             'scripts/build_deps.py',
             'scripts/dependency_sources.py',
@@ -222,6 +230,25 @@ jobs:
           mkdir -p third_party/_build third_party/_install
           python scripts/build_deps.py
 
+      - name: Prepare official Filament SDK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          target=linux
+          if [ "$RUNNER_OS" = macOS ]; then target=mac; fi
+          python experiments/filament/prepare_ci_sdk.py --target "$target" \
+            --destination "$RUNNER_TEMP/filament-sdk" --evidence "$RUNNER_TEMP/filament-evidence"
+
+      - name: Build Filament release runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          python installer/prepare_filament_runtime.py --sdk "$FILAMENT_CI_SDK" \
+            --qt "$TONATIUH_QT_ROOT" --build-dir "$GITHUB_WORKSPACE/build-filament-release" \
+            --notices-dir "$GITHUB_WORKSPACE/filament-release-notices"
+
       - name: Configure + build + install
         shell: bash
         run: |
@@ -231,6 +258,9 @@ jobs:
             -G Ninja
             -DCMAKE_BUILD_TYPE=Release
             -DBUILD_TESTING=OFF
+            -DTONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON
+            "-DTONATIUHPP_FILAMENT_RUNTIME_DIR=$GITHUB_WORKSPACE/build-filament-release"
+            "-DTONATIUHPP_FILAMENT_NOTICES_DIR=$GITHUB_WORKSPACE/filament-release-notices"
           )
           if [ -n "${TONATIUHPP_MACOS_ARCH:-}" ]; then
             cmake_args+=("-DCMAKE_OSX_ARCHITECTURES=${TONATIUHPP_MACOS_ARCH}")
@@ -265,8 +295,9 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, "installer")
-          from prepare_ifw_payload import verify_linux_bundling
+          from prepare_ifw_payload import verify_linux_bundling, verify_filament_payload
 
+          verify_filament_payload(Path("dist"))
           verify_linux_bundling(Path("dist"), verbose=True)
           PY
 
@@ -343,15 +374,16 @@ jobs:
               fi
               otool -L "${file}" >/dev/null
             fi
-          done < <(find "${APP_BUNDLE_PATH}/Contents/Frameworks" "${APP_BUNDLE_PATH}/Contents/MacOS/plugins" -type f -print0 2>/dev/null)
+          done < <(find "${APP_BUNDLE_PATH}/Contents/Frameworks" "${APP_BUNDLE_PATH}/Contents/MacOS/plugins" "${APP_BUNDLE_PATH}/Contents/MacOS/filament" -type f -print0 2>/dev/null)
 
           python - "${APP_BUNDLE_PATH}" <<'PY'
           import sys
           from pathlib import Path
 
           sys.path.insert(0, "installer")
-          from prepare_ifw_payload import validate_macos_app_bundle
+          from prepare_ifw_payload import validate_macos_app_bundle, verify_filament_payload
 
+          verify_filament_payload(Path("dist"))
           validate_macos_app_bundle(Path(sys.argv[1]))
           PY
 
@@ -657,10 +689,28 @@ jobs:
           mkdir -p third_party/_build third_party/_install
           python scripts/build_deps.py
 
+      - name: Prepare official Filament SDK
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python experiments/filament/prepare_ci_sdk.py --target windows `
+            --destination "$env:RUNNER_TEMP/filament-sdk" --evidence "$env:RUNNER_TEMP/filament-evidence"
+
+      - name: Build Filament release runtime
+        shell: pwsh
+        run: |
+          python installer/prepare_filament_runtime.py --sdk "$env:FILAMENT_CI_SDK" `
+            --qt "$env:TONATIUH_QT_ROOT" --build-dir "$env:GITHUB_WORKSPACE/build-filament-release" `
+            --notices-dir "$env:GITHUB_WORKSPACE/filament-release-notices"
+
       - name: Configure Tonatiuh++
         shell: pwsh
         run: |
-          cmake -S source -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=OFF
+          cmake -S source -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=OFF `
+            -DTONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON `
+            "-DTONATIUHPP_FILAMENT_RUNTIME_DIR=$env:GITHUB_WORKSPACE/build-filament-release" `
+            "-DTONATIUHPP_FILAMENT_NOTICES_DIR=$env:GITHUB_WORKSPACE/filament-release-notices"
 
       - name: Build Tonatiuh++ Release
         shell: pwsh
@@ -676,7 +726,7 @@ jobs:
       - name: Stage Qt IFW payload
         shell: pwsh
         run: |
-          py installer/prepare_ifw_payload.py --build-dir build --config Release --skip-build --windeployqt "$env:WINDEPLOYQT_PATH"
+          py installer/prepare_ifw_payload.py --build-dir build --config Release --skip-build --require-filament --windeployqt "$env:WINDEPLOYQT_PATH"
 
       - name: Generate Windows IFW repository
         shell: pwsh
@@ -724,7 +774,7 @@ jobs:
     needs:
       - build-and-package
       - build-windows-installer
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

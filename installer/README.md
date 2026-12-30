@@ -1,5 +1,30 @@
 # Qt Installer Framework skeleton
 
+## Filament release payload (M3.6 candidate)
+
+When the native application is configured with
+`TONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON` and
+`TONATIUHPP_FILAMENT_RUNTIME_DIR`, CMake packages only the separate bridge
+and five SDK-matched material packages, plus reviewed redistribution notices
+from `TONATIUHPP_FILAMENT_NOTICES_DIR`. The release workflow now enables this
+option on Windows x64, Ubuntu 26.04 x64 and macOS arm64 using the pinned
+official Filament v1.82.0 archives verified by the existing SDK script.
+`prepare_filament_runtime.py` builds the bridge and matching materials with
+the release Qt kit, runs the existing bridge module contract test, and
+collects upstream notices from one pinned source archive without extracting
+the source tree or compiling Filament. An interrupted packaging run can reuse
+its existing bridge build with `--reuse-build` and a new notices directory.
+On Linux it also collects the resolved Clang C++ runtime and distribution
+copyright files; CMake installs these in the private lib directory. The
+release packaging steps reject a missing bridge, material or notice. The installed View menu can use Filament without an SDK
+path in the environment. The existing IFW staging copies the install tree;
+macOS deployment includes the bridge in its runtime audit and Linux checks
+its dynamic dependencies. The approved Linux build and release baseline is
+Ubuntu 26.04 LTS; older Linux distributions are no longer guaranteed for the
+new release. Native package acceptance and licensing completeness remain
+pending; Coin3D remains the default renderer and fallback.
+
+
 This directory contains the minimal Qt Installer Framework (Qt IFW) foundation for Tonatiuh++.
 
 Files:

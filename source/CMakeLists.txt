@@ -520,9 +520,18 @@ endforeach()
 option(TONATIUHPP_ENABLE_RENDERER_EXTRACTION "Build the read-only scene snapshot exporter" OFF)
 option(TONATIUHPP_ENABLE_LIVE_SNAPSHOT "Enable the experimental GUI live snapshot publisher" OFF)
 option(TONATIUHPP_ENABLE_EMBEDDED_FILAMENT "Enable the experimental in-process Filament viewport" OFF)
+set(TONATIUHPP_FILAMENT_RUNTIME_DIR "" CACHE PATH "Release Filament bridge and SDK-matched materials from the standalone build")
+set(TONATIUHPP_FILAMENT_NOTICES_DIR "" CACHE PATH "Reviewed Filament and third-party license/notice files for redistribution")
+if(TONATIUHPP_FILAMENT_RUNTIME_DIR AND NOT TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
+  message(FATAL_ERROR "TONATIUHPP_FILAMENT_RUNTIME_DIR requires TONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON")
+endif()
 if(TONATIUHPP_ENABLE_RENDERER_EXTRACTION OR TONATIUHPP_ENABLE_LIVE_SNAPSHOT OR TONATIUHPP_ENABLE_EMBEDDED_FILAMENT)
   add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../experiments/renderer/native"
                    "${CMAKE_BINARY_DIR}/renderer-native")
+endif()
+
+if(TONATIUHPP_FILAMENT_RUNTIME_DIR)
+  include("${CMAKE_CURRENT_LIST_DIR}/cmake/StageFilamentRuntime.cmake")
 endif()
 
 if(BUILD_TESTING)

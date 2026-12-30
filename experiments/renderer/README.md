@@ -1,5 +1,34 @@
 # M3 — renderer-independent visualization architecture (experimental)
 
+## M3.6 local production-deployment candidate
+
+The embedded viewport is still opt-in; Coin3D is the default and failure
+fallback. No graphics SDK or bridge is linked into the scientific kernel or
+CLI. Build the existing standalone Filament bridge from the pinned SDK and
+the same Qt kit as the application. Then configure the native application with
+`TONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON` and
+`TONATIUHPP_FILAMENT_RUNTIME_DIR=<standalone Release build directory>`.
+CMake stages only the bridge and five SDK-matched materials to the GUI's
+`filament/` subdirectory, including incremental builds. Activate the existing
+View menu action without setting an environment variable. An explicit absolute
+`TONATIUHPP_FILAMENT_BRIDGE` remains a developer override; missing or
+incompatible resources restore Coin and report the error.
+
+The same files are installed to `bin/filament/` on Windows/Linux, and
+`tonatiuhpp-gui.app/Contents/MacOS/filament/` on macOS. To install, supply
+`TONATIUHPP_FILAMENT_NOTICES_DIR` pointing to a curated flat directory of
+reviewed upstream and bundled third-party notices including `LICENSE`.
+Do not point at the SDK root. The existing IFW payload path consumes that
+install tree; no SDK, standalone viewer or test executables are staged.
+Native dependencies, ABI compatibility, licensing completeness and installer
+acceptance still require verification. Ubuntu 26.04 LTS is now the approved
+Linux release baseline, aligned with the official Filament SDK. Ubuntu 24.04
+and other older distributions are not guaranteed for the new release. The release workflow stages Filament in candidate packages using the pinned SDK
+and existing installer pipeline. Do not publish the release until the runtime
+dependencies, redistribution notices and native installed graphics are verified. Earlier explicit bridge environment-variable instructions remain
+valid for development overrides.
+
+
 Tonatiuh++ has one authoritative scientific scene and optical ray-tracing
 kernel. Its display renderer must be replaceable without changing scene
 geometry, optical materials, tracker state, physical shading/blocking,
@@ -378,7 +407,7 @@ Temporary standalone validation is not the final product.
   switching the renderer.
 - **Integration gates:** exact cross-platform compile/test of updated
   sources; actual GPU visual interaction and shadow checks on each OS;
-  Ubuntu 24.04 compatibility or explicitly approved baseline change;
+  approved Ubuntu 26.04 release baseline and compatible runtime dependencies;
   matched large-field responsiveness and memory checks; production scientific
   regression and canonical acceptance. No shipping dependency until approved.
 

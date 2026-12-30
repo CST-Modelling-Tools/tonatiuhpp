@@ -24,7 +24,7 @@ jobs:
       # The corrective branch runs only Linux; normal experiment pushes
       # retain the full three-platform matrix.
       matrix:
-        include: ${{ fromJSON(github.ref_name == 'experiment/filament-linux-ci' && '[{"os":"ubuntu-26.04","target":"linux"}]' || '[{"os":"ubuntu-26.04","target":"linux"},{"os":"macos-15","target":"mac"},{"os":"windows-2022","target":"windows"}]') }}
+        include: ${{ fromJSON(github.event_name == 'push' && github.ref_name == 'experiment/filament-linux-ci' && '[{"os":"ubuntu-26.04","target":"linux"}]' || '[{"os":"ubuntu-26.04","target":"linux"},{"os":"macos-15","target":"mac"},{"os":"windows-2022","target":"windows"}]') }}
 
     steps:
       - uses: actions/checkout@v5
@@ -109,7 +109,8 @@ jobs:
               '-G', 'Ninja',
               '-DCMAKE_BUILD_TYPE=Release',
               "-DCMAKE_PREFIX_PATH=$qt",
-              "-DFILAMENT_SDK=$env:FILAMENT_CI_SDK"
+              "-DFILAMENT_SDK=$env:FILAMENT_CI_SDK",
+              '-DTONATIUHPP_FILAMENT_EMBEDDED_MODULE=ON'
           )
           if ($env:RUNNER_OS -eq 'macOS') {
               $arguments += '-DCMAKE_OSX_ARCHITECTURES=arm64'

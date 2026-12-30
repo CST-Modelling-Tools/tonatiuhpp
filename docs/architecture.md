@@ -1,5 +1,21 @@
 # Current Tonatiuh++ architecture
 
+## Optional relocatable Filament viewport (M3.6 candidate)
+
+The native GUI may stage the separate C ABI v4 bridge and its five precompiled
+materials beside the executable in a private `filament/` directory. They
+are located relative to the application, not the current directory or a
+developer's SDK. The scientific CLI, model, physical propagation and photon
+export do not depend on the bridge. Coin3D remains the startup renderer and
+fallback while production acceptance is pending. The approved Linux build and
+release baseline is Ubuntu 26.04 LTS; older Linux distribution compatibility
+is not guaranteed. The candidate release workflow builds and stages the
+standalone ABI module, matching materials and redistribution notices on all
+three desktop targets; the installed CLI and scientific kernel remain
+independent of Filament. See the
+[renderer deployment instructions](../experiments/renderer/README.md).
+
+
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
 The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.

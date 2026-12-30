@@ -7,7 +7,7 @@ The workflow `.github/workflows/ci.yml` checks pull requests into `master`, push
 - **Manually started workflow:** runs the complete native CI suite, even when the last commit changed only Markdown.
 - **Unknown or malformed change set:** falls back to full native validation or fails closed, rather than silently skipping relevant tests.
 
-The three existing job names remain `build (ubuntu-24.04)`, `build (macos-latest)`, and `build (windows-latest)` so required-status checks retain their identity. Full native CI does not automatically run a new 500-million-ray benchmark.
+The jobs are `build (ubuntu-26.04)`, `build (macos-latest)`, and `build (windows-latest)`. The Linux build and release baseline is now explicitly pinned to Ubuntu 26.04 LTS. Before changing the protected branch, replace the former `build (ubuntu-24.04)` required check with `build (ubuntu-26.04)` if configured; the other two check names are unchanged. Linux third-party build caches are separated by Ubuntu image to avoid ABI reuse. Full native CI does not automatically run a new 500-million-ray benchmark.
 
 Test the classifier locally without building Tonatiuh++:
 
