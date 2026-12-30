@@ -65,6 +65,9 @@ void TrackerKit::update(TSeparatorKit* parent, const Transform& toGlobal, const 
     TrackerArmature* ta = (TrackerArmature*) armature.getValue();
     TrackerTarget* tt = (TrackerTarget*) target.getValue();
     ta->update(parent, toGlobal, vSun, tt);
+    // The target field may have scheduled a delayed copy of this exact
+    // projection. We apply it explicitly now, so don't apply it again.
+    if (m_parent) m_sensor_target->unschedule();
     onSensor_target(this, 0);
 }
 

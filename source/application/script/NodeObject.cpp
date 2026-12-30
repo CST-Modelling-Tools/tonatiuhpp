@@ -232,8 +232,10 @@ QJSValue NodeObject::insertArmature(const QString& name)
 
 void NodeObject::setName(const QString& name)
 {
-    if (m_node)
+    if (m_node) {
         m_node->setName(name.toLatin1().data());
+        m_node->touch(); // Scientific occurrence paths depend on authored names.
+    }
 }
 
 void NodeObject::setParameter(const QString& name, const QString& value)

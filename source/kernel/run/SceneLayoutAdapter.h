@@ -6,8 +6,9 @@
 class InstanceNode;
 
 // The legacy instance tree is only an identity and placement projection.
-// Extract one neutral layout per preparation; no persistent mirror of the
-// editable document is retained.
+// Own one neutral scientific layout per resolved revision. The editor may
+// retain that revision for preview/trace/presentation reuse; it is not an
+// independently editable mirror of authored Coin data.
 class TONATIUH_KERNEL SceneLayoutAdapter
 {
 public:

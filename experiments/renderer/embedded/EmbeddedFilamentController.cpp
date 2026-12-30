@@ -6,7 +6,6 @@
 #include "../native/RayOverlayExtraction.h"
 #include "view/GraphicRoot.h"
 #include <Inventor/nodes/SoSeparator.h>
-#include "core/SceneInstanceBuilder.h"
 #include "kernel/run/InstanceNode.h"
 #include "kernel/scene/TSceneKit.h"
 #include "kernel/scene/TSeparatorKit.h"
@@ -360,29 +359,29 @@ void Controller::refreshScene()
 {
     auto* scene=model_->getSceneKit();
     require(scene!=nullptr,"No active scientific scene");
-    auto tree=SceneInstanceBuilder::build(scene);
-    require(tree.layoutRoot!=nullptr,"No native layout");
-    native_extraction::validateLayout(*tree.layoutRoot);
-    // Exactly the accepted private occurrence preparation; no tracker solve.
-    tree.layoutRoot->updateTree(Transform::Identity);
-    auto extracted=native_extraction::extract(*tree.layoutRoot,true);
+    const auto modelRoot=root();
+    auto* layout=model_->getInstance(modelRoot);
+    require(modelRoot.isValid() && layout && layout->getNode()==scene->getLayout(),
+            "Native scene tree root mismatch");
+    // The model's live scientific document owns the resolved placements.
+    // This projects the same world transforms consumed by optical preparation,
+    // without rebuilding a private tree or running a second tracker update.
+    const auto scientific=layout->resolvedLayout();
+    native_extraction::validateLayout(*layout);
+    auto extracted=native_extraction::extract(*layout,true);
     const auto world=native_extraction::readWorldPresentation(*scene);
     require(world.camera.has_value(),"Native camera unavailable");
     require(extracted.occurrences.size()==extracted.snapshot.instances().size(),"Incorrect occurrence count");
     std::vector<OccurrenceMapping> mappings;
     mappings.reserve(extracted.occurrences.size());
-    const auto modelRoot=root();
-    require(modelRoot.isValid() && model_->getInstance(modelRoot) &&
-            model_->getInstance(modelRoot)->getNode()==tree.layoutRoot->getNode(),
-            "Native scene tree root mismatch");
     for (const auto& occurrence:extracted.occurrences) {
-        // Check the actual Coin node as well as row path, never resolve by
-        // URL (shared occurrences can have the same names or node pointer).
+        // Match the exact model occurrence, never its URL or shared Coin
+        // resource pointer (different occurrences may have both in common).
         const auto index=atRows(*model_,modelRoot,occurrence.childRows);
         const auto* instance=model_->getInstance(index);
-        auto* source=tree.layoutRoot;
+        auto* source=layout;
         for (int row:occurrence.childRows) source=source ? source->childAt(row) : nullptr;
-        require(index.isValid() && instance && source && instance->getNode()==source->getNode() &&
+        require(index.isValid() && instance && instance==source &&
                 occurrence.id==mappings.size(),"Occurrence/model path mismatch");
         mappings.push_back({occurrence.childRows,QPersistentModelIndex(index)});
     }

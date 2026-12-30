@@ -1,5 +1,7 @@
 #include "libraries/simulation/ScientificDocument.h"
 #include "SunKit.h"
+#include <stdexcept>
+#include <utility>
 
 #include "SunPosition.h"
 #include "SunShapePillbox.h"
@@ -119,6 +121,24 @@ void SunKit::setBox(Box3D box)
     SbVec3f res;
     mr.multVecMatrix(SbVec3f(0., 0., sizing.back), res);
     m_transform->translation = res;
+}
+
+std::shared_ptr<SceneLayoutAdapter> SunKit::sizeFromLiveLayout(InstanceNode& root)
+{
+    auto layout = root.resolvedLayout();
+    // Legacy aperture sizing can synchronously notify GraphicRoot and
+    // update tracking. Re-resolve only if that changes the revision; never
+    // size from stale geometry. An unstable layout cannot be traced.
+    for (int attempt = 0; ; ++attempt) {
+        const auto& bounds = layout->layout().bounds();
+        if (!bounds.isValid()) return {};
+        setBox(bounds);
+        auto current = root.resolvedLayout();
+        if (current == layout) return layout;
+        if (attempt == 2)
+            throw std::runtime_error("Scientific layout changed repeatedly during aperture sizing.");
+        layout = std::move(current);
+    }
 }
 
 void SunKit::setBox(TSceneKit* scene)

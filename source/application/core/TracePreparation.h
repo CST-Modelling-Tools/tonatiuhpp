@@ -142,6 +142,7 @@ private:
                                      const TracePreparationProgress& progress,
                                      const QString& invalidBoundsMessage,
                                      bool sunTransformBeforeSampling,
+                                     bool reuseLiveLayout,
                                      PreparedTraceContext* context,
                                      QString* errorMessage);
 };

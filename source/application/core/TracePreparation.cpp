@@ -14,6 +14,7 @@
 #include "kernel/run/SceneBvh.h"
 #include "kernel/run/SceneLayoutAdapter.h"
 #include "kernel/scene/TSceneKit.h"
+#include "kernel/scene/TSeparatorKit.h"
 #include "kernel/scene/TShapeKit.h"
 #include "kernel/sun/SunAperture.h"
 #include "kernel/sun/SunKit.h"
@@ -135,25 +136,34 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
                                             const TracePreparationProgress& progress,
                                             const QString& invalidBoundsMessage,
                                             bool sunTransformBeforeSampling,
+                                            bool reuseLiveLayout,
                                             PreparedTraceContext* context,
                                             QString* errorMessage)
 {
     // The adapters validate the configuration and resolve the sun before
     // scene synchronization, preserving their original initialization order.
     reportProgress(progress, "Updating ray-tracing instance tree.");
-    std::unique_ptr<SceneLayoutAdapter> layout;
+    std::shared_ptr<SceneLayoutAdapter> layout;
     try {
-        layout = std::make_unique<SceneLayoutAdapter>(prepared.m_layoutRoot, SceneLayoutAdapter::Placement::ResolveLocal);
-        layout->resolveAndProject(Transform::Identity);
+        if (reuseLiveLayout) {
+            reportProgress(progress, "Sizing sun aperture.");
+            layout = sunKit->sizeFromLiveLayout(*prepared.m_layoutRoot);
+            if (!layout)
+                return fail(errorMessage, invalidBoundsMessage);
+        } else {
+            // Headless callers retain a fresh, run-scoped scientific document.
+            layout = std::make_shared<SceneLayoutAdapter>(
+                prepared.m_layoutRoot, SceneLayoutAdapter::Placement::ResolveLocal);
+            layout->resolveAndProject(Transform::Identity);
+            const Box3D& layoutBox = layout->layout().bounds();
+            if (!layoutBox.isValid())
+                return fail(errorMessage, invalidBoundsMessage);
+            reportProgress(progress, "Sizing sun aperture.");
+            sunKit->setBox(layoutBox);
+        }
     } catch (const std::exception& error) {
         return fail(errorMessage, QString::fromUtf8(error.what()));
     }
-    const Box3D& layoutBox = layout->layout().bounds();
-    if (!layoutBox.isValid())
-        return fail(errorMessage, invalidBoundsMessage);
-
-    reportProgress(progress, "Sizing sun aperture.");
-    sunKit->setBox(layoutBox);
 
     // Preserve historical observable ordering: headless assigns the sun
     // transform before findTexture; GUI assigns it only after success.
@@ -262,6 +272,9 @@ bool TracePreparation::prepareGuiTrace(const GuiTracePreparationInput& input,
                     &sunPosition, errorMessage))
         return false;
 
+    if (input.layoutRoot->getNode() != input.scene->getLayout())
+        return fail(errorMessage, "GUI occurrence tree does not match the authored layout.");
+
     // GUI owns the tree and sun instance; synchronization updates its scene
     // before the one shared analytical preparation pipeline runs.
     if (input.synchronizeScene) {
@@ -279,7 +292,7 @@ bool TracePreparation::prepareGuiTrace(const GuiTracePreparationInput& input,
     return prepareResolvedTrace(std::move(prepared), sunKit, sunShape, input.tracingAir, sunAperture, sunPosition, input.configuration,
                                 TracePreparationProgress(),
                                 "GUI scene has no valid analytical ray-tracing bounds.",
-                                false, context, errorMessage);
+                                false, true, context, errorMessage);
 }
 
 bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput& input,
@@ -353,7 +366,7 @@ bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput&
     return prepareResolvedTrace(std::move(prepared), sunKit, sunShape, tracingAir, sunAperture, sunPosition, input.configuration,
                                 input.progress,
                                 "Scene layout has no valid ray-tracing bounds. Check that it contains ray-traceable surfaces with shape and profile data.",
-                                true, context, errorMessage);
+                                true, false, context, errorMessage);
 }
 
 void TracePreparation::initializeResult(const PreparedTraceContext& context, RayTraceExecutorResult* result)

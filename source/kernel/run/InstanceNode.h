@@ -16,6 +16,7 @@
 #include "kernel/shape/DifferentialGeometry.h"
 
 #include <limits>
+#include <memory>
 
 class Random;
 class Ray;
@@ -23,6 +24,7 @@ class SoNode;
 class TShapeKit;
 class SurfaceGeometry;
 class ProfileGeometry;
+class SceneLayoutAdapter;
 
 //! InstanceNode class represents an instance of a node in the scene.
 /*!
@@ -42,7 +44,7 @@ public:
     InstanceNode& operator=(const InstanceNode&) = delete;
 
     SoNode* getNode() const { return m_node; }
-    void setNode(SoNode* node) { m_node = node; }
+    void setNode(SoNode* node);
 
     // Borrowed parent; only the parent owns this instance.
     InstanceNode* getParent() const { return m_parent; }
@@ -96,7 +98,15 @@ public:
 
     void updateTree(const Transform& tParent);
 
+    // Live GUI clients share one resolved scientific document for a layout
+    // revision. Main/model thread only; callers must keep this tree alive.
+    // Prepared ray workers and renderer jobs own independent immutable values.
+    std::shared_ptr<SceneLayoutAdapter> resolvedLayout();
+    void invalidateResolvedLayout();
+
 private:
+    struct CachedLayout;
+    std::unique_ptr<CachedLayout> m_resolvedLayout;
     bool canAdopt(const InstanceNode* child) const;
     QVector<InstanceNode*> m_children; // owning raw pointers; retain the existing container type
     SoNode* m_node = nullptr;

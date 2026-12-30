@@ -305,5 +305,5 @@ void GraphicRoot::update(void* data, SoSensor*)
     GraphicRoot* gr = (GraphicRoot*) data;
     gr->rays()->removeAllChildren();
     gr->updateScene(gr->m_scene);
-    gr->m_scene->updateTrackers();
+    gr->m_scene->ensureTrackersCurrent();
 }

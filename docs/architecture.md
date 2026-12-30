@@ -149,9 +149,23 @@ performance assessment and cross-platform verification remain pending. The targe
 scientific document and one tracking update. Filament consumes the resulting
 placements and display geometry, not an independently recalculated optical
 scene. Numerical acceleration structures and display meshes remain separate
-representations of the same authored state. M4.4.6 targets production
-integration of that document; Coin-related compatibility/regression tests
-remain relevant until their production paths are retired.
+representations of the same authored state. M4.4.6 integrates a shared
+resolved ScientificDocument revision into the production editor occurrence
+tree: light preview, GUI ray preparation and embedded Filament share the
+same placements and analytical bounds. A revision is invalidated on
+authored layout notifications, topology changes and renaming. Tracker
+solutions are reused for unchanged automatic Sun notifications; explicit
+updates preserve the legacy solver and field projection. The prepared
+scientific BVH and renderer payload are separate immutable consumers.
+The editable scene, interactive field/factory adapter and ordinary CLI
+project import remain Coin-backed. Coin-related compatibility/regression
+tests remain relevant until their production paths are retired.
+Windows local M4.4.6 acceptance passed: 237 native CTests, 26 exact
+scientific comparisons, exact reduced-ray field flux grid and visual
+validation of edits, tracking, ray presentation, renderer switching and
+the actual large field. The compatibility-path timing variation is
+documented in PROJECT_STATUS.md; consolidated performance, remaining
+Coin dependency closure and cross-platform verification remain pending.
 
 ## Production and assessment boundary (v0.1.8.33 candidate)
 

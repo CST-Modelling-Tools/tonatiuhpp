@@ -342,6 +342,9 @@ bool SceneTreeModel::setNodeName(SoNode* node, QString name)
         }
     }
     node->setName(sbname);
+    // Names affect scientific URL selection and occurrence paths even when
+    // the legacy library does not issue a field-change notification.
+    if (m_instanceLayout) m_instanceLayout->invalidateResolvedLayout();
     emit layoutChanged();
     return true;
 }

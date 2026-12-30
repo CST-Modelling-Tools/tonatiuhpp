@@ -479,8 +479,67 @@ performance acceptance. The independent 500-million-ray release gate,
 native receiver flux-grid equivalence and cross-platform verification
 remain pending.
 
-M4.4.6 targets production integration of one authoritative scientific
-document and single tracker calculation for both ray tracing and
-presentation. Compatibility and equivalence tests that exercise Coin
+M4.4.6 integrates one shared resolved scientific placement revision
+and reuses unchanged tracker solutions for ray tracing and presentation. Compatibility and equivalence tests that exercise Coin
 remain purposeful while the corresponding production paths exist.
+No push or merge authorized.
+
+
+## M4.4.6 — shared production placement revision (local acceptance closed)
+
+The live editor occurrence tree now owns a lazily resolved scientific
+document revision. Coin remains the editable compatibility input; the
+neutral layout is derived state, not a second independently editable
+model. GUI light preview and TracePreparation size the aperture from this
+same revision. Embedded Filament extracts display meshes and appearances
+from the actual model occurrences, consuming the world placement already
+projected by the scientific document; it no longer rebuilds a private
+occurrence tree or independently resolves the same analytical bounds.
+Selection maps to the exact occurrence, not a shared authored pointer or
+URL. The standalone snapshot tool and headless simulation retain their
+run-scoped preparation.
+
+The cache uses the authored layout's notification ID (rather than camera
+or aperture state), with explicit invalidation before structural tree
+changes and editor renames. Before rebuilding, compare the editor tree
+with the actual authored children without dereferencing stale child
+pointers; mismatch rejects the operation. Only the GUI/model thread
+owns and mutates the live revision. Scientific workers own immutable
+prepared geometry, aperture and BVH, while renderer asynchronous tasks
+own value-only data. Optical resources and illumination are prepared
+for each actual trace; rasterized display geometry is not used for
+physical intersection. Derived revisions are discarded on edits.
+
+The automatic Sun notification handler avoids rerunning the established
+tracking solver if the layout ID and sun angles have not changed. The
+cache is invalidated when tracking is disabled or parents are rebound;
+explicit updateTrackers() still forces the original ordered solve. A
+target projection done synchronously cancels its redundant delayed
+sensor callback. The shared SunKit sizing method checks for a synchronous
+tracking-triggered layout change, retries using the final revision,
+and rejects unstable preparation rather than tracing stale geometry.
+
+This is a bounded production integration, not replacement of Coin
+authoring, ordinary CLI import, script/factory registration or legacy
+photon identity. The independent persisted ScientificProjectReader and
+native tracking path remain independently validated; do not silently
+choose them for unsupported legacy projects or claim exact native receiver
+grid parity from the compatibility comparison. Final dependency closure
+requires those remaining consumers to migrate. No general mathematics,
+additional library, renderer bridge ABI change or production test hook is
+introduced.
+
+Windows local acceptance passed: all 237 native CTests (190 scientific),
+including the new live-layout regression, tracker and renderer extraction
+checks; 26 exact signature/history/export comparisons and exact binary
+10-million-ray field flux-grid equivalence. The maintainer confirmed GUI
+visual acceptance of tracking, structural editing, ray presentation,
+Filament/Coin3D switching and the actual large field. The matched
+compatibility-path run preserved receiver power and showed +0.30% elapsed
+time and -0.30% throughput; see PROJECT_STATUS.md for the evidence and
+limitations. This is not a measurement of viewport reuse or cumulative
+performance against the published stable release. Remaining authored-model
+and plugin migration, direct native receiver flux-grid equivalence,
+consolidated performance, cross-platform verification and final release
+gates remain pending.
 No push or merge authorized.

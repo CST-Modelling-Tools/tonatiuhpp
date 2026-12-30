@@ -723,6 +723,80 @@ TEST(SceneInstanceBuilderRegression, InsertSharedGroupKeepsSiblingAndSubtreeIden
     EXPECT_EQ(layout->childCount(), 4);
 }
 
+// Production GUI consumers borrow one resolved document. This is a
+// behavioral test on the public preparation path, not instrumentation.
+TEST(ScientificLiveLayout, ReusesRevisionAndRejectsStaleOccurrences)
+{
+    LoadedScene loaded;
+    QString error;
+    ASSERT_TRUE(SceneLoader::readFile(
+        fixturePath(ScientificScene::SpecularTwoReflections), &loaded, &error))
+        << error.toStdString();
+    SceneInstanceTree tree = SceneInstanceBuilder::build(loaded.get());
+    auto* layout = tree.layoutRoot;
+    ASSERT_NE(layout, nullptr);
+    auto* sunKit = static_cast<SunKit*>(loaded.get()->getPart("world.sun", false));
+    ASSERT_NE(sunKit, nullptr);
+    const auto first = sunKit->sizeFromLiveLayout(*layout);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(layout->resolvedLayout(), first);
+    const auto before = first->layout().bounds().center();
+
+    InstanceNode sun(nullptr);
+    GuiTracePreparationInput input;
+    input.scene = loaded.get();
+    input.layoutRoot = layout;
+    input.sunInstance = &sun;
+    input.configuration.masterSeed = kMasterSeed;
+    input.configuration.rays = 10000;
+    input.configuration.sunWidthDivisions = kSunGridDivisions;
+    input.configuration.sunHeightDivisions = kSunGridDivisions;
+    PreparedTraceContext prepared;
+    ASSERT_TRUE(TracePreparation::prepareGuiTrace(input, &prepared, &error))
+        << error.toStdString();
+    EXPECT_EQ(layout->resolvedLayout(), first);
+
+    auto* rootTransform = static_cast<TTransform*>(
+        loaded.get()->getLayout()->getPart("transform", false));
+    ASSERT_NE(rootTransform, nullptr);
+    const auto original = rootTransform->translation.getValue();
+    rootTransform->translation.setValue(original[0] + 100.f, original[1], original[2]);
+    const auto translated = layout->resolvedLayout();
+    ASSERT_NE(translated, first);
+    EXPECT_NEAR(translated->layout().bounds().center().x - before.x, 100., 1e-5);
+    EXPECT_DOUBLE_EQ(first->layout().bounds().center().x, before.x);
+    EXPECT_EQ(layout->resolvedLayout(), translated);
+
+    // Independent changes to the Coin graph must not leave the editor
+    // occurrence tree silently out of sync. Rebuild only after model insert.
+    auto* group = static_cast<SoGroup*>(loaded.get()->getLayout()->getPart("group", false));
+    ASSERT_NE(group, nullptr);
+    auto* shared = group->getChild(0);
+    const int row = group->getNumChildren();
+    group->addChild(shared);
+    EXPECT_THROW(layout->resolvedLayout(), std::runtime_error);
+    auto* added = SceneInstanceBuilder::insertSubtree(layout, shared, row);
+    ASSERT_NE(added, nullptr);
+    const auto inserted = layout->resolvedLayout();
+    EXPECT_NE(inserted, translated);
+    EXPECT_EQ(inserted->layout().traceLeaves().size(),
+              translated->layout().traceLeaves().size()+1);
+    EXPECT_EQ(layout->resolvedLayout(), inserted);
+    std::unique_ptr<InstanceNode> removed(layout->takeChildAt(row));
+    group->removeChild(row);
+    const auto restored = layout->resolvedLayout();
+    EXPECT_NE(restored, inserted);
+    EXPECT_EQ(restored->layout().size(), translated->layout().size());
+    EXPECT_EQ(layout->resolvedLayout(), restored);
+
+    // Renaming is not a transform edit but must invalidate URL selection.
+    shared->setName("RenamedOccurrence");
+    shared->touch();
+    const auto renamed = layout->resolvedLayout();
+    EXPECT_NE(renamed, restored);
+    EXPECT_TRUE(renamed->layout().node(1).path.endsWith("/RenamedOccurrence"));
+}
+
 // Reference algorithm used only by scientific tests: linear, authored-order
 // scanning of shape occurrences. It deliberately performs no BVH traversal;
 // shape-level intersection is the same optical primitive used by production.
@@ -1976,6 +2050,9 @@ TEST(ScientificTracker, OneAxisUpdateRotatesMirrorAndRespondsToSun)
     loaded.get()->updateParents();
     ASSERT_EQ(tracker->m_parent, assembly);
     loaded.get()->updateTrackers();
+    const auto trackedRevision = loaded.get()->getLayout()->getNodeId();
+    loaded.get()->ensureTrackersCurrent();
+    EXPECT_EQ(loaded.get()->getLayout()->getNodeId(), trackedRevision);
     const float initialAngle = target->angles.getValue()[0];
     SbVec3f axis;
     float radians = 0.f;
@@ -1984,7 +2061,7 @@ TEST(ScientificTracker, OneAxisUpdateRotatesMirrorAndRespondsToSun)
     EXPECT_GT(std::abs(radians), 0.01f);
 
     sun->azimuth.setValue(270.);
-    loaded.get()->updateTrackers();
+    loaded.get()->ensureTrackersCurrent();
     const float updatedAngle = target->angles.getValue()[0];
     EXPECT_GT(std::abs(updatedAngle - initialAngle), 1.f);
 

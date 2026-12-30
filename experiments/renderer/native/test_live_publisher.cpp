@@ -183,9 +183,15 @@ int main(int argc,char** argv)
         // Use the same frozen occurrence preparation as the embedded GUI.
         const auto capture=[&] {
             auto tree=SceneInstanceBuilder::build(first.get());
+            const auto resolved=tree.layoutRoot->resolvedLayout();
             native_extraction::validateLayout(*tree.layoutRoot);
+            const auto snapshot=native_extraction::snapshotJson(native_extraction::extract(*tree.layoutRoot,true),*first.get());
+            // The shared live revision must project precisely the same
+            // occurrence and mesh data as the accepted standalone path.
             tree.layoutRoot->updateTree(Transform::Identity);
-            return native_extraction::snapshotJson(native_extraction::extract(*tree.layoutRoot,true),*first.get());
+            require(native_extraction::snapshotJson(native_extraction::extract(*tree.layoutRoot,true),*first.get())==snapshot,
+                    "Live scientific placement differs from fresh extraction");
+            return snapshot;
         };
         const auto copiedSnapshot=capture(); // actual immediate copy path
         const auto copyInstances=copiedSnapshot.value("instances").toArray();

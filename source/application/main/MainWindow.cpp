@@ -14,6 +14,7 @@
 #include <iostream>
 #include <memory>
 #include <utility>
+#include <exception>
 
 #include <QAction>
 #include <QCloseEvent>
@@ -86,7 +87,6 @@
 #include "core/GuiTraceSessionExecution.h"
 #include "script/ScriptFluxAnalysisRequest.h"
 #include "core/SimulationConfig.h"
-#include "core/SceneInstanceBuilder.h"
 #include "core/SceneLoader.h"
 #include "core/TracePreparation.h"
 #include "core/TonatiuhCore.h"
@@ -3463,7 +3463,7 @@ bool MainWindow::openFileProject(const QString& fileName)
 
     m_graphicsRoot->deselectAll();
     m_graphicView[0]->render();
-    m_document->getSceneKit()->updateTrackers(); //todo
+    m_document->getSceneKit()->ensureTrackersCurrent();
 
 //    Select("//Node"); // ?
 //    on_actionViewAll_triggered(); // discard sun
@@ -3491,14 +3491,17 @@ void MainWindow::UpdateLightSize()
     SunKit* sunKit = (SunKit*) sceneKit->getPart("world.sun", false);
     if (!sunKit) return;
 
-    // GUI preview also uses the authoritative optical bounds. Rebuild the
-    // temporary tree so scene edits cannot leave these bounds stale.
-    SceneInstanceTree sceneTree = SceneInstanceBuilder::build(sceneKit);
-    if (!sceneTree.layoutRoot) return;
-    sceneTree.layoutRoot->updateTree(Transform::Identity);
-    const Box3D& box = sceneTree.layoutRoot->getBox();
-    if (!box.isValid()) return;
-    sunKit->setBox(box);
+    // Light preview, optical preparation and Filament share one resolved
+    // scientific layout revision on the canonical editor occurrence tree.
+    auto* root = m_modelScene->getInstance(QModelIndex());
+    auto* layout = root ? root->childAt(0) : nullptr;
+    if (!layout || layout->getNode() != sceneKit->getLayout()) return;
+    try {
+        if (!sunKit->sizeFromLiveLayout(*layout)) return;
+    } catch (const std::exception& error) {
+        qWarning() << "Light preview preparation failed:" << error.what();
+        return;
+    }
     m_modelScene->UpdateSceneModel();
 }
 #include <QMimeData>
