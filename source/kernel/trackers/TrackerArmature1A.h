@@ -1,9 +1,8 @@
 #pragma once
 
 #include "kernel/trackers/TrackerArmature.h"
-#include "kernel/trackers/ArmatureJoint.h"
+#include "libraries/tracking/TrackerSolvers.h"
 
-class TrackerSolver1A;
 class SoNodeSensor;
 class SoSensor;
 
@@ -31,16 +30,12 @@ public:
 
     SoSFFloat angleDefault;
 
-    ArmatureJoint primary;
-    ArmatureVertex facet;
-    double angle0;
-
     NAME_ICON_FUNCTIONS("one-axis", ":/trackers/Tracker1A.png")
 
 protected:
     ~TrackerArmature1A();
 
-    TrackerSolver1A* m_solver;
+    TrackerSolver1A m_solver;
 
     SoNodeSensor* m_sensor;
     static void onModified(void* data, SoSensor*);

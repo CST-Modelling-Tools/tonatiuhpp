@@ -1,9 +1,8 @@
 #pragma once
 
 #include "kernel/trackers/TrackerArmature.h"
-#include "kernel/trackers/ArmatureJoint.h"
+#include "libraries/tracking/TrackerSolvers.h"
 
-class TrackerSolver2A;
 class SoNodeSensor;
 class SoSensor;
 
@@ -35,18 +34,12 @@ public:
 
     SoSFVec2f anglesDefault;
 
-    ArmatureJoint primary;
-    ArmatureJoint secondary;
-    ArmatureVertex facet;
-    vec2d angles0;
-
-
     NAME_ICON_FUNCTIONS("two-axes", ":/trackers/Tracker2A.png")
 
 protected:
     ~TrackerArmature2A();
 
-    TrackerSolver2A* m_solver;
+    TrackerSolver2A m_solver;
 
     SoNodeSensor* m_sensor;
     static void onModified(void* data, SoSensor*);

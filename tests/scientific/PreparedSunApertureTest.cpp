@@ -5,6 +5,7 @@
 #include "libraries/optics/OpticalMaterial.h"
 #include "libraries/geometry/SurfaceGeometry.h"
 #include "libraries/geometry/TriangleMeshGeometry.h"
+#include "libraries/tracking/TrackerSolvers.h"
 #include <utility>
 #include "libraries/math/3D/Ray.h"
 #include <cmath>
@@ -188,6 +189,66 @@ void checkGeometryModels()
             && dg.normal == vec3d::UnitZ, "shared numerical triangle BVH");
 }
 
+void checkTrackingModels()
+{
+    const ArmatureJoint primary1(vec3d(0., 0., 1.), vec3d(0., 2., 0.));
+    const ArmatureVertex facet(vec3d::Zero, vec3d::UnitZ);
+    const TrackerSolver1A one(primary1, facet, 0.1);
+    const vec3d sun1(0.5, 0., std::sqrt(0.75));
+    const vec3d aim(0., 0., 6.);
+    const Transform world = Transform::translate(5., -4., 3.)*Transform::rotateZ(0.3);
+    const double alpha = one.solve(world, world.transformVector(sun1),
+                                   world.transformPoint(aim), TrackerAim::Global);
+    require(std::abs(alpha - 15.*gcf::degree) < 1e-12,
+            "one-axis global bisector or world transform changed");
+    require(std::abs(one.solve(world, world.transformVector(sun1),
+                               aim, TrackerAim::Local) - 30.*gcf::degree) < 1e-12,
+            "one-axis primary-frame aim changed");
+    require(one.findFacetPoint(alpha) == vec3d(0., 0., 1.),
+            "one-axis pivot changed");
+    require(one.selectSolution(gcf::pi) == 0.1,
+            "one-axis travel limit fallback changed");
+
+    const ArmatureJoint primary2(vec3d(0., 0., 1.), -vec3d::UnitZ);
+    const ArmatureJoint secondary(vec3d::Zero, vec3d::UnitX);
+    const TrackerSolver2A two(primary2, secondary, facet, Angles(0., 0.));
+    const vec3d sun2(0., -0.5, std::sqrt(0.75));
+    const Angles global = two.solve(world, world.transformVector(sun2),
+                                    world.transformPoint(aim), TrackerAim::Global);
+    require(std::abs(global.x) < 1e-12
+            && std::abs(global.y - 15.*gcf::degree) < 1e-12,
+            "two-axis global bisector changed");
+    const Angles local = two.solve(world, world.transformVector(sun2), aim, TrackerAim::Local);
+    require(std::abs(local.x) < 1e-12
+            && std::abs(local.y - 30.*gcf::degree) < 1e-12,
+            "two-axis secondary-frame aim changed");
+
+    // Nonzero facet offset exercises iterative global aiming, not just
+    // rotation about a coincident mirror centre. Verify the reflected ray.
+    const ArmatureVertex offsetFacet(vec3d(0.1, 0.2, 0.3), vec3d::UnitZ);
+    const TrackerSolver2A offset(primary2, secondary, offsetFacet, Angles(0., 0.));
+    const Angles offsetAngles = offset.solve(Transform::Identity, sun2, aim, TrackerAim::Global);
+    const Transform mirror = primary2.getTransform(offsetAngles.x)
+                           * secondary.getTransform(offsetAngles.y);
+    const vec3d point = offset.findFacetPoint(offsetAngles);
+    const vec3d outgoing = (-sun2).reflected(mirror.transformVector(offsetFacet.normal));
+    require(cross(aim - point, outgoing).norm() < 0.001 && dot(aim - point, outgoing) > 0.,
+            "two-axis offset mirror does not aim within legacy convergence tolerance");
+
+    // Both candidates are in range and equidistant from the default, so
+    // the historical last-candidate selection rule is observable.
+    const Angles tie = two.selectSolution({Angles(-0.2, 0.), Angles(0.2, 0.)});
+    require(std::abs(tie.x - 0.2) < 1e-12 && tie.y == 0.,
+            "two-axis equal-distance tie changed");
+    const Angles fallback(0.1, -0.2);
+    const TrackerSolver2A parallel(primary2, primary2, facet, fallback);
+    require(parallel.solveRotation(vec3d::UnitZ, sun2).empty(),
+            "degenerate parallel-axis solve changed");
+    const Angles noSolution = parallel.solve(Transform::Identity, sun2, aim, TrackerAim::Global);
+    require(noSolution.x == fallback.x && noSolution.y == fallback.y,
+            "two-axis unsolved fallback changed");
+}
+
 void checkPreparedAperture()
 {
     PreparedSunAperture aperture;
@@ -239,7 +300,8 @@ int main()
         checkOpticalModels();
         checkMaterialModels();
         checkGeometryModels();
-        std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials and geometry\n";
+        checkTrackingModels();
+        std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry and tracking\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

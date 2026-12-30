@@ -8,7 +8,6 @@
 #include "kernel/scene/TSeparatorKit.h"
 #include "kernel/scene/TShapeKit.h"
 #include "kernel/node/TonatiuhFunctions.h"
-#include "TrackerSolver2A.h"
 #include "TrackerTarget.h"
 
 SO_NODE_SOURCE(TrackerArmature2AwD)
@@ -56,22 +55,6 @@ static double findAngle(const SbVec3f& a, SbVec3f m, SbVec3f v)
     m.normalize();
     v.normalize();
     return atan2(a.dot(m.cross(v)), m.dot(v));
-}
-
-void TrackerArmature2AwD::update(TSeparatorKit* /*parent*/, const Transform& toGlobal, const vec3d& vSun, TrackerTarget* target)
-{
-    QVector<Angles> solutions;
-    Transform toLocal = toGlobal.inversed();
-    vec3d vSunL = toLocal.transformVector(vSun);
-    vec3d rAim = tgf::makeVector3D(target->aimingPoint.getValue());
-    if (target->aimingType.getValue() == TrackerTarget::global) {
-        rAim = toLocal.transformPoint(rAim);
-        solutions = m_solver->solveReflectionGlobal(vSunL, rAim);
-    } else if (target->aimingType.getValue() == TrackerTarget::local) {
-        solutions = m_solver->solveReflectionSecondary(vSunL, rAim);
-    }
-    Angles solution = m_solver->selectSolution(solutions);
-    target->angles.setValue(solution.x/gcf::degree, solution.y/gcf::degree);
 }
 
 void TrackerArmature2AwD::updateShape(TSeparatorKit* parent, SoShapeKit* shape, TrackerTarget* target)

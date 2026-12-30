@@ -144,3 +144,33 @@ Coin sensors after loading to initialize function-generated geometry in
 both baseline and candidate. This is still an authored-adapter dependency.
 Cross-platform verification remains pending. No new production test
 instrumentation or dependencies.
+
+## M4.2.4 and M4.2 local native acceptance closed
+
+The one- and two-axis solvers, joint/facet value geometry, coordinate
+conversion, local/global aiming and solution selection now reside in
+`TonatiuhppLibraries`. Each authored armature owns its numerical solver value
+and refreshes it at the existing sensor boundary; the two-axis drive
+variant inherits its scientific update. No Coin types enter the solvers.
+The existing vector/transform/periodic interval utilities and Qt containers
+are reused; no general-purpose math or external dependencies are added.
+All ten original numerical method bodies are preserved after member
+substitution, including candidate order, travel limits, five iterations
+and the 1 mm residual threshold. The legacy default-angle field values
+are passed through unchanged, not silently reinterpreted. The authored
+target angles and child transforms retain their existing conversion and
+rounding. The display drive linkage, meshes, enabled/update policy, tracker
+hierarchy traversal and authored field notification still use Coin.
+
+The internal armature/solver C++ ABI requires rebuilding the kernel,
+application and native plugins. Existing project fields and file syntax
+are unchanged. Acceptance uses the existing numerical test plus fixed-seed
+before/after hit and ordered-history comparisons for one-axis, two-axis
+global and local aiming, and the inherited drive solver, then the native
+regression suite. Windows native acceptance passed all 234 CTests
+(187 scientific) and all eight exact comparisons across four tracker
+configurations, each with 100000 primary rays. The isolated numerical
+CTest and DLL dependency inspection for this revision have not been
+separately reported. Cross-platform verification remains pending.
+M4.3 will move prepared occurrences and propagation; M4.4 will migrate
+authored tracker state, scene updates and document ownership.

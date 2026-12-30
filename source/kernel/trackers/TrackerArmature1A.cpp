@@ -6,7 +6,6 @@
 
 #include "kernel/scene/TSeparatorKit.h"
 #include "kernel/node/TonatiuhFunctions.h"
-#include "TrackerSolver1A.h"
 #include "TrackerTarget.h"
 
 SO_NODE_SOURCE(TrackerArmature1A)
@@ -31,8 +30,6 @@ TrackerArmature1A::TrackerArmature1A()
 
     SO_NODE_ADD_FIELD( angleDefault, (0.f) );
 
-    m_solver = new TrackerSolver1A(this);
-
     m_sensor = new SoNodeSensor(onModified, this);
     m_sensor->setPriority(0);
     m_sensor->attach(this);
@@ -42,26 +39,18 @@ TrackerArmature1A::TrackerArmature1A()
 TrackerArmature1A::~TrackerArmature1A()
 {
     delete m_sensor;
-    delete m_solver;
 }
 
 void TrackerArmature1A::update(TSeparatorKit* /*parent*/, const Transform& toGlobal,
                                const vec3d& vSun, TrackerTarget* target)
 {
-    Transform toLocal = toGlobal.inversed();
-    vec3d vSunL = toLocal.transformVector(vSun);
-    vec3d rAim = tgf::makeVector3D(target->aimingPoint.getValue());
-
-    double angle;
-    if (target->aimingType.getValue() == TrackerTarget::global) {
-        rAim = toLocal.transformPoint(rAim);
-        angle = m_solver->solveReflectionGlobal(vSunL, rAim);
-    } else if (target->aimingType.getValue() == TrackerTarget::local) {
-        angle = m_solver->solveReflectionPrimary(vSunL, rAim);
-    } else {
-        angle = 0;
-    }
-    angle = m_solver->selectSolution(angle);
+    TrackerAim aim = TrackerAim::None;
+    if (target->aimingType.getValue() == TrackerTarget::global)
+        aim = TrackerAim::Global;
+    else if (target->aimingType.getValue() == TrackerTarget::local)
+        aim = TrackerAim::Local;
+    const vec3d rAim = tgf::makeVector3D(target->aimingPoint.getValue());
+    const double angle = m_solver.solve(toGlobal, vSun, rAim, aim);
     target->angles.setValue(angle/gcf::degree, 0.);
 }
 
@@ -91,19 +80,17 @@ void TrackerArmature1A::onModified(void* data, SoSensor*)
 void TrackerArmature1A::onModified()
 {
     vec2d pa = tgf::makeVector2D(primaryAngles.getValue())*gcf::degree;
-    primary = ArmatureJoint(
+    const ArmatureJoint primary(
         tgf::makeVector3D(primaryShift.getValue()),
         tgf::makeVector3D(primaryAxis.getValue()),
         IntervalPeriodic(pa.x, pa.y)
     );
 
-    facet = ArmatureVertex(
+    const ArmatureVertex facet(
         tgf::makeVector3D(facetShift.getValue()),
         tgf::makeVector3D(facetNormal.getValue())
     );
 
-    facet.normal -= dot(facet.normal, primary.axis)*primary.axis;
-    facet.normal.normalize();
-
-    angle0 = angleDefault.getValue();
+    // Preserve the legacy default-angle value without unit conversion.
+    m_solver = TrackerSolver1A(primary, facet, angleDefault.getValue());
 }

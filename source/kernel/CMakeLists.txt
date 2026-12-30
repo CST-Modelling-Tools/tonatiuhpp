@@ -81,15 +81,11 @@ set(HEADERS
     sun/SunPosition.h
     sun/SunShape.h
     sun/SunShapePillbox.h
-    trackers/ArmatureJoint.h
     trackers/TrackerArmature.h
     trackers/TrackerArmature1A.h
     trackers/TrackerArmature2A.h
     trackers/TrackerArmature2AwD.h
     trackers/TrackerKit.h
-    trackers/TrackerSolver.h
-    trackers/TrackerSolver1A.h
-    trackers/TrackerSolver2A.h
     trackers/TrackerTarget.h
 )
 
@@ -154,16 +150,12 @@ set(SOURCES
     sun/SunPosition.cpp
     sun/SunShape.cpp
     sun/SunShapePillbox.cpp
-    trackers/ArmatureJoint.cpp
     trackers/TrackerArmature.cpp
     trackers/TrackerArmature1A.cpp
     trackers/TrackerArmature2A.cpp
     trackers/TrackerArmature2AwD.cpp
     trackers/TrackerKit.cpp
     node/TonatiuhDiagnostics.cpp
-    trackers/TrackerSolver.cpp
-    trackers/TrackerSolver1A.cpp
-    trackers/TrackerSolver2A.cpp
     trackers/TrackerTarget.cpp
 )
 

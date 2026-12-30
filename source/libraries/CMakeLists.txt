@@ -50,6 +50,8 @@ set(HEADERS
     optics/AtmosphericTransmission.h
     optics/SolarDistribution.h
     random/Random.h
+    tracking/ArmatureJoint.h
+    tracking/TrackerSolvers.h
     sun/PreparedSunAperture.h
     sun/sunpos.h
 )
@@ -85,6 +87,8 @@ set(SOURCES
     optics/OpticalMaterial.cpp
     optics/AtmosphericTransmission.cpp
     optics/SolarDistribution.cpp
+    tracking/ArmatureJoint.cpp
+    tracking/TrackerSolvers.cpp
     sun/PreparedSunAperture.cpp
     sun/sunpos.cpp
 )

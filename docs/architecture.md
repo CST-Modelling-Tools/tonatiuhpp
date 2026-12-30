@@ -45,8 +45,13 @@ geometry; authored identity and transform preparation still use Coin.
 Mesh/function generation and display construction remain in authored adapters.
 M4.2.3 local Windows acceptance is complete (234/234 native CTests,
 independent numerical CTest and all 24 exact scientific comparisons).
-Tracking and document migration remain open; authored mesh generation
+Authored scene and document migration remain open; authored mesh generation
 still relies on legacy sensor notifications.
+M4.2.4 extracts one- and two-axis tracking calculations and armature geometry
+into the same numerical library. Solver values have no authored-node pointer;
+the two-axis drive variant uses the same solver. Target fields, notification,
+enabled/update policy, child transforms and display-only drive meshes remain
+owned by the Coin adapters. M4.2.4 local native acceptance passed (234/234 CTests and eight exact scientific comparisons). M4.2 is locally closed; M4.3 will decouple the scientific scene and propagation boundary.
 
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
