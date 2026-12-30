@@ -129,6 +129,30 @@ PROJECT_STATUS.md. Direct receiver-specific native-path equivalence, final
 performance and cross-platform acceptance remain pending. M4.4.5 targets
 independent tracker interpretation and orchestration.
 
+M4.4.5 extends `ScientificProjectReader` with an explicit active-tracking
+policy. The independent `ScientificDocument` retains typed tracker inputs
+and applies the existing one- and two-axis solvers in authored traversal
+order. It preserves joint scale and the legacy target-angle storage
+precision, honors tracker and sun enable flags, and updates placements
+transactionally. A caller may change the solar frame and explicitly
+recalculate; a stored-only import cannot accidentally request active
+tracking. The scientific parts of the driven two-axis model use the same
+solver; hidden drive presentation meshes remain outside the scientific
+hierarchy. Unsupported shared mutable references or ambiguous tracker
+bindings fail explicitly. The existing GUI/CLI loading path is unchanged.
+Windows local M4.4.5 acceptance passed: independent numerical build and
+tracking checks, direct native/legacy receiver comparisons, 26 exact
+compatibility-path scientific comparisons, identical field flux grid and
+236 native CTests. The legacy-path performance variation is documented in
+PROJECT_STATUS.md. Native receiver flux-grid equivalence, consolidated
+performance assessment and cross-platform verification remain pending. The target application architecture has one authoritative
+scientific document and one tracking update. Filament consumes the resulting
+placements and display geometry, not an independently recalculated optical
+scene. Numerical acceleration structures and display meshes remain separate
+representations of the same authored state. M4.4.6 targets production
+integration of that document; Coin-related compatibility/regression tests
+remain relevant until their production paths are retired.
+
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
 The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.

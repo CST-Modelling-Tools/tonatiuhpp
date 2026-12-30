@@ -7,7 +7,7 @@
 
 class ProjectDocument;
 
-// Independent interpreter for the supported static scientific project
+// Independent interpreter for the supported scientific project
 // subset. Unsupported or ambiguous scientific input fails explicitly;
 // this interface never falls back to Coin or changes the authored file.
 class TONATIUH_LIBRARIES ScientificProjectReader
@@ -15,8 +15,10 @@ class TONATIUH_LIBRARIES ScientificProjectReader
 public:
     // The usual legacy headless operation traces saved placements unless
     // tracker updates are explicitly requested. Make that choice explicit
-    // at this boundary; never silently ignore a tracker.
-    enum class TrackerPolicy { Reject, UseStoredPlacements };
+    // at this boundary; never silently ignore a tracker. UpdateTrackers
+    // interprets supported tracker inputs and aims once using the saved sun;
+    // callers may subsequently update the world and call updateTrackers().
+    enum class TrackerPolicy { Reject, UseStoredPlacements, UpdateTrackers };
 
     static std::unique_ptr<ScientificDocument> interpret(
         const ProjectDocument& project, QString* error = nullptr,

@@ -5,6 +5,25 @@
 #include <utility>
 #include "libraries/simulation/ScientificLayout.h"
 #include "libraries/simulation/ScientificWorld.h"
+#include "libraries/tracking/TrackerSolvers.h"
+
+// Typed, occurrence-specific tracker inputs. Saved target angles are not a
+// solver starting point: the legacy solver uses the authored defaults.
+struct ScientificTrackerInput
+{
+    std::size_t occurrence = 0;
+    std::size_t primaryGroup = 0;
+    std::optional<std::size_t> secondaryGroup;
+    ArmatureJoint primary;
+    ArmatureJoint secondary;
+    ArmatureVertex facet;
+    Angles defaults = {0., 0.};
+    TrackerAim aim = TrackerAim::Global;
+    vec3d aimingPoint = {0., 0., 100.};
+    vec3d primaryScale = {1., 1., 1.};
+    vec3d secondaryScale = {1., 1., 1.};
+    bool enabled = true;
+};
 
 struct PreparedScientificDocument
 {
@@ -27,6 +46,13 @@ public:
     const ScientificWorld& world() const { return m_world; }
     void replaceLayout(std::vector<ScientificLayout::Node> nodes);
     void setWorld(ScientificWorld world);
+    // nullopt identifies a stored-placement import whose tracker semantics
+    // have not been interpreted. Explicit updates must not silently succeed.
+    void setTrackerInputs(std::optional<std::vector<ScientificTrackerInput>> inputs);
+    const std::optional<std::vector<ScientificTrackerInput>>& trackerInputs() const { return m_trackers; }
+    // Apply the shared solvers in authored traversal order. Transactional:
+    // a failed update leaves all original placements intact.
+    void updateTrackers(const Transform& parent = Transform::Identity);
     void setPlacement(std::size_t occurrence, std::optional<Transform> placement);
     void setSurface(std::size_t occurrence, std::shared_ptr<const OpticalMaterial> material,
                     std::shared_ptr<const SurfaceGeometry> geometry,
@@ -43,4 +69,5 @@ public:
 private:
     ScientificLayout m_layout;
     ScientificWorld m_world;
+    std::optional<std::vector<ScientificTrackerInput>> m_trackers = std::vector<ScientificTrackerInput>{};
 };

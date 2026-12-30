@@ -22,6 +22,7 @@ struct ScientificWorld
 {
     Transform worldToSun = Transform::Identity;
     double irradiance = 1000.;
+    bool trackable = true;
     QStringList disabledPaths;
     std::shared_ptr<const SolarDistribution> solar;
     std::shared_ptr<const AtmosphericTransmission> air;

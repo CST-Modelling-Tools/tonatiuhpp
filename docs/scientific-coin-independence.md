@@ -413,3 +413,74 @@ cross-platform verification also remain open.
 M4.4.5 will address independent tracker interpretation and orchestration,
 reusing the existing tracking solvers migrated in M4.2.4.
 No push or merge authorized.
+
+## M4.4.5 — independent tracker interpretation and orchestration (local scientific acceptance closed)
+
+Active scientific interpretation is opt-in via
+`ScientificProjectReader::TrackerPolicy::UpdateTrackers`. The reader captures
+typed one-axis, two-axis and driven two-axis armatures, local/global targets,
+float-authored shifts, axes, angular limits, facet inputs, default angles
+(in the legacy solver's units), target-angle storage precision and tracking
+flags. The scientific joint bindings select the same first separator child
+and first secondary separator as the Coin adapter. Original authored scale
+is retained, and the same `TrackerSolver1A`, `TrackerSolver2A` and
+`ArmatureJoint` functionality is reused. Drive endpoint fields are validated
+but their hidden presentation meshes do not participate in scientific
+tracing.
+
+Native `ScientificDocument::updateTrackers` runs in authored child order,
+using the current solar frame and parent transform. A successful update
+commits all new local placements and resolved bounds together; an error
+does not leave a partially updated document. The reader aims once at the
+saved sun with the active policy; subsequent world changes require an
+explicit update prior to preparation. Use the same parent frame for the
+update and preparation. The stored-placement policy retains previous
+behavior and refuses explicit tracking because it has not interpreted the
+tracker configuration. The default still rejects tracker-containing files.
+No new physics or general-purpose mathematical algorithms are introduced.
+Shared mutable group, transform, target and tracker references, multiple
+enabled trackers under one parent, unsupported armatures and incomplete
+joint layouts require legacy interpretation; shared immutable geometry and
+optics remain supported. The ordinary GUI/CLI retain the compatibility
+adapter, and native tracking is not yet a full editable authoring system.
+
+Independent numerical acceptance tests exercise the analytical one-axis
+normal, repeated sun changes, scale preservation, tracking-disabled flags,
+invalid input, and the actual 1,971-tracker/3,944-surface field. Direct
+native-versus-Coin tests cover one-axis local/global, two-axis with/without
+drives, and the benchmark field with changed solar angles using temporary
+copies, not modifications to the reference field. The initial limits are
+100 micrometres for small actively tracked scenes and 1 mm for the field,
+2% relative aperture area, 2 percentage points of launched rays for
+terminal and receiver absorption counts, 4% of incident power for total
+surface absorption, and 3% relative receiver power. The field direct
+comparison launches 100,000 matched-seed rays; small scenes use 20,000.
+These tolerances apply only to independent native/legacy comparisons,
+not existing exact fixed-seed signatures or the historical field flux grid.
+The legacy-path 10-million-ray before/after benchmark retained exact
+power and flux-grid equality. All 26 scientific comparisons and all 236
+native CTests passed (189 scientific). A local pass does not certify native
+receiver flux-grid equivalence or native-path performance; the consolidated
+stable-release benchmark, 500-million-ray release gate, cross-platform
+verification and final application/editor/plugin migration remain open.
+No push or merge authorized.
+
+Windows local acceptance on 2026-12-30 also passed the independent numerical
+build and direct native/legacy tracker and receiver-power comparisons.
+Evidence: `TonatiuhPP-M445-20261230-204503416`.
+
+The matched 10-million-ray compatibility-path benchmark retained identical
+receiver power (42.22007492893063 MW). Before: 1.310 s, 7633587.79 rays/s.
+After: 1.409 s, 7097232.08 rays/s (+7.56% elapsed time, -7.03% throughput).
+This short pair is not sufficient to establish a sustained regression or
+quantify native tracking performance; recurring slowdowns warrant controlled
+assessment against the previous published stable release before final M4
+performance acceptance. The independent 500-million-ray release gate,
+native receiver flux-grid equivalence and cross-platform verification
+remain pending.
+
+M4.4.6 targets production integration of one authoritative scientific
+document and single tracker calculation for both ray tracing and
+presentation. Compatibility and equivalence tests that exercise Coin
+remain purposeful while the corresponding production paths exist.
+No push or merge authorized.

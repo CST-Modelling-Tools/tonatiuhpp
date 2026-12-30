@@ -722,6 +722,110 @@ TSceneKit {
         fieldTracer.energyBudget().surfaceAbsorbed>0,"independent actual-field trace failed");
     std::cout << "PASS: independent persisted scientific interpretation, shared occurrences, trace and rejection cases; actual field 3944 surfaces\n";
 }
+
+void checkIndependentTracking(const QString& repository)
+{
+    using Policy=ScientificProjectReader::TrackerPolicy;
+    const QString fixture=repository+"/tests/scientific/fixtures/one-axis-tracker.tnhpp";
+    QString error;
+    auto saved=ScientificProjectReader::read(fixture,&error,Policy::UseStoredPlacements);
+    if (!saved) throw std::runtime_error(error.toStdString());
+    auto active=ScientificProjectReader::read(fixture,&error,Policy::UpdateTrackers);
+    if (!active) throw std::runtime_error(error.toStdString());
+    require(!saved->trackerInputs() && active->trackerInputs() &&
+        active->trackerInputs()->size()==1,"tracker policy did not retain the expected typed input");
+    bool refused=false;
+    try { saved->updateTrackers(); } catch (const std::logic_error&) { refused=true; }
+    require(refused,"stored-only project accepted an untyped tracker update");
+    const auto primary=active->trackerInputs()->front().primaryGroup;
+    const auto savedNormal=saved->layout().node(primary).localTransform->transformVector(vec3d::UnitZ);
+    const auto activeNormal=active->layout().node(primary).localTransform->transformVector(vec3d::UnitZ);
+    require((savedNormal-activeNormal).norm()>.1,"tracker orientation was not recalculated");
+    // The global reference has a horizontal mirror-to-receiver separation of
+    // zero; the shared solver must tilt by half the 30-degree solar zenith.
+    require(std::abs(activeNormal.x-std::sin(15.*gcf::degree))<1e-6 &&
+            std::abs(activeNormal.z-std::cos(15.*gcf::degree))<1e-6,
+            "one-axis reflection normal is incorrect");
+    const auto originalWorld=active->world();
+    auto movedWorld=originalWorld;
+    movedWorld.worldToSun=(Transform::rotateZ(-90.*gcf::degree)*
+                          Transform::rotateX(130.*gcf::degree)).inversed();
+    active->setWorld(movedWorld);
+    active->updateTrackers();
+    require((active->layout().node(primary).localTransform->transformVector(vec3d::UnitZ)-
+             activeNormal).norm()>.05,"second sun position did not re-aim the tracker");
+    active->setWorld(originalWorld);
+    active->updateTrackers();
+    require((active->layout().node(primary).localTransform->transformVector(vec3d::UnitZ)-
+             activeNormal).norm()<1e-12,"tracking repeatability changed");
+
+    QFile source(fixture);
+    require(source.open(QIODevice::ReadOnly),"cannot load tracker fixture");
+    const QByteArray bytes=source.readAll();
+    ProjectDocument project;
+    for (const auto& pair : {std::pair<QByteArray,QByteArray>{"TrackerKit {","TrackerKit { enabled FALSE"},
+                             {"SunPosition {","SunPosition { trackable FALSE"}}) {
+        QByteArray disabled=bytes;
+        disabled.replace(pair.first,pair.second);
+        require(project.parse(disabled,&error),"disabled tracker fixture parse failed");
+        auto doc=ScientificProjectReader::interpret(project,&error,Policy::UpdateTrackers);
+        if (!doc) throw std::runtime_error(error.toStdString());
+        require((doc->layout().node(primary).localTransform->transformVector(vec3d::UnitZ)-
+                 savedNormal).norm()<1e-12,"disabled tracker or sun changed stored orientation");
+    }
+    QByteArray scaled=bytes;
+    scaled.replace("translation 0 0 1","translation 0 0 1 scale 1.5 2 0.5");
+    require(project.parse(scaled,&error),"scaled tracker fixture parse failed");
+    auto scaledDoc=ScientificProjectReader::interpret(project,&error,Policy::UpdateTrackers);
+    if (!scaledDoc) throw std::runtime_error(error.toStdString());
+    const auto scales=scaledDoc->layout().node(primary).localTransform->getScales();
+    require((scales-vec3d(1.5,2.,.5)).norm()<1e-12,"tracked joint lost its authored scale");
+    QByteArray invalid=bytes;
+    invalid.replace("TrackerArmature1A {}","TrackerArmature1A { primaryAxis 0 0 0 }");
+    require(project.parse(invalid,&error) &&
+            !ScientificProjectReader::interpret(project,&error,Policy::UpdateTrackers),
+            "invalid tracker axis was accepted");
+    invalid=bytes;
+    invalid.replace("TrackerArmature1A {}","UnknownArmature {}");
+    require(project.parse(invalid,&error) &&
+            !ScientificProjectReader::interpret(project,&error,Policy::UpdateTrackers),
+            "unsupported active tracker was accepted");
+
+    // Check an independent field preparation with all real trackers enabled.
+    auto field=ScientificProjectReader::read(repository+"/examples/benchmarks/benchmark_heliostat_field_v1.tnhpp",
+        &error,Policy::UpdateTrackers);
+    if (!field) throw std::runtime_error(error.toStdString());
+    require(field->trackerInputs() && field->trackerInputs()->size()==1971,
+        "actual field lost tracked occurrences");
+    const auto inputs=*field->trackerInputs();
+    const auto group=inputs.front().primaryGroup;
+    const auto normal=field->layout().node(group).localTransform->transformVector(vec3d::UnitX);
+    auto world=field->world();
+    world.worldToSun=(Transform::rotateZ(-170.*gcf::degree)*Transform::rotateX(150.*gcf::degree)).inversed();
+    field->setWorld(world);
+    auto invalidBindings=inputs;
+    invalidBindings[1].primaryGroup=0; // fail after the first placement was staged
+    field->setTrackerInputs(std::move(invalidBindings));
+    bool failed=false;
+    try { field->updateTrackers(); } catch (const std::invalid_argument&) { failed=true; }
+    require(failed && (field->layout().node(group).localTransform->transformVector(vec3d::UnitX)-
+             normal).norm()<1e-12,"failed field update partially changed authored placements");
+    field->setTrackerInputs(inputs);
+    field->updateTrackers();
+    require((field->layout().node(group).localTransform->transformVector(vec3d::UnitX)-
+             normal).norm()>.01,"field orientation did not respond to changed sun");
+    auto prepared=field->prepare(200,200);
+    require(prepared.scene->shapeCount()==3944,"tracked field surface count changed");
+    StandardRandom random(12345);
+    ScientificRayTracer tracer(*prepared.scene,SunOccurrence,prepared.illumination.aperture,
+        prepared.illumination.launchTransform,prepared.illumination.solar.get(),
+        prepared.illumination.air.get(),&random);
+    tracer(10000);
+    require(tracer.energyBudget().matches(10000) &&
+            tracer.energyBudget().surfaceAbsorbed>0,"actively tracked field energy accounting failed");
+    std::cout << "PASS: independent tracker interpretation, repeat update, disabled and invalid cases; actual field 1971 trackers / 3944 surfaces\n";
+}
+
 }
 
 int main(int argc, char** argv)
@@ -738,6 +842,7 @@ int main(int argc, char** argv)
         require(argc == 2, "repository fixture path required");
         checkProjectPersistence(QString::fromLocal8Bit(argv[1]));
         checkIndependentProjectInterpretation(QString::fromLocal8Bit(argv[1]));
+        checkIndependentTracking(QString::fromLocal8Bit(argv[1]));
         std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry, tracking and independent simulation\n";
         return 0;
     } catch (const std::exception& error) {

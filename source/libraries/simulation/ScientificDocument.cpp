@@ -57,6 +57,7 @@ void ScientificDocument::replaceLayout(std::vector<ScientificLayout::Node> nodes
     // Reject invalid topology without replacing a valid active layout.
     ScientificLayout replacement(ownAuthoredNodes(std::move(nodes)));
     m_layout = std::move(replacement);
+    m_trackers = std::vector<ScientificTrackerInput>{};
 }
 
 void ScientificDocument::setWorld(ScientificWorld world)
@@ -66,6 +67,109 @@ void ScientificDocument::setWorld(ScientificWorld world)
         throw std::invalid_argument("Scientific document requires a solar distribution and frame.");
     world.worldToSun = world.worldToSun.detached();
     m_world = std::move(world);
+}
+
+namespace
+{
+std::size_t firstGroup(const ScientificLayout& layout, std::size_t parent)
+{
+    for (auto child : layout.node(parent).children)
+        if (layout.node(child).kind == ScientificLayout::Kind::Group)
+            return child;
+    throw std::invalid_argument("Tracker requires an authored joint group.");
+}
+
+double authoredAngle(double radians)
+{
+    // TrackerTarget::angles stores degrees as SFVec2f. The legacy update
+    // converts those stored degrees to float radians before applying them.
+    const float degrees = static_cast<float>(radians/gcf::degree);
+    const float angle = static_cast<float>(degrees*gcf::degree);
+    if (!std::isfinite(angle))
+        throw std::domain_error("Nonfinite tracker solution.");
+    return angle;
+}
+
+Transform jointPlacement(const ArmatureJoint& joint, double solution, const vec3d& scale)
+{
+    if (scale.x==0. || scale.y==0. || scale.z==0. ||
+        !std::isfinite(scale.norm2()))
+        throw std::invalid_argument("Invalid tracked joint scale.");
+    const Transform t = joint.getTransform(authoredAngle(solution))*
+        Transform::scale(scale.x, scale.y, scale.z);
+    const auto direct=t.getMatrix(), inverse=t.inversed().getMatrix();
+    for (int i=0;i<4;++i)
+        for (int j=0;j<4;++j)
+            if (!std::isfinite(direct->m[i][j]) || !std::isfinite(inverse->m[i][j]))
+                throw std::domain_error("Nonfinite tracker placement.");
+    return t;
+}
+
+void applyTracking(ScientificLayout& layout, std::size_t group,
+                   const Transform& parent, const vec3d& sun,
+                   const std::vector<const ScientificTrackerInput*>& inputs)
+{
+    const auto& node=layout.node(group);
+    const Transform global=parent*node.localTransform.value();
+    // Legacy TSceneKit walks children in authored order. A tracker updates
+    // the first separator child and (for two axes) its first separator.
+    bool applied=false;
+    for (auto child : node.children) {
+        if (layout.node(child).kind == ScientificLayout::Kind::Group) {
+            applyTracking(layout, child, global, sun, inputs);
+        } else if (const auto* tracker=inputs[child]) {
+            if (!tracker->enabled) continue;
+            if (applied)
+                throw std::invalid_argument("Multiple enabled trackers bound to one parent.");
+            applied=true;
+            const auto primary=firstGroup(layout,group);
+            if (primary != tracker->primaryGroup)
+                throw std::invalid_argument("Tracker primary joint binding no longer matches layout.");
+            if (tracker->secondaryGroup) {
+                const auto secondary=firstGroup(layout,primary);
+                if (secondary != *tracker->secondaryGroup)
+                    throw std::invalid_argument("Tracker secondary joint binding no longer matches layout.");
+                const TrackerSolver2A solver(tracker->primary,tracker->secondary,
+                    tracker->facet,tracker->defaults);
+                const Angles angles=solver.solve(global,sun,tracker->aimingPoint,tracker->aim);
+                layout.setPlacement(primary,jointPlacement(tracker->primary,angles.x,tracker->primaryScale));
+                layout.setPlacement(secondary,jointPlacement(tracker->secondary,angles.y,tracker->secondaryScale));
+            } else {
+                const TrackerSolver1A solver(tracker->primary,tracker->facet,tracker->defaults.x);
+                const double angle=solver.solve(global,sun,tracker->aimingPoint,tracker->aim);
+                layout.setPlacement(primary,jointPlacement(tracker->primary,angle,tracker->primaryScale));
+            }
+        }
+    }
+}
+}
+
+void ScientificDocument::setTrackerInputs(std::optional<std::vector<ScientificTrackerInput>> inputs)
+{
+    m_trackers=std::move(inputs);
+}
+
+void ScientificDocument::updateTrackers(const Transform& parent)
+{
+    if (!m_trackers)
+        throw std::logic_error("Stored tracker placements were loaded without tracker interpretation.");
+    if (!m_world.trackable || m_trackers->empty()) return;
+    if (m_layout.node(0).kind != ScientificLayout::Kind::Group)
+        throw std::invalid_argument("Tracker update requires a group layout root.");
+    std::vector<const ScientificTrackerInput*> inputs(m_layout.size(),nullptr);
+    for (const auto& tracker : *m_trackers) {
+        if (tracker.occurrence >= inputs.size() || inputs[tracker.occurrence] ||
+            m_layout.node(tracker.occurrence).kind != ScientificLayout::Kind::Other)
+            throw std::invalid_argument("Invalid tracker occurrence binding.");
+        inputs[tracker.occurrence]=&tracker;
+    }
+    const vec3d sun=m_world.worldToSun.inversed().transformVector(-vec3d::UnitZ);
+    if (!std::isfinite(sun.norm2()) || !(sun.norm2()>0.))
+        throw std::domain_error("Invalid solar direction for tracking.");
+    ScientificLayout replacement=m_layout;
+    applyTracking(replacement,0,parent,sun,inputs);
+    replacement.resolvePlacements(parent);
+    m_layout=std::move(replacement);
 }
 
 void ScientificDocument::setPlacement(std::size_t occurrence,

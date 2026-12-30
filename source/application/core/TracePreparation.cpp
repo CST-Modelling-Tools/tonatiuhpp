@@ -166,6 +166,7 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
     ScientificWorld world;
     world.worldToSun = sunKit->worldToSun();
     world.irradiance = sunPosition->irradiance.getValue();
+    world.trackable = sunPosition->trackable.getValue();
     world.disabledPaths = QString(sunAperture->disabledNodes.getValue().getString()).split(";", Qt::SkipEmptyParts);
     world.solar = sunShape->prepareDistribution();
     if (!world.solar) return fail(errorMessage, "Sun distribution preparation failed.");

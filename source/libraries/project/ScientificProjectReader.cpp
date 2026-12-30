@@ -278,13 +278,15 @@ double nonnegative(double number)
     return number;
 }
 
-Transform placement(const NodePtr& node)
+Transform placement(const NodePtr& node, vec3d* authoredScale = nullptr)
 {
+    if (authoredScale) *authoredScale={1.,1.,1.};
     if (!node) return Transform::Identity;
     expectType(node, "TTransform");
     Fields f(node, {{"translation",3},{"rotation",4},{"scale",3}});
     const auto t = f.vector("translation", {0.,0.,0.});
     const auto s = f.vector("scale", {1.,1.,1.});
+    if (authoredScale) *authoredScale=s;
     if (s.x == 0. || s.y == 0. || s.z == 0.) reject("Singular authored scale.");
     const auto axis = f.vector("rotation", {0.,0.,1.});
     const auto angle = f.floatNumber("rotation", 0., 3)*gcf::degree;
@@ -493,7 +495,7 @@ ScientificWorld world(const NodePtr& n)
             azimuth=pf.number("azimuth",0.);
             elevation=pf.number("elevation",90.);
             result.irradiance=nonnegative(pf.number("irradiance",1000.));
-            choice(pf.atom("trackable","TRUE"), {"FALSE","TRUE"});
+            result.trackable=choice(pf.atom("trackable","TRUE"), {"FALSE","TRUE"})!=0;
         }
         if (auto a=f.child("aperture")) {
             expectType(a,"SunAperture");
@@ -510,6 +512,93 @@ ScientificWorld world(const NodePtr& n)
     return result;
 }
 
+vec2d pair(const Fields& f, const QByteArray& key, const vec2d& fallback)
+{
+    return {f.floatNumber(key,fallback.x,0), f.floatNumber(key,fallback.y,1)};
+}
+
+vec3d validDirection(const vec3d& direction)
+{
+    if (!(direction.norm2()>0.) || !std::isfinite(direction.norm2()))
+        reject("Invalid tracker axis or facet normal.");
+    return direction;
+}
+
+ArmatureJoint joint(const Fields& f, const QByteArray& prefix,
+                    const vec3d& shiftDefault, const vec3d& axisDefault)
+{
+    const vec2d limits=pair(f,prefix+"Angles",{-90.,90.})*gcf::degree;
+    return ArmatureJoint(f.vector(prefix+"Shift",shiftDefault),
+        validDirection(f.vector(prefix+"Axis",axisDefault)),
+        IntervalPeriodic(limits.x,limits.y));
+}
+
+ScientificTrackerInput trackerInput(const Fields& f, std::size_t occurrence)
+{
+    ScientificTrackerInput input;
+    input.occurrence=occurrence;
+    input.enabled=choice(f.atom("enabled","TRUE"), {"FALSE","TRUE"})!=0;
+    f.atom("shape",{},Kind::String); // visual mesh, not scientific geometry
+    auto armature=f.child("armature");
+    input.primary=ArmatureJoint({0.,0.,1.},{0.,0.,-1.});
+    input.secondary=ArmatureJoint({0.,0.,0.},{1.,0.,0.});
+    // A present secondary binding indicates the two-axis solver. The
+    // occurrence itself is bound only after the parent group is built.
+    input.secondaryGroup=0;
+    if (armature) {
+        const bool oneAxis=armature->type=="TrackerArmature1A";
+        const bool drives=armature->type=="TrackerArmature2AwD";
+        if (!oneAxis && !drives && armature->type!="TrackerArmature2A")
+            reject("Unsupported tracker armature: "+QString::fromUtf8(armature->type));
+        Fields::Schema schema={{"primaryShift",3},{"primaryAxis",3},{"primaryAngles",2},
+                               {"facetShift",3},{"facetNormal",3}};
+        if (oneAxis) schema.insert("angleDefault",1);
+        else {
+            schema.insert("secondaryShift",3);
+            schema.insert("secondaryAxis",3);
+            schema.insert("secondaryAngles",2);
+            schema.insert("anglesDefault",2);
+        }
+        if (drives) {
+            schema.insert("drivePrimaryR",3);
+            schema.insert("drivePrimaryP",3);
+            schema.insert("driveSecondaryP",3);
+            schema.insert("driveSecondaryS",3);
+        }
+        Fields a(armature,std::move(schema));
+        input.primary=joint(a,"primary",{0.,0.,1.},oneAxis?vec3d::UnitY:-vec3d::UnitZ);
+        input.facet=ArmatureVertex(a.vector("facetShift",vec3d::Zero),
+            validDirection(a.vector("facetNormal",vec3d::UnitZ)));
+        if (oneAxis) {
+            input.secondaryGroup.reset();
+            input.defaults={a.floatNumber("angleDefault",0.),0.};
+            if (!(cross(input.primary.axis,input.facet.normal).norm2()>1e-20))
+                reject("Degenerate one-axis facet normal.");
+        } else {
+            input.secondary=joint(a,"secondary",vec3d::Zero,vec3d::UnitX);
+            input.defaults=pair(a,"anglesDefault",{0.,0.});
+        }
+        // Drive endpoints affect only the hidden presentation mesh in the
+        // legacy implementation. Validate their scalar data, but do not
+        // insert the presentation mesh into the ray-tracing hierarchy.
+        if (drives) {
+            a.vector("drivePrimaryR",{0.,0.,1.});
+            a.vector("drivePrimaryP",{0.,.1,1.});
+            a.vector("driveSecondaryP",{0.,.2,1.});
+            a.vector("driveSecondaryS",{0.,.3,1.});
+        }
+    }
+    if (auto t=f.child("target")) {
+        expectType(t,"TrackerTarget");
+        Fields target(t,{{"aimingType",1},{"aimingPoint",3},{"angles",2}});
+        input.aim=choice(target.atom("aimingType","global"),{"local","global"})==0?
+            TrackerAim::Local:TrackerAim::Global;
+        input.aimingPoint=target.vector("aimingPoint",{0.,0.,100.});
+        pair(target,"angles",{0.,0.}); // validate persisted result, not a solver seed
+    }
+    return input;
+}
+
 class LayoutImporter
 {
 public:
@@ -522,7 +611,38 @@ public:
         append(root, "/", true, 0);
         return std::move(m_nodes);
     }
+    std::optional<std::vector<ScientificTrackerInput>> takeTrackerInputs()
+    {
+        if (m_storedTrackers) return std::nullopt;
+        return std::move(m_inputs);
+    }
 private:
+    std::size_t firstGroup(std::size_t parent) const
+    {
+        for (auto child : m_nodes[parent].children)
+            if (m_nodes[child].kind==ScientificLayout::Kind::Group) return child;
+        reject("Enabled tracker requires an authored joint group.");
+    }
+
+    void bindTrackers(std::size_t parent)
+    {
+        bool enabled=false;
+        for (auto child : m_nodes[parent].children) {
+            const auto found=m_trackerIndices.constFind(child);
+            if (found==m_trackerIndices.cend()) continue;
+            auto& tracker=m_inputs[found.value()];
+            if (tracker.enabled && enabled)
+                reject("Multiple enabled trackers bound to the same parent are unsupported.");
+            enabled=enabled || tracker.enabled;
+            tracker.primaryGroup=firstGroup(parent);
+            tracker.primaryScale=m_scales.value(tracker.primaryGroup);
+            if (tracker.secondaryGroup) {
+                tracker.secondaryGroup=firstGroup(tracker.primaryGroup);
+                tracker.secondaryScale=m_scales.value(*tracker.secondaryGroup);
+            }
+        }
+    }
+
     template<class Resource, class Factory>
     std::shared_ptr<const Resource> resource(const NodePtr& n,
         QHash<const Node*, std::shared_ptr<const Resource>>& cache, Factory factory)
@@ -556,12 +676,27 @@ private:
             return index;
         }
         if (n->type == "TrackerKit" &&
-            m_trackers == ScientificProjectReader::TrackerPolicy::UseStoredPlacements) {
-            // A tracker is not a traceable shape. No aiming or changes to
-            // sibling TTransform fields occur in the as-authored mode.
-            Fields f(n, {{"armature",-1},{"target",-1},{"enabled",1},{"shape",1}});
-            choice(f.atom("enabled","TRUE"), {"FALSE","TRUE"});
-            f.atom("shape",{},Kind::String);
+            m_trackers != ScientificProjectReader::TrackerPolicy::Reject) {
+            if (m_trackers == ScientificProjectReader::TrackerPolicy::UpdateTrackers) {
+                if (m_seenMutable.contains(n.get()))
+                    reject("Shared tracker occurrences require legacy loading for an active update.");
+                m_seenMutable.insert(n.get());
+                Fields tracker(n,{{"armature",-1},{"target",-1},{"enabled",1},{"shape",1}});
+                if (auto target=tracker.child("target")) {
+                    if (m_seenMutable.contains(target.get()))
+                        reject("Shared tracker targets require legacy loading for an active update.");
+                    m_seenMutable.insert(target.get());
+                }
+                m_trackerIndices.insert(index,m_inputs.size());
+                m_inputs.push_back(trackerInput(tracker,index));
+            } else {
+                // Stored-placement policy retains compatibility with the
+                // preceding milestone; tracker semantics are not interpreted.
+                Fields f(n, {{"armature",-1},{"target",-1},{"enabled",1},{"shape",1}});
+                choice(f.atom("enabled","TRUE"), {"FALSE","TRUE"});
+                f.atom("shape",{},Kind::String);
+                m_storedTrackers=true;
+            }
             item.kind=ScientificLayout::Kind::Other;
             m_nodes.push_back(std::move(item));
             return index;
@@ -570,7 +705,20 @@ private:
             reject("Unsupported scientific layout node (tracker updates, arrays or extensions require legacy loading): "+QString::fromUtf8(n->type));
         Fields f(n, {{"transform",-1},{"group",-1}});
         item.kind=ScientificLayout::Kind::Group;
-        item.localTransform=placement(f.child("transform"));
+        if (m_trackers==ScientificProjectReader::TrackerPolicy::UpdateTrackers) {
+            if (m_seenMutable.contains(n.get()))
+                reject("Shared group occurrences require legacy loading for an active update.");
+            m_seenMutable.insert(n.get());
+            auto transform=f.child("transform");
+            if (transform) {
+                if (m_seenMutable.contains(transform.get()))
+                    reject("Shared authored transforms require legacy loading for an active update.");
+                m_seenMutable.insert(transform.get());
+            }
+            vec3d scale;
+            item.localTransform=placement(transform,&scale);
+            m_scales.insert(index,scale);
+        } else item.localTransform=placement(f.child("transform"));
         m_nodes.push_back(std::move(item));
         if (auto group=f.child("group")) {
             expectType(group,"Group");
@@ -587,10 +735,17 @@ private:
                 m_nodes[index].children.push_back(childIndex);
             }
         }
+        if (m_trackers==ScientificProjectReader::TrackerPolicy::UpdateTrackers)
+            bindTrackers(index);
         return index;
     }
 
     ScientificProjectReader::TrackerPolicy m_trackers;
+    bool m_storedTrackers=false;
+    QSet<const Node*> m_seenMutable;
+    QHash<std::size_t,std::size_t> m_trackerIndices;
+    QHash<std::size_t,vec3d> m_scales;
+    std::vector<ScientificTrackerInput> m_inputs;
     std::vector<ScientificLayout::Node> m_nodes;
     QHash<const Node*,std::shared_ptr<const SurfaceGeometry>> m_shapes;
     QHash<const Node*,std::shared_ptr<const ProfileGeometry>> m_profiles;
@@ -608,8 +763,11 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::interpret(
         if (!root->name.isEmpty()) reject("Named top-level scene roots require legacy loading.");
         Fields f(root, {{"version",1},{"world",-1},{"group",-1}});
         if (f.atom("version","2020",Kind::String)!="2020") reject("Unsupported project version.");
-        auto document=std::make_unique<ScientificDocument>(LayoutImporter(trackers).build(f.child("group")));
+        LayoutImporter importer(trackers);
+        auto document=std::make_unique<ScientificDocument>(importer.build(f.child("group")));
         document->setWorld(world(f.child("world")));
+        document->setTrackerInputs(importer.takeTrackerInputs());
+        if (trackers==TrackerPolicy::UpdateTrackers) document->updateTrackers();
         if (error) error->clear();
         return document;
     } catch (const std::exception& e) {
