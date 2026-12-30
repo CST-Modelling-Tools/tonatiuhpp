@@ -1,5 +1,6 @@
 #include "../renderer/BridgeCamera.h"
 #include "../renderer/embedded/Navigation.h"
+#include "../renderer/embedded/ViewportPreference.h"
 #include <iostream>
 using namespace visualization;
 using namespace embedded_filament;
@@ -11,6 +12,15 @@ template<class F> void reject(F f) {
 }
 int main() {
     try {
+        using VP=ViewportPreference;
+        require(viewportPreference("auto")==VP::Automatic && viewportPreference("coin")==VP::Coin3D &&
+                viewportPreference("filament")==VP::Filament && !viewportPreference("invalid"),
+                "startup preference values");
+        for (bool native:{false,true}) for (bool runtime:{false,true}) {
+            require(attemptFilament(VP::Automatic,native,runtime)==(native && runtime),"supported automatic startup");
+            require(!attemptFilament(VP::Coin3D,native,runtime),"explicit Coin safe mode");
+            require(attemptFilament(VP::Filament,native,runtime),"explicit Filament request reaches guarded activation");
+        }
         SavedCamera s{{3,-25,25},0,-45,true,45,32};
         const Viewport viewport{1103,750};
         const Vec3 center{0,0,0};

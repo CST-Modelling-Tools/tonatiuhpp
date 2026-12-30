@@ -33,6 +33,8 @@ int main()
     check(both.diffuse==matte.rgba && both.ambient==ambient.ambient);
     const auto terrain=displayMaterial(terrainAppearance());
     check(terrain.diffuse==terrainAppearance().rgba && terrain.ambient[0]>0 && terrain.diffuse[3]==1);
+    check(terrain.diffuse[0]<terrain.diffuse[1] && terrain.diffuse[1]<terrain.diffuse[2]);
+    check(terrain.ambient[0]<terrain.ambient[1] && terrain.ambient[1]<terrain.ambient[2]);
     check(displayMaterial(Appearance{{.1f,.2f,.3f,.4f}}).ambient==std::array<float,3>{});
     std::cout << "PASS: World terrain bounds, flags, grid, Sun direction and legacy display mapping\n";
 }

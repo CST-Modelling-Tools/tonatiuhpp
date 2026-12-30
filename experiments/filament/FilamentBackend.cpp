@@ -3,7 +3,9 @@
 #include "../renderer/SnapshotView.h"
 #include "../renderer/SkyEnvironment.h"
 #include "../renderer/ViewportPresentation.h"
+#include "../renderer/GeographicDirections.h"
 #include "../renderer/SceneRevision.h"
+#include "../renderer/NativeBatchPlan.h"
 #include <math/mat3.h>
 #include <array>
 #include <cstddef>
@@ -19,7 +21,6 @@
 #include <filament/RenderableManager.h>
 #include <filament/Renderer.h>
 #include <filament/Scene.h>
-#include <filament/Skybox.h>
 #include <filament/Texture.h>
 #include <filament/SwapChain.h>
 #include <filament/TransformManager.h>
@@ -90,9 +91,22 @@ public:
         : surface_(std::move(surface)),origin_(origin),terrain_(&terrain),reflectiveMirrors_(reflectiveMirrors) {}
     ~FilamentBackend() override { shutdown(); }
 private:
+    static void requireEntities(std::size_t count)
+    {
+        auto& manager=utils::EntityManager::get();
+        if (count>manager.getMaxEntityCount()-manager.getEntityCount())
+            throw std::runtime_error("Filament entity capacity exceeded; use Coin3D for this scene");
+    }
+    static utils::Entity allocateEntity()
+    {
+        requireEntities(1);
+        auto e=utils::EntityManager::get().create();
+        if (e.isNull()) throw std::runtime_error("Filament entity allocation failed");
+        return e;
+    }
     utils::Entity entity()
     {
-        const auto e = utils::EntityManager::get().create();
+        const auto e=allocateEntity();
         entities_.push_back(e);
         return e;
     }
@@ -174,7 +188,7 @@ public:
         scene_ = engine_->createScene();
         view_ = engine_->createView();
         if (!swap_ || !renderer_ || !scene_ || !view_) throw std::runtime_error("Cannot create viewer resources");
-        cameraEntity_=utils::EntityManager::get().create();
+        cameraEntity_=allocateEntity();
         camera_ = engine_->createCamera(cameraEntity_);
         if (!camera_) throw std::runtime_error("Cannot create viewer camera");
         camera_->setExposure(16.f,1.f/125.f,100.f);
@@ -248,7 +262,8 @@ private:
             addSingle(selection_,selectionMat_,false,false,mat4f{});
             // Selection is not in the scene until the user picks a mirror.
         } else {
-            capacity_=1; // individual native occurrences, no instancing claim
+            capacity_=engine_->getMaxAutomaticInstances();
+            if (!capacity_) throw std::runtime_error("Device reports no instance-buffer capacity");
             addSnapshot(snapshot);
             addGrid();
         }
@@ -275,30 +290,25 @@ private:
         // Constant diffuse ambient illumination for visual contrast only.
         // No second directional light and no additional shadow caster.
         const float3 ambient[] = {{1,1,1}};
-        const bool needsEnvironment = !field_ && hasMirrors_;
+        const bool needsEnvironment = !field_;
         const bool environmentSupported = needsEnvironment &&
             Texture::isTextureFormatSupported(*engine_,Texture::InternalFormat::RGBA16F);
-        if (needsEnvironment && !environmentSupported && reflectiveMirrors_)
+        if (needsEnvironment && !environmentSupported && hasMirrors_ && reflectiveMirrors_)
             throw std::runtime_error("RGBA16F reflection cubemap unsupported; use --mirror-finish matte");
         if (environmentSupported) {
-            addSky();
+            addReflectionEnvironment();
+            const auto daylight=visualization::sky::daylightForSun(illumination.rayDirection);
             ambient_ = IndirectLight::Builder().reflections(skyTexture_).irradiance(1,ambient)
-                .intensity(illumination.direct>0 ? illumination.ambient : 0.1f*illumination.ambient).build(*engine_);
+                .intensity(float(illumination.ambient*(0.1+0.9*daylight.day))).build(*engine_);
         } else {
             if (needsEnvironment)
-                qWarning() << "RGBA16F environment unsupported; using constant ambient light in matte mode";
+                qWarning() << "RGBA16F environment unsupported; using constant ambient light";
             ambient_ = IndirectLight::Builder().irradiance(1,ambient)
                 .intensity(illumination.ambient).build(*engine_);
         }
         if (!ambient_) throw std::runtime_error("Cannot allocate indirect visual light");
         scene_->setIndirectLight(ambient_);
-        if (!field_ && !skybox_) {
-            skybox_=Skybox::Builder().color(float4{0.09f,0.14f,0.22f,1.f})
-                .showSun(true).build(*engine_);
-            if (!skybox_) throw std::runtime_error("Cannot allocate native sky");
-            scene_->setSkybox(skybox_);
-        }
-
+        if (!field_) applyAtmosphere();
     }
 
 private:
@@ -313,14 +323,19 @@ private:
         visualization::Bounds localBounds;
     };
 
-    void addSky()
+    void addReflectionEnvironment()
     {
         // No downloaded HDR images, cmgen executable, or runtime file paths.
         // Generate a small deterministic GGX-prefiltered cube on the CPU.
         // Retain every upload until engine teardown.
         if (!Texture::isTextureFormatSupported(*engine_,Texture::InternalFormat::RGBA16F))
             throw std::runtime_error("RGBA16F reflection cubemap unsupported; native mirror environment unavailable");
-        skyCube_=visualization::sky::build();
+        // Preserve the CPU cube across structural revisions at the same
+        // Sun direction. The GPU texture is still owned by the current scene.
+        if (!skyDirection_ || !visualization::sameVector(*skyDirection_,illumination_.rayDirection)) {
+            skyCube_=visualization::sky::build(visualization::sky::daylightForSun(illumination_.rayDirection));
+            skyDirection_=illumination_.rayDirection;
+        }
         skyTexture_=Texture::Builder().width(visualization::sky::Cube::baseSize)
             .height(visualization::sky::Cube::baseSize).levels(visualization::sky::Cube::levelCount)
             .sampler(Texture::Sampler::SAMPLER_CUBEMAP).format(Texture::InternalFormat::RGBA16F).build(*engine_);
@@ -337,16 +352,53 @@ private:
                                                    Texture::Format::RGBA,Texture::Type::FLOAT));
             }
         }
-        skybox_=Skybox::Builder().environment(skyTexture_).showSun(true).build(*engine_);
-        if (!skybox_) throw std::runtime_error("Cannot allocate visual skybox");
-        scene_->setSkybox(skybox_);
-        qInfo() << "Procedural reflection environment: 128x128, five GGX mips";
+        qInfo() << "Sun-aligned reflection environment: 128x128, five GGX mips";
     }
 
+    struct NativeDrawBatch {
+        visualization::NativeBatch plan;
+        utils::Entity solid{},wire{};
+        InstanceBuffer* transforms=nullptr;
+        Box box{};
+    };
+    struct SelectionBatch {
+        utils::Entity entity{};
+        InstanceBuffer* transforms=nullptr;
+    };
+    static Box worldBox(const visualization::Bounds& b)
+    {
+        const auto c=b.center(),h=(b.hi-b.lo)*0.5;
+        // Conservative float conversion, including roundoff at distant cells.
+        const auto pad=[](double c,double h) {
+            return 0.02+4*std::numeric_limits<float>::epsilon()*(std::abs(c)+h);
+        };
+        return Box{{float(c.x),float(c.y),float(c.z)},
+            {float(h.x+pad(c.x,h.x)),float(h.y+pad(c.y,h.y)),float(h.z+pad(c.z,h.z))}};
+    }
+    InstanceBuffer* createInstanceBuffer(const std::vector<mat4f>& matrices)
+    {
+        auto* buffer=InstanceBuffer::Builder(matrices.size()).localTransforms(matrices.data()).build(*engine_);
+        if (!buffer) throw std::runtime_error("Cannot allocate instance table");
+        instanceBuffers_.push_back(buffer);
+        if (buffer->getInstanceCount()!=matrices.size()) throw std::runtime_error("Instance table size mismatch");
+        return buffer;
+    }
+    Box batchTransforms(const visualization::SceneSnapshot& snapshot,
+                        const visualization::NativeBatch& batch,std::vector<mat4f>& matrices)
+    {
+        visualization::Bounds bounds;
+        matrices.reserve(batch.members.size());
+        for (auto k:batch.members) {
+            const auto& i=snapshot.instances()[k];
+            matrices.push_back(transform(i,0,origin_));
+            visualization::addTransformedBounds(bounds,realMeshes_[i.mesh].localBounds,i.transform,origin_);
+        }
+        return worldBox(bounds);
+    }
     void addSnapshot(const visualization::SceneSnapshot& snapshot)
     {
-        // One renderable per authored occurrence; mesh/index resources are
-        // shared. Native-field instancing is a later optimization.
+        auto plan=visualization::nativeBatches(snapshot,capacity_);
+        requireEntities(plan.size());
         QFile file(QDir(surface_.materialDirectory).filePath("transparent.filamat"));
         if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Cannot open transparent.filamat");
         const auto package=file.readAll();
@@ -405,21 +457,43 @@ private:
             realMaterials_.push_back(mat);
             applyDisplayMaterial(mat,visualization::displayMaterial(a,reflectiveMirrors_));
         }
-        for (const auto& i:snapshot.instances()) {
-            const auto e=entity();
-            realEntities_.push_back(e);
+        nativeBatches_.reserve(plan.size());
+        for (auto& batch:plan) {
+            const auto& i=snapshot.instances()[batch.members.front()];
             const auto& m=realMeshes_[i.mesh];
-            engine_->getTransformManager().create(e,{},transform(i,0,origin_));
-            const auto result=RenderableManager::Builder(1).boundingBox(m.box)
+            NativeDrawBatch draw;
+            draw.plan=std::move(batch);
+            draw.solid=entity();
+            auto& tm=engine_->getTransformManager();
+            if (draw.plan.members.size()>1) {
+                std::vector<mat4f> matrices;
+                draw.box=batchTransforms(snapshot,draw.plan,matrices);
+                draw.transforms=createInstanceBuffer(matrices);
+                tm.create(draw.solid,{},mat4f{});
+            } else {
+                draw.box=m.box;
+                tm.create(draw.solid,{},transform(i,0,origin_));
+            }
+            RenderableManager::Builder builder(1);
+            builder.boundingBox(draw.box)
                 .geometry(0,RenderableManager::PrimitiveType::TRIANGLES,m.vertices,m.indices)
                 .material(0,realMaterials_[i.appearance])
                 .castShadows(i.castsShadows && snapshot.appearances()[i.appearance].rgba[3]==1)
-                .receiveShadows(i.receivesShadows).build(*engine_,e);
-            if (result!=RenderableManager::Builder::Success)
-                throw std::runtime_error("Cannot build snapshot occurrence");
-            if (snapshot.appearances()[i.appearance].rgba[3]>0) scene_->addEntity(e);
-            ++builtInstances_;
+                .receiveShadows(i.receivesShadows);
+            if (draw.transforms) builder.instances(draw.plan.members.size(),draw.transforms);
+            if (builder.build(*engine_,draw.solid)!=RenderableManager::Builder::Success)
+                throw std::runtime_error("Cannot build snapshot draw batch");
+            scene_->addEntity(draw.solid);
+            builtInstances_+=draw.plan.members.size();
+            nativeBatches_.push_back(std::move(draw));
         }
+        const auto visible=builtInstances_;
+        builtInstances_=snapshot.instances().size(); // report includes invisible occurrences
+        qInfo() << "Native Filament surfaces:" << qulonglong(builtInstances_)
+                << "visible:" << qulonglong(visible)
+                << "draw batches:" << qulonglong(nativeBatches_.size())
+                << "shared meshes:" << qulonglong(realMeshes_.size())
+                << "shared appearances:" << qulonglong(snapshot.appearances().size());
     }
 
     Material* loadMaterial(const char* name)
@@ -439,12 +513,11 @@ private:
         if (!wireMat_) throw std::runtime_error("Cannot allocate wire color");
         wireMat_->setParameter("tint",float4{0,0.5f,0.5f,1});
         const auto& instances=snapshot_->instances();
-        wireEntities_.resize(instances.size());
-        for (std::size_t k=0;k<instances.size();++k) {
-            const auto& i=instances[k];
-            // World terrain/grid, invisible surfaces and ray overlay are not
-            // affected by plant drawing mode.
-            if (!i.selectable || snapshot_->appearances()[i.appearance].rgba[3]==0) continue;
+        requireEntities(nativeBatches_.size());
+        for (auto& draw:nativeBatches_) {
+            const auto& i=instances[draw.plan.members.front()];
+            // World terrain/grid and ray overlay are not affected by drawing mode.
+            if (!i.selectable) continue;
             auto& m=realMeshes_[i.mesh];
             if (!m.edges) {
                 m.edgeUpload=visualization::meshEdges(snapshot_->meshes()[i.mesh]);
@@ -455,17 +528,18 @@ private:
                 m.edges->setBuffer(*engine_,IndexBuffer::BufferDescriptor(
                     m.edgeUpload.data(),m.edgeUpload.size()*sizeof(uint32_t)));
             }
-            const auto e=entity();
-            wireEntities_[k]=e;
-            engine_->getTransformManager().create(e,{},transform(i,0,origin_));
-            const auto result=RenderableManager::Builder(1).boundingBox(m.box)
+            draw.wire=entity();
+            engine_->getTransformManager().create(draw.wire,{},draw.transforms ? mat4f{} : transform(i,0,origin_));
+            RenderableManager::Builder builder(1);
+            builder.boundingBox(draw.box)
                 .geometry(0,RenderableManager::PrimitiveType::LINES,m.vertices,m.edges)
-                .material(0,wireMat_)
-                .castShadows(false).receiveShadows(false).build(*engine_,e);
-            if (result!=RenderableManager::Builder::Success)
-                throw std::runtime_error("Cannot build wire occurrence");
+                .material(0,wireMat_).castShadows(false).receiveShadows(false);
+            if (draw.transforms) builder.instances(draw.plan.members.size(),draw.transforms);
+            if (builder.build(*engine_,draw.wire)!=RenderableManager::Builder::Success)
+                throw std::runtime_error("Cannot build wire draw batch");
         }
     }
+
     void addIndicator(std::size_t index,const std::vector<visualization::Vec3>& lines,float4 color)
     {
         auto& m=hudMeshes_[index];
@@ -483,6 +557,8 @@ private:
         auto* mat=hudMaterial_->createInstance();
         if (!mat) throw std::runtime_error("Cannot allocate indicator material");
         hudMaterials_[index]=mat;
+        mat->setParameter("skyMode",0.f);
+        mat->setDepthCulling(false); // axes/aim retain overlay semantics
         mat->setParameter("tint",color);
         const auto e=entity(); hudEntities_[index]=e;
         engine_->getTransformManager().create(e,{},mat4f{});
@@ -493,10 +569,25 @@ private:
         if (result!=RenderableManager::Builder::Success) throw std::runtime_error("Cannot build viewport indicator");
         if (index<3) scene_->addEntity(e);
     }
-    void buildIndicators()
+    void ensureHudMaterial()
     {
         if (hudMaterial_) return;
         hudMaterial_=loadMaterial("hud.filamat");
+        if (!hudMaterial_->hasParameter("skyMode") ||
+            !hudMaterial_->hasParameter("angularForward") ||
+            !hudMaterial_->hasParameter("angularRight") ||
+            !hudMaterial_->hasParameter("angularUp") ||
+            !hudMaterial_->hasParameter("sunDirection") ||
+            !hudMaterial_->hasParameter("daylight")) {
+            engine_->destroy(hudMaterial_);
+            hudMaterial_=nullptr;
+            throw std::runtime_error("Outdated hud.filamat: rebuild and stage the bridge and material together");
+        }
+    }
+    void buildIndicators()
+    {
+        if (!hudEntities_[0].isNull()) return;
+        ensureHudMaterial();
         const std::vector<visualization::Vec3> arrow{{0,0,0},{1,0,0},{1,0,0},{0.8,0.12,0},
                                                       {1,0,0},{0.8,-0.12,0}};
         addIndicator(0,arrow,{1,0.12f,0.12f,1});
@@ -510,7 +601,7 @@ private:
     }
     void updateIndicators(const visualization::CameraState& camera,visualization::Viewport viewport)
     {
-        if (!hudMaterial_) return;
+        if (hudEntities_[0].isNull()) return;
         const auto p=visualization::screenPlane(camera,viewport);
         auto& tm=engine_->getTransformManager();
         const double length=std::min(34.,std::min(viewport.width,viewport.height)/5.);
@@ -524,6 +615,117 @@ private:
         const double scale=p.unitsPerPixel*std::min(32.,length);
         const visualization::Affine a{p.right*scale,p.up*scale,p.forward*scale,p.center};
         tm.setTransform(tm.getInstance(hudEntities_[3]),transform({0,0,0,a,false,false,false},0,origin_));
+    }
+    // Background and compass share the same world-independent angular
+    // presentation, one unlit, fog-filtered material package, and ordinary
+    // depth testing. Opaque authored geometry occludes both; transparent
+    // scene geometry is drawn afterwards. No additional optical surfaces.
+    static constexpr uint32_t compassCapacity=32766;
+    void buildBackgroundDraw(MeshBuffers& m,utils::Entity& e,MaterialInstance*& mat,
+                             uint32_t capacity,uint8_t priority,bool sky)
+    {
+        ensureHudMaterial();
+        m.indexUpload.resize(capacity);
+        for (uint32_t j=0;j<capacity;++j) m.indexUpload[j]=j;
+        m.vertices=VertexBuffer::Builder().vertexCount(capacity).bufferCount(1)
+            .attribute(VertexAttribute::POSITION,0,VertexBuffer::AttributeType::FLOAT3,0,sizeof(Vertex)).build(*engine_);
+        m.indices=IndexBuffer::Builder().indexCount(capacity)
+            .bufferType(IndexBuffer::IndexType::UINT).build(*engine_);
+        if (!m.indices || !m.vertices) throw std::runtime_error("Cannot allocate angular background");
+        m.indices->setBuffer(*engine_,IndexBuffer::BufferDescriptor(
+            m.indexUpload.data(),m.indexUpload.size()*sizeof(uint32_t)));
+        mat=hudMaterial_->createInstance();
+        if (!mat) throw std::runtime_error("Cannot allocate angular background material");
+        mat->setDepthCulling(true);
+        mat->setParameter("skyMode",sky ? 1.f : 0.f);
+        e=entity();
+        engine_->getTransformManager().create(e,{},mat4f{});
+        const auto result=RenderableManager::Builder(1).boundingBox(Box{{0,0,0},{1,1,1}})
+            .geometry(0,RenderableManager::PrimitiveType::TRIANGLES,m.vertices,m.indices,0,sky ? 6 : 3)
+            .material(0,mat).castShadows(false).receiveShadows(false).culling(false)
+            .priority(priority).build(*engine_,e);
+        if (result!=RenderableManager::Builder::Success)
+            throw std::runtime_error("Cannot build angular background");
+    }
+    void buildBackground()
+    {
+        if (backgroundMat_) return;
+        buildBackgroundDraw(backgroundMesh_,backgroundEntity_,backgroundMat_,6,0,true);
+        // Slight overscan avoids edge gaps after camera-relative float conversion.
+        for (auto v:std::array<visualization::Vec3,6>{{
+            {-1.01,-1.01,0},{1.01,-1.01,0},{1.01,1.01,0},
+            {-1.01,-1.01,0},{1.01,1.01,0},{-1.01,1.01,0}}})
+            backgroundMesh_.upload.push_back({float(v.x),float(v.y),0,0,0,0,1});
+        backgroundMesh_.vertices->setBufferAt(*engine_,0,VertexBuffer::BufferDescriptor(
+            backgroundMesh_.upload.data(),backgroundMesh_.upload.size()*sizeof(Vertex)));
+        const auto sky=visualization::sky::daylightForSun(illumination_.rayDirection);
+        const auto sun=visualization::fromYUp(sky.sun);
+        backgroundMat_->setParameter("sunDirection",float3{float(sun.x),float(sun.y),float(sun.z)});
+        backgroundMat_->setParameter("daylight",float4{float(sky.day),float(sky.twilight),float(sky.warm),
+                                                       illumination_.direct>0 ? 1.f : 0.f});
+        buildBackgroundDraw(compassMesh_,compassEntity_,compassMat_,compassCapacity,1,false);
+        // Single solid stroke instead of a thin light line on a dark outline.
+        // Navy ink by day (#13263B), ice-blue ink at night (#DAE9F7).
+        const float3 ink=sky.day>=0.45 ? float3{19.f/255.f,38.f/255.f,59.f/255.f}
+                                      : float3{218.f/255.f,233.f/255.f,247.f/255.f};
+        compassMat_->setParameter("tint",float4{ink.x,ink.y,ink.z,1.f});
+    }
+    void showBackground(bool show)
+    {
+        if (show==backgroundVisible_) return;
+        if (show) scene_->addEntity(backgroundEntity_);
+        else scene_->remove(backgroundEntity_);
+        backgroundVisible_=show;
+    }
+    void showCompass(bool show)
+    {
+        if (show==compassVisible_) return;
+        if (show) scene_->addEntity(compassEntity_);
+        else scene_->remove(compassEntity_);
+        compassVisible_=show;
+    }
+    static void releaseCompassUpload(void*,std::size_t,void* user)
+    {
+        delete static_cast<std::vector<Vertex>*>(user);
+    }
+    void updateGeographicDirections(const visualization::CameraState& camera,visualization::Viewport viewport)
+    {
+        using namespace visualization;
+        if (field_) return;
+        if (!skyVisible_) { showCompass(false); showBackground(false); return; }
+        buildBackground();
+        const geography::AngularView angular(camera,viewport);
+        if (!compassView_ || !compassView_->same(angular)) {
+            const auto f=angular.forward,r=angular.horizontalRaySpan(),u=angular.verticalRaySpan();
+            backgroundMat_->setParameter("angularForward",float3{float(f.x),float(f.y),float(f.z)});
+            backgroundMat_->setParameter("angularRight",float3{float(r.x),float(r.y),float(r.z)});
+            backgroundMat_->setParameter("angularUp",float3{float(u.x),float(u.y),float(u.z)});
+            const auto points=geography::triangles(geography::strokes(angular),0);
+            compassHasGeometry_=!points.empty();
+            if (compassHasGeometry_) {
+                if (points.size()>compassCapacity)
+                    throw std::runtime_error("Geographic indicator capacity exceeded");
+                auto upload=std::make_unique<std::vector<Vertex>>();
+                upload->reserve(points.size());
+                for (auto p:points) upload->push_back({float(p.x),float(p.y),0,0,0,0,1});
+                auto* data=upload.release();
+                compassMesh_.vertices->setBufferAt(*engine_,0,VertexBuffer::BufferDescriptor(
+                    data->data(),data->size()*sizeof(Vertex),releaseCompassUpload,data));
+                auto& rm=engine_->getRenderableManager();
+                rm.setGeometryAt(rm.getInstance(compassEntity_),0,
+                    RenderableManager::PrimitiveType::TRIANGLES,compassMesh_.vertices,compassMesh_.indices,0,points.size());
+            }
+            compassView_=angular;
+        }
+        const auto p=geography::backgroundPlane(camera,viewport,angular);
+        const Affine a{p.right*p.unitsPerPixel,p.up*p.unitsPerPixel,p.forward*p.unitsPerPixel,p.center};
+        const Affine full{a.x*angular.halfWidth,a.y*angular.halfHeight,a.z,a.origin};
+        auto& tm=engine_->getTransformManager();
+        tm.setTransform(tm.getInstance(backgroundEntity_),transform({0,0,0,full,false,false,false},0,origin_));
+        if (compassHasGeometry_)
+            tm.setTransform(tm.getInstance(compassEntity_),transform({0,0,0,a,false,false,false},0,origin_));
+        showBackground(true);
+        showCompass(compassHasGeometry_);
     }
     void addGrid()
     {
@@ -557,8 +759,12 @@ private:
             auto* mat=gridMaterial_->createInstance();
             if (!mat) throw std::runtime_error("Cannot allocate World grid material");
             realMaterials_.push_back(mat);
-            const float alpha[]={0.05f,0.2f,0.3f};
-            mat->setParameter("tint",float4{0,0,0,alpha[k]});
+            // Ice-blue drafting lines: restrained minor grid, stronger
+            // major grid and axes. The transparent grid material expects
+            // premultiplied RGB.
+            const float alpha[]={0.14f,0.30f,0.50f};
+            const float a=alpha[k];
+            mat->setParameter("tint",float4{154.f/255.f*a,184.f/255.f*a,208.f/255.f*a,a});
             auto e=entity();
             visualization::Affine pose; pose.origin=terrain_->origin;
             const visualization::Instance placement{0,0,0,pose,false,false,false};
@@ -664,29 +870,48 @@ public:
         // Selection changes never change the appearance or shadow flags.
         if (next==realSelection_) return;
         if (!next.empty()) buildSelectionOutline();
+        const auto needed=next.size()/capacity_+(next.size()%capacity_!=0);
+        if (needed>selectionBoxes_.size()) requireEntities(needed-selectionBoxes_.size());
+        auto& rm=engine_->getRenderableManager();
         auto& tm=engine_->getTransformManager();
-        for (std::size_t k=0;k<next.size();++k) {
-            if (k==selectionBoxes_.size()) {
+        for (std::size_t b=0;b<needed;++b) {
+            const auto start=b*capacity_;
+            const auto count=std::min(capacity_,next.size()-start);
+            std::vector<mat4f> matrices;
+            matrices.reserve(capacity_);
+            visualization::Bounds bounds;
+            for (std::size_t k=start;k<start+count;++k) {
+                const auto& i=instances[next[k]];
+                const auto pose=visualization::selectionBoxPose(realMeshes_[i.mesh].localBounds,i.transform);
+                matrices.push_back(transform({0,0,0,pose,false,false,false},0,origin_));
+                for (auto c:visualization::selectionCorners) bounds.add(visualization::toYUp(pose.point(c)-origin_));
+            }
+            if (b==selectionBoxes_.size()) {
                 const auto e=entity();
-                selectionBoxes_.push_back(e);
+                // Allocate a fixed-capacity table; draw only occupied slots.
+                matrices.resize(capacity_,mat4f{});
+                auto* buffer=createInstanceBuffer(matrices);
+                selectionBoxes_.push_back({e,buffer});
                 tm.create(e,{},mat4f{});
                 const auto result=RenderableManager::Builder(1)
-                    .boundingBox(Box{{0,0,0},{1,1,1}})
+                    .boundingBox(worldBox(bounds))
                     .geometry(0,RenderableManager::PrimitiveType::LINES,
                               outlineMesh_.vertices,outlineMesh_.indices)
                     .material(0,outlineMat_).castShadows(false).receiveShadows(false)
-                    .build(*engine_,e);
+                    .instances(count,buffer).build(*engine_,e);
                 if (result!=RenderableManager::Builder::Success)
-                    throw std::runtime_error("Cannot build selection outline");
+                    throw std::runtime_error("Cannot build selection outline batch");
+                scene_->addEntity(e);
+            } else {
+                auto& box=selectionBoxes_[b];
+                box.transforms->setLocalTransforms(matrices.data(),count);
+                const auto handle=rm.getInstance(box.entity);
+                rm.setAxisAlignedBoundingBox(handle,worldBox(bounds));
+                rm.setInstanceCount(handle,count);
             }
-            const auto& i=instances[next[k]];
-            const auto pose=visualization::selectionBoxPose(realMeshes_[i.mesh].localBounds,i.transform);
-            const auto e=selectionBoxes_[k];
-            tm.setTransform(tm.getInstance(e),transform({0,0,0,pose,false,false,false},0,origin_));
-            if (k>=realSelection_.size()) scene_->addEntity(e);
         }
-        for (std::size_t k=next.size();k<realSelection_.size();++k)
-            scene_->remove(selectionBoxes_[k]);
+        for (std::size_t b=needed;b<selectionBoxes_.size();++b)
+            rm.setInstanceCount(rm.getInstance(selectionBoxes_[b].entity),0);
         realSelection_=std::move(next);
     }
 
@@ -697,7 +922,8 @@ private:
         outlineMaterial_=loadMaterial("grid.filamat");
         outlineMat_=outlineMaterial_->createInstance();
         if (!outlineMat_) throw std::runtime_error("Cannot allocate selection outline material");
-        outlineMat_->setParameter("tint",float4{1,0.7f,0.02f,1});
+        // Solar-gold presentation accent (#FFCD55), not a material change.
+        outlineMat_->setParameter("tint",float4{1.f,205.f/255.f,85.f/255.f,1.f});
         auto& m=outlineMesh_;
         for (auto p:visualization::selectionCorners)
             m.upload.push_back({float(p.x),float(p.y),float(p.z),0,0,0,1});
@@ -802,7 +1028,7 @@ private:
             draw.buffer->setBuffer(*engine_,IndexBuffer::BufferDescriptor(draw.indices.data(),draw.indices.size()*sizeof(uint32_t)));
             // Separate from the scientific scene entity table: never pickable,
             // no shadow casting or reception; opaque plant geometry occludes it.
-            draw.entity=utils::EntityManager::get().create(); draw.allocated=true;
+            draw.entity=allocateEntity(); draw.allocated=true;
             engine_->getTransformManager().create(draw.entity,{},mat4f{});
             const auto result=RenderableManager::Builder(1).boundingBox(box)
                 .geometry(0,type,overlayVertices_,draw.buffer).material(0,material)
@@ -825,16 +1051,15 @@ public:
         if (mode==drawMode_) return;
         if (mode!=DrawMode::Material) buildWireMeshes();
         const auto& instances=snapshot_->instances();
-        for (std::size_t k=0;k<instances.size();++k) {
-            const auto& i=instances[k];
-            if (!i.selectable || snapshot_->appearances()[i.appearance].rgba[3]==0) continue;
+        for (const auto& draw:nativeBatches_) {
+            if (!instances[draw.plan.members.front()].selectable) continue;
             if ((mode==DrawMode::Mesh)!=(drawMode_==DrawMode::Mesh)) {
-                if (mode==DrawMode::Mesh) scene_->remove(realEntities_[k]);
-                else scene_->addEntity(realEntities_[k]);
+                if (mode==DrawMode::Mesh) scene_->remove(draw.solid);
+                else scene_->addEntity(draw.solid);
             }
-            if ((mode==DrawMode::Material)!=(drawMode_==DrawMode::Material) && !wireEntities_[k].isNull()) {
-                if (mode==DrawMode::Material) scene_->remove(wireEntities_[k]);
-                else scene_->addEntity(wireEntities_[k]);
+            if ((mode==DrawMode::Material)!=(drawMode_==DrawMode::Material) && !draw.wire.isNull()) {
+                if (mode==DrawMode::Material) scene_->remove(draw.wire);
+                else scene_->addEntity(draw.wire);
             }
         }
         // Depth bias for filled faces in the combined mode, analogous to
@@ -844,6 +1069,32 @@ public:
             realMaterials_[k]->setPolygonOffset(bias,bias);
         drawMode_=mode;
     }
+    void setAtmosphere(bool sky,bool haze) override
+    {
+        if (field_) throw std::logic_error("Atmosphere is only for native scenes");
+        skyVisible_=sky;
+        hazeVisible_=haze;
+        applyAtmosphere();
+    }
+private:
+    void applyAtmosphere()
+    {
+        View::FogOptions fog;
+        fog.enabled=hazeVisible_;
+        // Homogeneous, very light, display-only extinction. No optical
+        // transmission parameters, no fog on the already generated sky.
+        fog.distance=0.f;
+        fog.cutOffDistance=1e8f;
+        fog.heightFalloff=0.f;
+        fog.height=0.f;
+        fog.density=visualization::sky::visualExtinctionPerMetre;
+        fog.maximumOpacity=visualization::sky::visualMaximumHaze;
+        fog.color={0.72f,0.82f,1.f};
+        fog.fogColorFromIbl=skyTexture_!=nullptr;
+        fog.inScatteringSize=-1.f;
+        view_->setFogOptions(fog);
+    }
+public:
     void setShadows(bool enabled) override { view_->setShadowingEnabled(enabled); }
     visualization::Capabilities capabilities() const override
     {
@@ -851,7 +1102,7 @@ public:
     }
     visualization::BackendReport report() const override
     {
-        return {builtInstances_,field_ ? instanceBuffers_.size() : realEntities_.size(),
+        return {builtInstances_,field_ ? instanceBuffers_.size() : nativeBatches_.size(),
                 builtInstances_*sizeof(mat4f),
                 view_->isShadowingEnabled(),antialiasingConfigured(),
                 view_->getMultiSampleAntiAliasingOptions().enabled
@@ -874,6 +1125,7 @@ public:
         }
         camera_->lookAt(toDouble(camera.eye-origin_),toDouble(camera.target-origin_),toDouble(camera.up));
         updateIndicators(camera,size);
+        updateGeographicDirections(camera,size);
         if (!renderer_->beginFrame(swap_)) return visualization::FrameResult::Deferred;
         renderer_->render(view_);
         renderer_->endFrame();
@@ -889,18 +1141,28 @@ public:
         if (field_ || !snapshot_ || !terrain_) throw std::logic_error("Native revision required");
         const auto shift=origin-origin_;
         if (dot(shift,shift)<=maxOriginShift*maxOriginShift &&
-            reusableScene(*snapshot_,next,*terrain_,terrain,illumination_,light)) {
+            reusableScene(*snapshot_,next,*terrain_,terrain,illumination_,light) &&
+            std::equal(snapshot_->instances().begin(),snapshot_->instances().end(),next.instances().begin(),
+                [](const auto& a,const auto& b){return positiveHandedness(a.transform)==positiveHandedness(b.transform);})) {
             // Clear revision-local highlights before switching slot identity;
             // the authoritative Qt selection is reapplied by the host.
             setSelections({});
             auto& tm=engine_->getTransformManager();
-            for (std::size_t k=0;k<next.instances().size();++k) {
-                const auto& i=next.instances()[k];
-                if (!samePlacement(i.transform,snapshot_->instances()[k].transform)) {
-                    const auto matrix=transform(i,0,origin_);
-                    tm.setTransform(tm.getInstance(realEntities_[k]),matrix);
-                    if (k<wireEntities_.size() && !wireEntities_[k].isNull())
-                        tm.setTransform(tm.getInstance(wireEntities_[k]),matrix);
+            auto& rm=engine_->getRenderableManager();
+            for (auto& draw:nativeBatches_) {
+                const bool changed=std::any_of(draw.plan.members.begin(),draw.plan.members.end(),
+                    [&](auto k){return !samePlacement(next.instances()[k].transform,snapshot_->instances()[k].transform);});
+                if (!changed) continue;
+                if (draw.transforms) {
+                    std::vector<mat4f> matrices;
+                    draw.box=batchTransforms(next,draw.plan,matrices);
+                    draw.transforms->setLocalTransforms(matrices.data(),matrices.size());
+                    rm.setAxisAlignedBoundingBox(rm.getInstance(draw.solid),draw.box);
+                    if (!draw.wire.isNull()) rm.setAxisAlignedBoundingBox(rm.getInstance(draw.wire),draw.box);
+                } else {
+                    const auto matrix=transform(next.instances()[draw.plan.members.front()],0,origin_);
+                    tm.setTransform(tm.getInstance(draw.solid),matrix);
+                    if (!draw.wire.isNull()) tm.setTransform(tm.getInstance(draw.wire),matrix);
                 }
             }
             for (std::size_t k=0;k<next.appearances().size();++k) {
@@ -959,6 +1221,12 @@ private:
             if (m.indices) engine_->destroy(m.indices);
             if (m.vertices) engine_->destroy(m.vertices);
         }
+        for (const auto* m:{&backgroundMesh_,&compassMesh_}) {
+            if (m->indices) engine_->destroy(m->indices);
+            if (m->vertices) engine_->destroy(m->vertices);
+        }
+        if (backgroundMat_) engine_->destroy(backgroundMat_);
+        if (compassMat_) engine_->destroy(compassMat_);
         for (auto* m:hudMaterials_) if (m) engine_->destroy(m);
         if (hudMaterial_) engine_->destroy(hudMaterial_);
         if (wireMat_) engine_->destroy(wireMat_);
@@ -973,19 +1241,21 @@ private:
         if (mirrorMaterial_) engine_->destroy(mirrorMaterial_);
         if (material_) engine_->destroy(material_);
         if (ambient_) engine_->destroy(ambient_);
-        if (skybox_) engine_->destroy(skybox_);
         if (skyTexture_) engine_->destroy(skyTexture_);
         // All CPU upload memory can now be released after the initial fence.
         overlayData_={}; overlayRayMat_=overlayPhotonMat_=nullptr; overlayMaterial_=nullptr;
-        entities_.clear(); instanceBuffers_.clear(); realEntities_.clear(); realSelection_.clear();
-        realMeshes_.clear(); realMaterials_.clear(); wireEntities_.clear();
+        entities_.clear(); instanceBuffers_.clear(); nativeBatches_.clear(); realSelection_.clear();
+        realMeshes_.clear(); realMaterials_.clear();
         gridMeshes_={}; hudMeshes_={}; hudEntities_={}; hudMaterials_={};
+        backgroundMesh_={}; compassMesh_={}; backgroundEntity_={}; compassEntity_={};
+        backgroundMat_=compassMat_=nullptr;
+        compassView_.reset(); backgroundVisible_=compassVisible_=compassHasGeometry_=false;
         indices_=nullptr; vertices_=nullptr;
         selectionMat_=groundMat_=mirrorsMat_=nullptr;
         hudMaterial_=wireMaterial_=gridMaterial_=transparent_=mirrorMaterial_=material_=nullptr;
         wireMat_=nullptr;
         selectionBoxes_.clear(); outlineMesh_={}; outlineMat_=nullptr; outlineMaterial_=nullptr;
-        ambient_=nullptr; skybox_=nullptr; skyTexture_=nullptr; skyCube_={};
+        ambient_=nullptr; skyTexture_=nullptr;
         drawMode_=visualization::DrawMode::Material;
         aimVisible_=false; selectionVisible_=false; hasMirrors_=false;
         builtInstances_=0; capacity_=0;
@@ -1005,6 +1275,7 @@ public:
         if (swap_) engine_->destroy(swap_);
         Engine::destroy(&engine_);
         engine_ = nullptr;
+        skyCube_={}; skyDirection_.reset();
     }
 
 private:
@@ -1022,21 +1293,26 @@ private:
     bool reflectiveMirrors_=false,hasMirrors_=false;
     Material* mirrorMaterial_=nullptr;
     visualization::sky::Cube skyCube_;
+    std::optional<visualization::Vec3> skyDirection_;
+    bool skyVisible_=true,hazeVisible_=true;
     Texture* skyTexture_=nullptr;
-    Skybox* skybox_=nullptr;
     std::array<MeshBuffers,3> gridMeshes_{};
     Material* gridMaterial_=nullptr;
     std::vector<MeshBuffers> realMeshes_;
     std::vector<MaterialInstance*> realMaterials_;
-    std::vector<utils::Entity> realEntities_;
+    std::vector<NativeDrawBatch> nativeBatches_;
     std::vector<std::size_t> realSelection_;
-    std::vector<utils::Entity> wireEntities_;
     Material* wireMaterial_=nullptr;
     MaterialInstance* wireMat_=nullptr;
     Material* outlineMaterial_=nullptr;
     MaterialInstance* outlineMat_=nullptr;
     MeshBuffers outlineMesh_;
-    std::vector<utils::Entity> selectionBoxes_;
+    std::vector<SelectionBatch> selectionBoxes_;
+    MeshBuffers backgroundMesh_,compassMesh_;
+    utils::Entity backgroundEntity_{},compassEntity_{};
+    MaterialInstance *backgroundMat_=nullptr,*compassMat_=nullptr;
+    std::optional<visualization::geography::AngularView> compassView_;
+    bool backgroundVisible_=false,compassVisible_=false,compassHasGeometry_=false;
     Material* hudMaterial_=nullptr;
     std::array<MeshBuffers,4> hudMeshes_{};
     std::array<utils::Entity,4> hudEntities_{};

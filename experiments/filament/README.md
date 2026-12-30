@@ -417,7 +417,7 @@ libraries, and uses the SDK-matched opaque and transparent material packages
 built beside it. The v3 snapshot provides the saved Sun direction, authored flat World
 terrain and display finish; old v1/v2 JSON files must be re-exported. The lighting intensity and
 legacy color mapping are approximate display settings, not physical quantities. Native scene animation, full appearance fidelity,
-large-scene instancing and performance comparisons remain future work.
+large-scene performance comparisons remain pending; M3.7.1 below implements explicit native instancing.
 The existing synthetic benchmark commands and report schema are retained.
 
 
@@ -623,3 +623,124 @@ selections in material, mesh and combined modes. Check opaque mirrors,
 transparent objects and the actual field with Vulkan and OpenGL before
 measuring performance. No exact Coin colorimetry or scientific shadow-map
 equivalence is asserted.
+
+
+### M3.7.1 — native large-field batching and preparation
+
+Native extraction interns display meshes and appearances with exact value
+comparison (including normals, triangle order, color, finish and legacy
+material channels); hashing is only a lookup accelerator. Occurrence IDs,
+row mappings, transforms and all scientific objects remain independent.
+Re-export old JSON snapshots to benefit from the shared resource indices.
+
+Opaque positive-handed surfaces with identical display resources and
+selection/shadow flags are explicitly instanced within 128 m spatial
+cells, respecting the device-reported maximum table size. Transparent
+surfaces retain per-occurrence blending order; mirrored-coordinate
+transforms remain singleton to preserve winding policy. Invisible surfaces
+stay in the snapshot but are not submitted. Solid/wire batches share the
+same transforms; local mesh bounds are conservatively transformed to
+rebased Y-up bounds. Selection uses independently pooled outline tables.
+Compatible placement changes update the relevant tables and bounds; a
+handedness or structural change rebuilds scene resources. A capacity
+guard prevents predictable entity exhaustion rather than omitting geometry.
+Explicit batching is independent of the optional SDK automatic-instancing
+switch. The normal scene log reports occurrence, visible, draw-batch and
+resource counts.
+
+For the embedded viewport, capture and path mapping remain on the GUI
+thread; one worker serializes, validates and prepares immutable host-side
+snapshot values and bounds. It never uses live Coin objects, GUI objects,
+or Filament handles. Edits and viewport changes invalidate outstanding
+results. Final bridge-side parse and GPU upload remain synchronous; actual
+70,004-heliostat responsiveness must be measured locally. The previous
+synthetic benchmark does not establish that the real model loads or
+that the initial import is nonblocking.
+
+Rebuild the configured bridge runtime and native application together;
+the ABI and material package formats are unchanged. Run the existing
+scene revision and native extraction tests, then open the actual Christmas
+model in the embedded viewport, check orbit/zoom, mirror colors, shadows,
+selection and combined wire/material mode. Switch back to Coin if an
+unsupported scene reports a capacity error. Native GPU validation, full
+scientific regression and cross-platform acceptance remain required before
+changing the default renderer.
+
+
+### M3.7.2 — Sun-aligned reflections and atmospheric visualization
+
+The native viewer uses the saved Sun's **opposite propagation vector** in
+Filament Y-up coordinates to generate a deterministic clear-sky reflection
+environment, including zenith/horizon variation, warm forward scattering
+and a smooth twilight transition. The 128x128 cubemap supplies specular
+reflections with five GGX mip levels; CPU texels are reused across structural
+edits at unchanged Sun direction. The SUN light remains the sole direct
+light and shadow source. No solar disk is baked into the reflection cube.
+The visible background is now rendered separately (M3.7.3 below).
+
+The embedded View menu has separate **Daylight sky** (background visibility)
+and **Atmospheric haze** (aerial perspective) controls, both initially enabled.
+Hiding the sky does not remove its reflections, and disabling haze leaves
+the underlying scene and its lighting unchanged. Haze uses the SDK's
+distance-dependent global fog, a constant extinction factor of 0.000035
+per metre (about 3.4% extinction over 1 km before in-scattering), a 40%
+opacity cap and a cutoff. It is an illustrative, uncalibrated visual
+scattering approximation, not the physical absorption or transmission
+model in World > Air. Neither control alters saved projects, material
+optics, ray tracing, DNI or computed power. The controls are disabled when
+using Coin3D; current choices survive viewport switching, not application
+restart.
+
+The bridge ABI is **v5** (entry point `tpp_filament_bridge_v5`); the snapshot
+JSON v4 is unchanged.
+
+### M3.7.3 — geographic direction indicators and angular sky
+
+The visible sky has a bounded, Sun-dependent cool display palette:
+atmospheric blue zenith (#457DB8), glacier blue horizon (#B7D4EB),
+steel blue below the horizon (#536C88) grading into midnight blue
+(#192B42), and a smooth twilight/night transition. These are nominal RGB
+targets, not calibrated radiance or guaranteed monitor colours. Dark navy
+compass ink by day and ice-blue ink at night complement the palette;
+native selection outlines use solar gold (#FFCD55). This styling does
+not override authored terrain, heliostat or receiver colours, nor the
+reflection IBL. The built-in World > Terrain display fill is styled
+separately in matte slate blue, and its minor, major and axis lines use
+ice-blue tints with increasing opacity. The fill retains ordinary lighting
+and shadow reception; grid geometry, spacing, visibility and scientific
+scene data are unchanged. The angular solar disk is drawn at the saved
+Sun direction and approximately 0.265-degree radius when direct light is
+present. Unlike the IBL, the display background uses the explicit
+canonical +Z-up angular rays shared with the horizon compass, including in
+orthographic plant views. The clear boundary is zero elevation; it need
+not coincide with the edge of a finite terrain model. The display sky is
+not an optical surface, emission model or calibrated spectral sky.
+
+North +Y (0 degrees), east +X (90), south -Y (180), west -X (270).
+Compass ticks are anchored to exact zero-elevation azimuths. Tick lengths
+and solid single-colour vector labels are specified in pixels, avoiding
+oversized graduations with a narrow lens and font/platform dependencies.
+The secondary ring is offset by three pixels, and cardinal/intercardinal
+labels are prioritized when space is limited. The background and compass
+reuse the updated `hud.filamat` (fog variant filtered) in two depth-tested,
+non-depth-writing draws. They cannot cast or receive shadows, affect
+picking, or contribute to scene extent. Opaque geometry occludes them;
+transparent scene draws follow them. Haze still affects terrain and
+mirrors, not these two angular draws. Daylight sky toggles them together.
+
+Rebuild and stage the bridge and new `hud.filamat` together (same five
+package filenames, ABI v5 unchanged). The existing viewport contract checks
+the geographic directions, shared sky-ray map, roll, narrow lenses,
+constant tick lengths, clipping and orthographic parity. Native GPU
+validation must compare the horizon, indicator contrast, haze toggle,
+reflection/shadow stability and both projection modes. No changes were
+made to the reflection IBL algorithm or the scientific kernel.
+
+### M3.7.4 — startup renderer policy
+
+The embedded application now automatically attempts Filament where the native
+runtime and supported platform are available, unless a saved renderer choice
+or session override selects Coin3D. See [renderer startup and recovery](../renderer/README.md#m374--default-viewport-candidate).
+The existing embedded camera contract test covers the independent preference
+policy; no new test executable or bridge ABI change is required. Native Windows,
+Linux and macOS acceptance remains distinct from compilation and contract tests.

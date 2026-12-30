@@ -1,8 +1,8 @@
 # Current Tonatiuh++ architecture
 
-## Optional relocatable Filament viewport (M3.6 candidate)
+## Optional relocatable Filament viewport (M3.7 candidate)
 
-The native GUI may stage the separate C ABI v4 bridge and its five precompiled
+The native GUI may stage the separate C ABI v5 bridge and its five precompiled
 materials beside the executable in a private `filament/` directory. They
 are located relative to the application, not the current directory or a
 developer's SDK. The scientific CLI, model, physical propagation and photon
@@ -12,7 +12,7 @@ release baseline is Ubuntu 26.04 LTS; older Linux distribution compatibility
 is not guaranteed. The candidate release workflow builds and stages the
 standalone ABI module, matching materials and redistribution notices on all
 three desktop targets; the installed CLI and scientific kernel remain
-independent of Filament. See the
+independent of Filament. Sky and atmospheric haze are independent visual-only controls through ABI v5; the scientific World Air transmission model and saved project schema remain unchanged. See the
 [renderer deployment instructions](../experiments/renderer/README.md).
 
 

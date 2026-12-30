@@ -1,6 +1,7 @@
 #include "../renderer/BridgeCamera.h"
 #include "../renderer/embedded/Navigation.h"
 #include "../renderer/ViewportPresentation.h"
+#include "../renderer/GeographicDirections.h"
 #include <iostream>
 using namespace visualization;
 using namespace embedded_filament;
@@ -8,6 +9,77 @@ void check(bool b,const char* why) { if (!b) throw std::runtime_error(why); }
 bool near(Vec3 a,Vec3 b) { const auto d=a-b; return dot(d,d)<1e-10; }
 int main() {
     try {
+        // The compass follows world azimuth, not camera translation or plant scale.
+        using namespace geography;
+        check(near(horizonPoint(0,1,0),{0,1,0}) &&
+              near(horizonPoint(90,1,0),{1,0,0}) &&
+              near(horizonPoint(180,1,0),{0,-1,0}) &&
+              near(horizonPoint(270,1,0),{-1,0,0}),"canonical geographic axes");
+        check(label(0)=="N" && label(45)=="NE" && label(90)=="E" &&
+              label(135)=="SE" && label(180)=="S" && label(225)=="SW" &&
+              label(270)=="W" && label(315)=="NW" && label(355)=="355","geographic labels");
+        check(tickHeight(0)>tickHeight(15) && tickHeight(15)>tickHeight(5) &&
+              tickHeight(5)>tickHeight(1),"tick hierarchy");
+        for (auto size:{Viewport{1103,750},Viewport{400,900}}) {
+            for (double az:{0.,90.,180.,270.}) {
+                CameraState c;
+                c.eye={20,-50,20}; c.target=c.eye+horizonPoint(az,1,0);
+                c.verticalFovDegrees=70;
+                AngularView angular(c,size);
+                check(near(*angular.project(horizonPoint(az,180,0)),{}),"heading centered");
+                auto right=angular.project(horizonPoint(az+10,180,0));
+                check(right && right->x>0,"azimuth increases toward right");
+                check(!angular.project(horizonPoint(az+180,180,0)),"rear horizon clipped");
+                auto lines=strokes(angular);
+                auto vertices=triangles(lines,0);
+                check(!vertices.empty() && vertices.size()%6==0 && vertices.size()<=32766,"bounded compass triangles");
+                for (auto point:vertices)
+                    check(std::isfinite(point.x) && std::isfinite(point.y) &&
+                          std::abs(point.x)<=size.width/2.+25 && std::abs(point.y)<=size.height/2.+25,
+                          "clipped finite compass geometry");
+                auto translated=c; translated.eye=translated.eye+Vec3{1e5,2e5,3e5};
+                translated.target=translated.target+Vec3{1e5,2e5,3e5};
+                translated.projection=Projection::Orthographic;
+                check(angular.same(AngularView(translated,size)),"angular sky invariant to position/projection");
+                const auto p=backgroundPlane(c,size,angular);
+                const auto depth=dot(p.center-c.eye,angular.forward);
+                check(depth>c.nearPlane && depth<c.farPlane,"background lies inside clipping interval");
+                check(std::abs(p.unitsPerPixel*size.height-2*depth*angular.tangent)<1e-8,"perspective background scale");
+                const auto op=backgroundPlane(translated,size,AngularView(translated,size));
+                check(std::abs(op.unitsPerPixel*size.height-translated.orthographicHeight)<1e-8,"orthographic background scale");
+            }
+        }
+        // The inverse sky-ray mapping matches the projected horizon with
+        // narrow lenses, downward pitch and roll, independent of plant projection.
+        for (double fov:{10.,30.,70.}) {
+            const Viewport size{1600,910};
+            CameraState c;
+            c.eye={500,600,700}; c.target=c.eye+Vec3{0,1,-0.05};
+            c.up=normalized({0.18,0,1}); c.verticalFovDegrees=fov;
+            const AngularView angular(c,size);
+            const auto center=angular.project(horizonPoint(0,1,0));
+            check(center.has_value(),"north in view");
+            check(std::abs(angular.ray(center->x,center->y).z)<1e-12 &&
+                  near(angular.ray(center->x,center->y),{0,1,0}),"shared displayed horizon");
+            const auto lines=strokes(angular);
+            bool cardinal=false,ring=false;
+            for (const auto& line:lines) {
+                if (line.width==1.4 && std::abs(angular.ray(line.a.x,line.a.y).z)<1e-10 &&
+                    std::abs(angular.ray(line.b.x,line.b.y).z)<1e-10) ring=true;
+                if (line.width==2.4 && near(line.a,*center)) {
+                    const auto delta=line.b-line.a;
+                    check(std::abs(std::sqrt(dot(delta,delta))-22)<1e-10,"constant cardinal tick height");
+                    check(angular.ray(line.b.x,line.b.y).z>0,"tick extends skyward");
+                    cardinal=true;
+                }
+            }
+            check(cardinal && ring,"north cardinal tick and exact horizon emitted");
+            c.projection=Projection::Orthographic; c.orthographicHeight=12345;
+            const AngularView ortho(c,size);
+            check(angular.same(ortho) && near(ortho.ray(center->x,center->y),{0,1,0}),"orthographic sky/horizon parity");
+        }
+        CameraState zenith; zenith.eye={0,0,0}; zenith.target={0,0,1}; zenith.up={0,1,0};
+        check(strokes(AngularView(zenith,{1103,750})).empty(),"horizon hidden at zenith");
         check(drawModeFromBridge(TPP_DRAW_BOTH)==DrawMode::Both,"style ABI");
         bool rejected=false;
         try { drawModeFromBridge(999); } catch (const std::invalid_argument&) { rejected=true; }

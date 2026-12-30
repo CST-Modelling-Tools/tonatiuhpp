@@ -119,8 +119,10 @@ inline DisplayMaterial displayMaterial(const Appearance& a,bool mirrors=true)
 }
 inline Appearance terrainAppearance()
 {
-    // GridNode3D::makeGround MaterialGL/SoMaterial display constants.
-    return {{0.05f,0.05f,0.05f,1.f},LegacyDisplayMaterial{
-        {0.85f,0.85f,0.8f},{0.02f,0.02f,0.02f},{0,0,0},0.1f}};
+    // Filament-only World terrain fill: matte slate blue, with a matching
+    // visual ambient term for readability while keeping solar shadows visible.
+    // The built-in World terrain is not an authored optical surface.
+    return {{0.12f,0.18f,0.27f,1.f},LegacyDisplayMaterial{
+        {0.28f,0.42f,0.60f},{0.02f,0.02f,0.02f},{0,0,0},0.1f}};
 }
 }

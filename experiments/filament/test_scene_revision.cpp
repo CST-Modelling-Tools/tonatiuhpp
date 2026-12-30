@@ -1,4 +1,5 @@
 #include "../renderer/SceneRevision.h"
+#include "../renderer/NativeBatchPlan.h"
 #include "FieldScene.h"
 #include <iostream>
 
@@ -24,7 +25,79 @@ struct Fake final : RendererBackend {
     void flush() override {}
     void shutdown() noexcept override { ++stops; }
 };
+void validateNativeBatches() {
+    // Actual field scale, with independent resource equality, two display
+    // colors, nonselectable/transparent/invisible/mirrored occurrences.
+    auto mesh=field_scene::FieldScene::fixture().snapshot().meshes()[0];
+    std::vector<Mesh> meshes;
+    std::vector<Appearance> styles;
+    std::unordered_map<std::size_t,std::vector<std::size_t>> meshKeys,styleKeys;
+    const auto m=internDisplayResource(meshes,meshKeys,mesh,meshHash,sameMesh);
+    require(internDisplayResource(meshes,meshKeys,mesh,meshHash,sameMesh)==m,"identical mesh interning");
+    auto different=mesh; different.positions[0].x+=0.1;
+    require(internDisplayResource(meshes,meshKeys,different,meshHash,sameMesh)!=m,"distinct mesh stays distinct");
+    const auto collision=[](const Mesh&){return std::size_t(0);};
+    std::unordered_map<std::size_t,std::vector<std::size_t>> collisions;
+    std::vector<Mesh> collisionMeshes;
+    require(internDisplayResource(collisionMeshes,collisions,mesh,collision,sameMesh)!=
+            internDisplayResource(collisionMeshes,collisions,different,collision,sameMesh),"hash collisions must not merge");
+    Appearance blue{{0.4f,0.6f,1,1}},gold{{1,1,0,1}};
+    const auto blueId=internDisplayResource(styles,styleKeys,blue,appearanceHash,sameAppearance);
+    require(internDisplayResource(styles,styleKeys,blue,appearanceHash,sameAppearance)==blueId,"style interning");
+    const auto goldId=internDisplayResource(styles,styleKeys,gold,appearanceHash,sameAppearance);
+    require(goldId!=blueId,"Christmas outline color remains distinct");
+    auto transparent=blue; transparent.rgba[3]=0.5f;
+    auto invisible=blue; invisible.rgba[3]=0.f;
+    auto mirrored=blue; mirrored.finish=DisplayFinish::Mirror;
+    auto ambient=blue; ambient.legacy=LegacyDisplayMaterial{{.8f,0,0},{0,0,0},{0,0,0},.5f};
+    const auto glass=internDisplayResource(styles,styleKeys,transparent,appearanceHash,sameAppearance);
+    const auto hidden=internDisplayResource(styles,styleKeys,invisible,appearanceHash,sameAppearance);
+    require(internDisplayResource(styles,styleKeys,mirrored,appearanceHash,sameAppearance)!=blueId,"finish distinction");
+    require(internDisplayResource(styles,styleKeys,ambient,appearanceHash,sameAppearance)!=blueId,"ambient distinction");
+    std::vector<Instance> instances;
+    for (std::size_t k=0;k<70004;++k) {
+        Affine pose; pose.origin={double(k%265)*12,double(k/265)*12,3};
+        instances.push_back({100000+k,m,k%17==0 ? goldId : blueId,pose,true,true,true});
+    }
+    instances[0].appearance=glass; instances[1].appearance=glass;
+    instances[2].appearance=hidden;
+    instances[3].transform.x.x=-1; instances[4].selectable=false;
+    instances[5].castsShadows=false; instances[6].receivesShadows=false;
+    const SceneSnapshot snapshot(meshes,styles,instances);
+    const auto plan=nativeBatches(snapshot,64);
+    std::vector<int> seen(instances.size());
+    require(plan.size()<5000,"large field must not create one entity per occurrence");
+    Bounds local; for (auto v:mesh.positions) local.add(v);
+    const Vec3 origin{100,200,30};
+    for (const auto& batch:plan) {
+        require(!batch.members.empty() && batch.members.size()<=64,"bounded capacity");
+        const auto& first=instances[batch.members.front()];
+        Bounds bounds;
+        for (auto k:batch.members) {
+            require(k<instances.size(),"valid occurrence slot");
+            ++seen[k];
+            const auto& i=instances[k];
+            require(i.mesh==first.mesh && i.appearance==first.appearance &&
+                    i.selectable==first.selectable && i.castsShadows==first.castsShadows &&
+                    i.receivesShadows==first.receivesShadows,"compatible batch");
+            if (i.appearance==glass || !positiveHandedness(i.transform))
+                require(batch.members.size()==1,"blend order or winding requires singleton");
+            addTransformedBounds(bounds,local,i.transform,origin);
+        }
+        for (auto k:batch.members) for (auto v:mesh.positions) {
+            const auto p=toYUp(instances[k].transform.point(v)-origin);
+            require(p.x>=bounds.lo.x && p.x<=bounds.hi.x &&
+                    p.y>=bounds.lo.y && p.y<=bounds.hi.y &&
+                    p.z>=bounds.lo.z && p.z<=bounds.hi.z,"conservative rebased bound");
+        }
+    }
+    for (std::size_t k=0;k<seen.size();++k) require(seen[k]==(k==2 ? 0 : 1),"exact visible occurrence coverage");
+    const auto single=nativeBatches(snapshot,1);
+    require(single.size()==70003,"capacity one fallback");
+    std::cout<<"Native 70004 occurrence plan: "<<plan.size()<<" draw batches (capacity 64)\n";
+}
 void run() {
+    validateNativeBatches();
     const auto fixture=field_scene::FieldScene::fixture();
     const auto& base=fixture.snapshot();
     auto meshes=base.meshes();

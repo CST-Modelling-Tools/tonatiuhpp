@@ -162,8 +162,16 @@ QJsonValue cameraJson(const std::optional<SavedCamera>& value)
     camera.insert("orthographic_height_m",c.orthographicHeight);
     return camera;
 }
+WorldPresentation readWorldPresentation(TSceneKit& scene)
+{
+    return readWorld(scene);
+}
+QJsonObject snapshotJson(const Extraction& extraction,const WorldPresentation& world)
+{
+    return report(extraction,world).object();
+}
 QJsonObject snapshotJson(const Extraction& extraction,TSceneKit& scene)
 {
-    return report(extraction,readWorld(scene)).object();
+    return snapshotJson(extraction,readWorldPresentation(scene));
 }
 }

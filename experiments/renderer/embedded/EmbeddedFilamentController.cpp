@@ -1,4 +1,5 @@
 #include "EmbeddedFilamentController.h"
+#include "ViewportPreference.h"
 #include "../BridgeCamera.h"
 #include "../native/SceneExtraction.h"
 #include "../native/SnapshotExport.h"
@@ -13,6 +14,7 @@
 #include "tree/SceneTreeModel.h"
 #include "view/GraphicView.h"
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QFileInfo>
 #include <QCoreApplication>
@@ -29,11 +31,12 @@
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPlatformSurfaceEvent>
-#include <QSignalBlocker>
+#include <QSettings>
 #include <QStatusBar>
 #include <QWheelEvent>
 #include <QWindow>
 #include <QDebug>
+#include <chrono>
 
 namespace embedded_filament {
 using namespace visualization;
@@ -61,6 +64,19 @@ void checkMaterialFiles(const QDir& directory)
         if (!file.isFile() || !file.isReadable() || file.size()==0)
             throw std::runtime_error(("Missing Filament material: "+file.absoluteFilePath()).toStdString());
     }
+}
+bool nativePlatformSupported()
+{
+    const auto name=QGuiApplication::platformName().toLower();
+#if defined(Q_OS_WIN)
+    return name=="windows";
+#elif defined(Q_OS_MACOS)
+    return name=="cocoa";
+#elif defined(Q_OS_LINUX)
+    return name=="xcb";
+#else
+    return false;
+#endif
 }
 uint32_t requestedBackend()
 {
@@ -114,14 +130,35 @@ Controller::Controller(QMainWindow* owner,QFrame* view,SceneTreeModel* model,
 {
     setObjectName(QString::fromLatin1(controllerName));
     auto* menu=owner_->menuBar()->addMenu(tr("View"));
-    action_=menu->addAction(tr("Filament viewport (experimental)"));
+    auto* rendererMenu=menu->addMenu(tr("Renderer"));
+    auto* renderers=new QActionGroup(rendererMenu);
+    renderers->setExclusive(true);
+    action_=rendererMenu->addAction(tr("Filament"));
     action_->setCheckable(true);
+    coinAction_=rendererMenu->addAction(tr("Coin3D (compatibility)"));
+    coinAction_->setCheckable(true);
+    renderers->addAction(action_);
+    renderers->addAction(coinAction_);
+    coinAction_->setChecked(true);
+    coinAction_->setToolTip(tr("Use and remember the compatibility viewport"));
     auto* graphicView=static_cast<GraphicView*>(host_);
+    skyAction_=menu->addAction(tr("Daylight sky"));
+    skyAction_->setCheckable(true);
+    skyAction_->setChecked(true);
+    skyAction_->setEnabled(false);
+    skyAction_->setToolTip(tr("Show the Sun-aligned sky background (Filament only)"));
+    hazeAction_=menu->addAction(tr("Atmospheric haze"));
+    hazeAction_->setCheckable(true);
+    hazeAction_->setChecked(true);
+    hazeAction_->setEnabled(false);
+    hazeAction_->setToolTip(tr("Illustrative distance-dependent haze; does not change scientific air transmission"));
     menu->addSeparator();
     menu->addAction(graphicView->rayDisplayAction());
     menu->addAction(graphicView->photonDisplayAction());
     action_->setToolTip(tr("Switch the primary viewport between Coin3D and Filament"));
-    connect(action_,&QAction::toggled,this,&Controller::toggle);
+    connect(action_,&QAction::triggered,this,&Controller::preferFilament);
+    connect(coinAction_,&QAction::triggered,this,&Controller::preferCoin);
+    sessionOverride_=!qEnvironmentVariable("TONATIUHPP_VIEWPORT").trimmed().isEmpty();
     // Immediate notification merely invalidates the pick map. Expensive
     // capture is coalesced on the GUI timer after the edit has completed.
     layout_.setPriority(0); sun_.setPriority(0); terrain_.setPriority(0); overlaySensor_.setPriority(0);
@@ -135,17 +172,64 @@ Controller::Controller(QMainWindow* owner,QFrame* view,SceneTreeModel* model,
     timer_.setInterval(16);
     timer_.setTimerType(Qt::PreciseTimer);
     connect(&timer_,&QTimer::timeout,this,&Controller::tick);
+    // Defer all GPU work until the normal document/window is ready.
+    QTimer::singleShot(0,this,&Controller::startPreferred);
 }
 
 Controller::~Controller() { stop(); }
+void Controller::rememberPreference(const char* value)
+{
+    if (sessionOverride_) return;
+    QSettings settings(QSettings::defaultFormat(),QSettings::UserScope,"Tonatiuh","Cyprus");
+    settings.setValue("graphics/viewport",QString::fromLatin1(value));
+}
+void Controller::startPreferred()
+{
+    if (!startupPending_) return;
+    if (!owner_->isVisible() || (ready_ && !ready_())) {
+        QTimer::singleShot(100,this,&Controller::startPreferred);
+        return;
+    }
+    startupPending_=false;
+    QSettings settings(QSettings::defaultFormat(),QSettings::UserScope,"Tonatiuh","Cyprus");
+    const auto value=(sessionOverride_ ? qEnvironmentVariable("TONATIUHPP_VIEWPORT") :
+                      settings.value("graphics/viewport","auto").toString()).trimmed().toLower().toStdString();
+    const auto choice=viewportPreference(value);
+    if (!choice) {
+        stop(tr("Invalid viewport preference; using Coin3D (use auto, filament or coin)"));
+        return;
+    }
+    const QFileInfo file(bridgePath());
+    if (!attemptFilament(*choice,nativePlatformSupported(),file.isAbsolute() && file.isFile() && file.isReadable()))
+        return;
+    action_->setChecked(true);
+    toggle(true);
+}
+void Controller::preferFilament()
+{
+    startupPending_=false;
+    rememberFilament_=!sessionOverride_;
+    // A user can explicitly remember a renderer already displaying frames.
+    if (displayedCamera_) {
+        if (rememberFilament_) rememberPreference("filament");
+        rememberFilament_=false;
+        return;
+    }
+    toggle(true);
+}
+void Controller::preferCoin()
+{
+    startupPending_=false;
+    rememberFilament_=false;
+    rememberPreference("coin");
+    toggle(false);
+}
 void Controller::toggle(bool enabled)
 {
     if (!enabled) { stop(tr("Coin3D viewport restored")); return; }
     if (container_) return;
     try {
-#if defined(Q_OS_LINUX)
-        require(QGuiApplication::platformName()=="xcb","Filament requires the xcb native platform on Linux");
-#endif
+        require(nativePlatformSupported(),"Filament requires Windows, Cocoa or Linux xcb native graphics");
         const QFileInfo file(bridgePath());
         if (!file.isAbsolute() || !file.isFile() || !file.isReadable())
             throw std::runtime_error(("Filament bridge not found: "+file.filePath()).toStdString());
@@ -160,12 +244,12 @@ void Controller::toggle(bool enabled)
         } else {
             require(library_.fileName()==file.absoluteFilePath(),"Restart to change the loaded bridge library");
         }
-        const auto entry=reinterpret_cast<TppFilamentBridgeEntryV4>(library_.resolve("tpp_filament_bridge_v4"));
+        const auto entry=reinterpret_cast<TppFilamentBridgeEntryV5>(library_.resolve("tpp_filament_bridge_v5"));
         require(entry!=nullptr,"Missing bridge ABI entry point");
         api_=entry();
         require(api_ && api_->version==TPP_FILAMENT_BRIDGE_VERSION &&
-                api_->struct_size==sizeof(TppFilamentBridgeV4) &&
-                api_->create && api_->destroy && api_->render && api_->select && api_->overlay && api_->style && api_->resolved_api && api_->replace_scene,
+                api_->struct_size==sizeof(TppFilamentBridgeV5) &&
+                api_->create && api_->destroy && api_->render && api_->select && api_->overlay && api_->style && api_->resolved_api && api_->replace_scene && api_->atmosphere,
                 "Incompatible Filament bridge ABI");
         materialPath_=file.absolutePath().toUtf8();
         require(host_->layout() && host_->layout()->count()==1,"Unexpected Coin viewport layout");
@@ -185,7 +269,9 @@ void Controller::toggle(bool enabled)
         selectionDirty_=true;
         sinceRefresh_.invalidate();
         timer_.start();
-        owner_->statusBar()->showMessage(tr("Initializing experimental Filament viewport..."));
+        skyAction_->setEnabled(true);
+        hazeAction_->setEnabled(true);
+        owner_->statusBar()->showMessage(tr("Initializing Filament viewport..."));
     } catch (const std::exception& e) {
         stop(tr("Filament unavailable; Coin3D retained: %1").arg(QString::fromUtf8(e.what())));
     }
@@ -200,16 +286,23 @@ void Controller::releaseSurface() noexcept
     overlayDirty_=true;
     overlayBounds_.reset();
     lastMode_=99;
+    lastAtmosphere_=99;
 }
 void Controller::surfaceChanged()
 {
     releaseSurface();
-    dirty_=true;
-    selectionDirty_=true;
+    invalidate();
 }
 void Controller::stop(const QString& message)
 {
     timer_.stop();
+    rememberFilament_=false;
+    skyAction_->setEnabled(false);
+    hazeAction_->setEnabled(false);
+    pendingStale_=true;
+    pendingMapping_.clear();
+    // The worker owns only immutable presentation values. Never wait here
+    // for serialization when switching back to Coin.
     static_cast<GraphicView*>(host_)->setAlternateCameraCommands({},{},{});
     releaseSurface();
     if (layout_.getAttachedNode()) layout_.detach();
@@ -230,16 +323,17 @@ void Controller::stop(const QString& message)
     }
     if (coin_) { coin_->show(); static_cast<GraphicView*>(host_)->requestSelectionRedraw(); }
     coin_=nullptr;
-    if (action_) {
-        const QSignalBlocker blocker(action_);
-        action_->setChecked(false);
-    }
+    // The checked item always reflects the currently active renderer.
+    // Triggering the already checked Coin item can remember safe mode.
+    if (coinAction_) coinAction_->setChecked(true);
     if (!message.isEmpty()) {
         qInfo().noquote() << message;
         owner_->statusBar()->showMessage(message,12000);
     }
 }
-void Controller::invalidate() { dirty_=true; selectionDirty_=true; gesture_.reset(); }
+void Controller::invalidate() {
+    dirty_=true; selectionDirty_=true; pendingStale_=true; gesture_.reset();
+}
 void Controller::selectionChanged() { selectionDirty_=true; }
 void Controller::notified(void* data,SoSensor*) { static_cast<Controller*>(data)->invalidate(); }
 void Controller::overlayNotified(void* data,SoSensor*) { static_cast<Controller*>(data)->overlayDirty_=true; }
@@ -272,12 +366,9 @@ void Controller::refreshScene()
     // Exactly the accepted private occurrence preparation; no tracker solve.
     tree.layoutRoot->updateTree(Transform::Identity);
     auto extracted=native_extraction::extract(*tree.layoutRoot,true);
-    auto bytes=QJsonDocument(native_extraction::snapshotJson(extracted,*scene)).toJson(QJsonDocument::Compact);
-    auto next=std::make_unique<SnapshotFile>(parseSnapshot(bytes,true));
-    const auto emptyBounds=next->editorBounds();
-    auto nextView=std::make_unique<SnapshotView>(next->scene,next->authoredCount,&emptyBounds);
-    require(next->world.camera.has_value(),"Native camera unavailable");
-    require(extracted.occurrences.size()==next->authoredCount,"Incorrect occurrence count");
+    const auto world=native_extraction::readWorldPresentation(*scene);
+    require(world.camera.has_value(),"Native camera unavailable");
+    require(extracted.occurrences.size()==extracted.snapshot.instances().size(),"Incorrect occurrence count");
     std::vector<OccurrenceMapping> mappings;
     mappings.reserve(extracted.occurrences.size());
     const auto modelRoot=root();
@@ -296,6 +387,42 @@ void Controller::refreshScene()
         mappings.push_back({occurrence.childRows,QPersistentModelIndex(index)});
     }
 
+    // Qt/Coin objects and persistent indexes never cross this thread boundary.
+    // The extracted value graph and copied World are immutable, with no live
+    // scene pointers. Keep one task at most; discard obsolete results.
+    pendingMapping_=std::move(mappings);
+    pendingStale_=false;
+    pendingRevision_=std::async(std::launch::async,
+        [extracted=std::move(extracted),world]() {
+            PreparedRevision revision;
+            revision.bytes=QJsonDocument(native_extraction::snapshotJson(extracted,world)).toJson(QJsonDocument::Compact);
+            revision.snapshot=std::make_unique<SnapshotFile>(parseSnapshot(revision.bytes,true));
+            const auto emptyBounds=revision.snapshot->editorBounds();
+            revision.presentation=std::make_unique<SnapshotView>(revision.snapshot->scene,
+                revision.snapshot->authoredCount,&emptyBounds);
+            return revision;
+        });
+    owner_->statusBar()->showMessage(tr("Preparing Filament scene..."));
+}
+bool Controller::finishRefresh()
+{
+    if (!pendingRevision_.valid()) return true;
+    if (pendingRevision_.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
+    auto mappings=std::move(pendingMapping_);
+    if (pendingStale_) {
+        // Ignore failures from an obsolete revision, not the current one.
+        try { (void)pendingRevision_.get(); } catch (...) {}
+        return true;
+    }
+    publishRevision(pendingRevision_.get(),std::move(mappings));
+    return true;
+}
+void Controller::publishRevision(PreparedRevision revision,std::vector<OccurrenceMapping> mappings)
+{
+    auto& bytes=revision.bytes;
+    auto& next=revision.snapshot;
+    auto& nextView=revision.presentation;
+    require(mappings.size()==next->authoredCount,"Incorrect prepared occurrence count");
     // Only the validated presentation is sent through the C ABI, in memory.
     // Camera-only updates never execute this upload path.
     if (!session_ || !snapshot_ || snapshot_->nonCameraDigest!=next->nonCameraDigest) {
@@ -320,6 +447,7 @@ void Controller::refreshScene()
         overlayDirty_=true;
         overlayBounds_.reset();
         lastMode_=99;
+        lastAtmosphere_=99;
         qInfo().noquote() << "Embedded Filament revision:" << revision << backendName()
                          << "surfaces:" << qulonglong(next->authoredCount);
     }
@@ -405,14 +533,17 @@ void Controller::tick()
             lastScene_=scene;
             invalidate();
         }
+        if (!finishRefresh()) return;
         if (dirty_ || !session_) {
             if (session_ && sinceRefresh_.isValid() && sinceRefresh_.elapsed()<200) return;
             refreshScene();
+            return; // worker completes on a later timer tick
         }
         if (selectionDirty_) applySelection();
         if (dirty_) return;
         if (overlayDirty_) applyRayOverlay();
         syncStyle();
+        syncAtmosphere();
         const auto saved=camera();
         require(saved.has_value(),"Native camera unavailable");
         const auto current=presentation_->savedCamera(*saved,size,overlayBounds_ ? &*overlayBounds_ : nullptr);
@@ -421,6 +552,10 @@ void Controller::tick()
         const auto result=api_->render(session_,&data,size.width,size.height,error,sizeof(error));
         if (result==TPP_FRAME_ERROR) throw std::runtime_error(error[0] ? error : "Bridge rendering failed");
         if (result==TPP_FRAME_SUBMITTED) {
+            if (rememberFilament_) {
+                rememberPreference("filament");
+                rememberFilament_=false;
+            }
             if (!displayedCamera_) owner_->statusBar()->showMessage(tr("Filament %1 viewport active").arg(backendName()),5000);
             displayedCamera_=current;
             displayedViewport_=size;
@@ -591,6 +726,17 @@ void Controller::syncStyle()
     if (!api_->style(session_,mode,aim_ ? 1u : 0u,error,sizeof(error)))
         throw std::runtime_error(error[0] ? error : "Bridge display style failed");
     lastMode_=mode; lastAim_=aim_;
+}
+void Controller::syncAtmosphere()
+{
+    const uint32_t sky=skyAction_->isChecked() ? 1u : 0u;
+    const uint32_t haze=hazeAction_->isChecked() ? 1u : 0u;
+    const uint32_t flags=sky | (haze<<1);
+    if (lastAtmosphere_==flags) return;
+    char error[1024]{};
+    if (!api_->atmosphere(session_,sky,haze,error,sizeof(error)))
+        throw std::runtime_error(error[0] ? error : "Bridge atmosphere update failed");
+    lastAtmosphere_=flags;
 }
 void Controller::projection()
 {

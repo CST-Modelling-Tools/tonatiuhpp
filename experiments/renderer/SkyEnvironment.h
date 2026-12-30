@@ -25,24 +25,39 @@ inline double smooth(double a,double b,double v)
 }
 inline Vec3 mix(Vec3 a,Vec3 b,double t) { return a*(1-t)+b*t; }
 
-inline Vec3 radiance(Vec3 d)
+// A compact physically-inspired clear-sky approximation in relative linear
+// RGB, not calibrated radiance or a physical radiative-transfer solver.
+// The sun direction is from the scene toward the Sun, in Filament Y-up.
+struct Daylight {
+    Vec3 sun{0,1,0};
+    double day=1, twilight=0, warm=0;
+};
+inline Daylight daylightForSun(Vec3 canonicalRayDirection)
 {
-    // HDR-like relative RGB in linear space. A bright horizon, blue
-    // zenith and soft cloud patches provide directional features that
-    // move correctly across curved specular surfaces as the camera moves.
-    // No solar disc: the saved directional Sun remains the only direct
-    // source. Lower hemisphere is a generic earth tone, not scene terrain.
-    const auto blue=mix({1.8,1.95,2.1},{0.20,0.48,1.10},
-                        smooth(0,0.85,std::max(0.0,d.y)));
-    static const std::array<Vec3,6> clouds={
-        normalized(Vec3{1,0.35,0.4}),normalized(Vec3{0.65,0.45,0.85}),
-        normalized(Vec3{-0.3,0.62,1}),normalized(Vec3{-0.6,0.55,0.85}),
-        normalized(Vec3{-1,0.48,-0.5}),normalized(Vec3{0.45,0.8,-1})};
-    double cloud=0;
-    for (auto c:clouds)
-        cloud=std::max(cloud,smooth(0.89,0.98,dot(d,c)));
-    const auto upper=mix(blue,{2.6,2.65,2.7},0.87*cloud);
-    const auto lower=mix({0.18,0.14,0.11},{0.58,0.55,0.50},smooth(-0.65,0,d.y));
+    const auto sun=normalized(toYUp(canonicalRayDirection)*-1);
+    const double day=smooth(-0.104528,0.087156,sun.y); // approx. -6 to +5 degrees
+    return {sun,day,day*(1-smooth(0,0.20,sun.y)),1-smooth(0,0.35,sun.y)};
+}
+inline constexpr float visualExtinctionPerMetre=0.000035f;
+inline constexpr float visualMaximumHaze=0.40f;
+inline Vec3 radiance(Vec3 d,const Daylight& sky)
+{
+    const auto elevation=std::max(0.,d.y);
+    // Air mass increases toward the horizon. Use a smooth, bounded
+    // approximation rather than a singular secant at zero elevation.
+    const auto blue=mix({1.75,1.98,2.18},{0.30,0.68,1.45},smooth(0,0.90,elevation));
+    const auto mu=std::clamp(dot(d,sky.sun),-1.,1.);
+    const auto rayleigh=0.75*(1+mu*mu); // normalized angular dependence
+    // Broad forward scattering around the saved Sun, without a second
+    // solar disk. Filament's SUN light draws the disk and casts shadows.
+    const auto forward=std::max(0.,mu);
+    const auto f2=forward*forward,f4=f2*f2,f8=f4*f4,f16=f8*f8;
+    const auto glow=mix({0.52,0.48,0.36},{0.85,0.40,0.14},sky.warm);
+    const auto horizon=mix(blue,{1.9,1.15,0.74},sky.twilight*0.50*(1-smooth(0,0.5,elevation)));
+    const auto upper=mix({0.012,0.020,0.045},
+        horizon*(0.78+0.22*rayleigh)+glow*f16,sky.day);
+    const auto lower=mix({0.18,0.14,0.11},{0.58,0.55,0.50},smooth(-0.65,0,d.y))*
+        (0.12+0.88*sky.day);
     return mix(lower,upper,smooth(-0.04,0.06,d.y));
 }
 
@@ -78,14 +93,14 @@ inline std::vector<Sample> samples(unsigned level,unsigned count)
     }
     return out;
 }
-inline Vec3 filtered(Vec3 n,const std::vector<Sample>& taps)
+inline Vec3 filtered(Vec3 n,const std::vector<Sample>& taps,const Daylight& sky)
 {
     const auto t=normalized(cross(std::abs(n.y)<0.95 ? Vec3{0,1,0} : Vec3{1,0,0},n));
     const auto b=cross(n,t);
     Vec3 sum{}; double total=0;
     for (const auto& tap:taps) {
         const auto v=t*tap.local.x+b*tap.local.y+n*tap.local.z;
-        sum=sum+radiance(v)*tap.weight;
+        sum=sum+radiance(v,sky)*tap.weight;
         total+=tap.weight;
     }
     return sum*(1/total);
@@ -98,7 +113,7 @@ struct Cube {
     static constexpr unsigned baseSize=128, levelCount=5;
     std::vector<Level> levels;
 };
-inline Cube build()
+inline Cube build(const Daylight& sky)
 {
     Cube result;
     for (unsigned level=0;level<Cube::levelCount;++level) {
@@ -110,7 +125,7 @@ inline Cube build()
             pixels.reserve(std::size_t(dim)*dim*4);
             for (unsigned y=0;y<dim;++y) for (unsigned x=0;x<dim;++x) {
                 const auto n=direction(face,2*(x+0.5)/dim-1,2*(y+0.5)/dim-1);
-                const auto c=level ? filtered(n,taps) : radiance(n);
+                const auto c=level ? filtered(n,taps,sky) : radiance(n,sky);
                 pixels.insert(pixels.end(),{float(c.x),float(c.y),float(c.z),1.f});
             }
         }

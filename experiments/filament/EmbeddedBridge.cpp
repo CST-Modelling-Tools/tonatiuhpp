@@ -136,16 +136,25 @@ int replaceScene(void* handle,const char* data,uint64_t length,char* error,uint6
         return static_cast<State*>(handle)->replace(std::move(next));
     });
 }
+int atmosphere(void* handle,uint32_t sky,uint32_t haze,char* error,uint64_t capacity) noexcept
+{
+    return protect(error,capacity,[&]{
+        if (!handle || sky>1 || haze>1)
+            throw std::invalid_argument("Invalid atmosphere ABI payload");
+        static_cast<State*>(handle)->session.setAtmosphere(bool(sky),bool(haze));
+        return 1;
+    });
+}
 void destroy(void* handle) noexcept { delete static_cast<State*>(handle); }
-const TppFilamentBridgeV4 apiTable{TPP_FILAMENT_BRIDGE_VERSION,sizeof(TppFilamentBridgeV4),
-                                   create,resolved,render,select,destroy,overlay,style,replaceScene};
+const TppFilamentBridgeV5 apiTable{TPP_FILAMENT_BRIDGE_VERSION,sizeof(TppFilamentBridgeV5),
+                                   create,resolved,render,select,destroy,overlay,style,replaceScene,atmosphere};
 }
 #if defined(_WIN32)
 #define TPP_BRIDGE_EXPORT __declspec(dllexport)
 #else
 #define TPP_BRIDGE_EXPORT __attribute__((visibility("default")))
 #endif
-extern "C" TPP_BRIDGE_EXPORT const TppFilamentBridgeV4* tpp_filament_bridge_v4() noexcept
+extern "C" TPP_BRIDGE_EXPORT const TppFilamentBridgeV5* tpp_filament_bridge_v5() noexcept
 {
     return &apiTable;
 }

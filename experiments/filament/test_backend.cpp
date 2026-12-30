@@ -64,7 +64,8 @@ struct Trace {
     std::optional<OccurrenceId> selection;
     std::vector<OccurrenceId> multiple;
     RayOverlay overlay;
-    int overlayCalls=0,styleCalls=0;
+    int overlayCalls=0,styleCalls=0,atmosphereCalls=0;
+    bool sky=false,haze=false;
     DrawMode mode=DrawMode::Material; bool aim=false;
     GraphicsApi api=GraphicsApi::Vulkan;
 };
@@ -87,6 +88,7 @@ public:
     void setSelection(std::optional<OccurrenceId> id) override { ++t_.selections; t_.selection=id; t_.multiple.clear(); }
     void setSelections(const std::vector<OccurrenceId>& ids) override { t_.multiple=ids; ++t_.selections; }
     void setRayOverlay(const RayOverlay& overlay) override { t_.overlay=overlay; ++t_.overlayCalls; }
+    void setAtmosphere(bool sky,bool haze) override { ++t_.atmosphereCalls; t_.sky=sky; t_.haze=haze; }
     void setStyle(DrawMode mode,bool aim) override { ++t_.styleCalls; t_.mode=mode; t_.aim=aim; }
     void setShadows(bool b) override { t_.shadows=b; }
     void flush() override { ++t_.flushed; }
@@ -125,6 +127,11 @@ void lifecycle()
         t.defer=false;
         require(session.submit(camera,{1103,750})==FrameResult::Submitted &&
                 t.submitted==2 && t.size.width==1103 && t.size.height==750,"submission transfer");
+        session.setAtmosphere(true,false);
+        require(t.atmosphereCalls==1 && t.sky && !t.haze,"independent sky controls");
+        session.setAtmosphere(false,true);
+        require(t.atmosphereCalls==2 && !t.sky && t.haze &&
+                t.scene==&scene && t.initialized==1 && t.stopped==0,"atmosphere changes reuse the active scene");
         session.setSelection(0);
         require(t.selection==0,"zero occurrence ID");
         session.setSelection(2);

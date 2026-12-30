@@ -1,4 +1,5 @@
 #include "SceneExtraction.h"
+#include "../NativeBatchPlan.h"
 
 #include "kernel/run/InstanceNode.h"
 #include "kernel/scene/TSeparatorKit.h"
@@ -125,6 +126,7 @@ struct Builder {
     std::vector<Occurrence> occurrences;
     std::vector<TrackerControl> trackerControls;
     std::unordered_map<const TShapeKit*,Resources> cache;
+    std::unordered_map<std::size_t,std::vector<std::size_t>> meshKeys,appearanceKeys;
 
     Resources resources(const TShapeKit& kit)
     {
@@ -136,18 +138,19 @@ struct Builder {
             throw std::runtime_error("Only single-color MaterialGL appearances are supported");
         const auto color=material->diffuseColor[0];
         const bool reverse=material->reverseNormals.getValue();
-        const Resources r{meshes.size(),appearances.size(),reverse};
-        meshes.push_back(captureMesh(kit));
+        const auto mesh=internDisplayResource(meshes,meshKeys,captureMesh(kit),meshHash,sameMesh);
         const auto rgb=[](const SbColor& c) { return std::array<float,3>{c[0],c[1],c[2]}; };
         // Exact plugin class is a one-way visualization hint only. Do not
         // access reflectivity, slope error or any scientific parameters.
         const auto* optical=kit.materialRT.getValue();
         const bool mirror=material->transparency[0]==0.f && optical &&
             std::strcmp(optical->getTypeId().getName().getString(),"MaterialSpecular")==0;
-        appearances.push_back({{color[0],color[1],color[2],1.f-material->transparency[0]},
+        const Appearance appearance{{color[0],color[1],color[2],1.f-material->transparency[0]},
             LegacyDisplayMaterial{rgb(material->ambientColor[0]),rgb(material->specularColor[0]),
                                   rgb(material->emissiveColor[0]),material->shininess[0]},
-            mirror ? DisplayFinish::Mirror : DisplayFinish::Matte});
+            mirror ? DisplayFinish::Mirror : DisplayFinish::Matte};
+        const auto style=internDisplayResource(appearances,appearanceKeys,appearance,appearanceHash,sameAppearance);
+        const Resources r{mesh,style,reverse};
         cache.emplace(&kit,r);
         return r;
     }

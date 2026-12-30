@@ -148,6 +148,7 @@ public:
         setSelection(ids.empty() ? std::nullopt : std::optional<OccurrenceId>(ids.front()));
     }
     virtual void setRayOverlay(const RayOverlay&) { throw std::logic_error("Ray overlays unsupported"); }
+    virtual void setAtmosphere(bool,bool) { throw std::logic_error("Atmosphere unsupported"); }
     virtual void setStyle(DrawMode,bool) { throw std::logic_error("Display styles unsupported"); }
     virtual void flush()=0;
     virtual void shutdown() noexcept=0;
@@ -248,6 +249,12 @@ public:
         ready();
         overlay.validate();
         try { backend_->setRayOverlay(overlay); }
+        catch (...) { fail(); throw; }
+    }
+    void setAtmosphere(bool sky,bool haze)
+    {
+        ready();
+        try { backend_->setAtmosphere(sky,haze); }
         catch (...) { fail(); throw; }
     }
     void setStyle(DrawMode mode,bool aim)

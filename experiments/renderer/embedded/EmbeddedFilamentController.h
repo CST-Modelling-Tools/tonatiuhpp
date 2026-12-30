@@ -11,6 +11,7 @@
 #include <QPointF>
 #include <Inventor/sensors/SoNodeSensor.h>
 #include <functional>
+#include <future>
 #include <memory>
 
 class QMainWindow;
@@ -35,6 +36,10 @@ public:
     static constexpr const char* controllerName="tonatiuhppEmbeddedFilament";
 private:
     friend class ViewportWindow;
+    void startPreferred();
+    void preferFilament();
+    void preferCoin();
+    void rememberPreference(const char* value);
     void toggle(bool checked);
     void stop(const QString& message={});
     void tick();
@@ -42,6 +47,16 @@ private:
     void invalidate();
     void selectionChanged();
     void refreshScene();
+    bool finishRefresh();
+    struct PreparedRevision {
+        QByteArray bytes;
+        std::unique_ptr<SnapshotFile> snapshot;
+        std::unique_ptr<visualization::SnapshotView> presentation;
+    };
+    void publishRevision(PreparedRevision revision,std::vector<OccurrenceMapping> mappings);
+    std::future<PreparedRevision> pendingRevision_;
+    std::vector<OccurrenceMapping> pendingMapping_;
+    bool pendingStale_=false;
     void applySelection();
     void applyRayOverlay();
     void surfaceChanged();
@@ -59,6 +74,7 @@ private:
     void orient(double azimuth,double elevation,bool anchored);
     void contextMenu(const QPoint& global);
     void syncStyle();
+    void syncAtmosphere();
     void projection();
     QString backendName() const;
     static void notified(void* data,SoSensor*);
@@ -73,11 +89,16 @@ private:
     Ready ready_;
     Pick pick_;
     QAction* action_=nullptr;
+    QAction* coinAction_=nullptr;
+    bool startupPending_=true,sessionOverride_=false,rememberFilament_=false;
+    QAction* skyAction_=nullptr;
+    QAction* hazeAction_=nullptr;
+    uint32_t lastAtmosphere_=99;
     QWidget* coin_=nullptr;
     QWidget* container_=nullptr;
     ViewportWindow* window_=nullptr; // owned by container
     QLibrary library_;
-    const TppFilamentBridgeV4* api_=nullptr;
+    const TppFilamentBridgeV5* api_=nullptr;
     void* session_=nullptr;
     uint32_t requestedApi_=TPP_API_AUTO,resolvedApi_=TPP_API_AUTO;
     QByteArray materialPath_;
