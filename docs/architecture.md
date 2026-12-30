@@ -94,6 +94,22 @@ identical field flux grid and all 234 native CTests). The observed benchmark
 variation is documented in PROJECT_STATUS.md; final performance and
 cross-platform acceptance remain pending.
 
+M4.4.3 adds a neutral, lossless `ProjectDocument` for the existing Inventor
+ASCII authored file syntax. It owns source bytes and a structural block index,
+independently of Coin. Native consumers can read, replace a complete block,
+and atomically write without losing unknown fields or reformatting values.
+The normal application and script save paths share one file publication
+service; Coin still serializes its authored nodes to compatibility ASCII and
+performs semantic loading. The existing GUI editor, plugin registration,
+tracking mutation and conversion of persisted authored fields into typed
+scientific resources are not yet Coin-free. No new file format is required.
+M4.4.3 local scientific acceptance passed (26 exact scientific comparisons,
+including actual shared-node and tracker project save/reload, identical field
+flux grid and all 234 native CTests). The observed benchmark variation is
+documented in PROJECT_STATUS.md; final performance and cross-platform
+acceptance remain pending. M4.4.4 targets independent interpretation of
+persisted scientific fields.
+
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
 The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.

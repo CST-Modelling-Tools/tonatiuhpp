@@ -52,6 +52,7 @@ set(HEADERS
     random/Random.h
     random/StandardRandom.h
     simulation/ScientificLayout.h
+    project/ProjectDocument.h
     simulation/ScientificDocument.h
     simulation/ScientificWorld.h
     simulation/PreparedScene.h
@@ -99,6 +100,7 @@ set(SOURCES
     tracking/TrackerSolvers.cpp
     random/StandardRandom.cpp
     simulation/ScientificLayout.cpp
+    project/ProjectDocument.cpp
     simulation/ScientificDocument.cpp
     simulation/PreparedScene.cpp
     simulation/ScientificRayTracer.cpp

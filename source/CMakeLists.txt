@@ -191,7 +191,8 @@ if(TONATIUHPP_NUMERICAL_ONLY)
       ../tests/scientific/PreparedSunApertureTest.cpp)
     target_include_directories(tonatiuhpp_prepared_aperture_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(tonatiuhpp_prepared_aperture_test PRIVATE TonatiuhppLibraries Qt6::Core Qt6::Gui)
-    add_test(NAME scientific.prepared_sun_aperture COMMAND tonatiuhpp_prepared_aperture_test)
+    add_test(NAME scientific.prepared_sun_aperture COMMAND tonatiuhpp_prepared_aperture_test
+      "${CMAKE_CURRENT_SOURCE_DIR}/..")
     if(WIN32)
       set_tests_properties(scientific.prepared_sun_aperture PROPERTIES
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Gui>")

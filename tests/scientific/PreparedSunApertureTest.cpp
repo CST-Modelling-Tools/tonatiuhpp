@@ -10,6 +10,11 @@
 #include "libraries/simulation/ScientificLayout.h"
 #include "libraries/simulation/ScientificDocument.h"
 #include "libraries/random/StandardRandom.h"
+#include "libraries/project/ProjectDocument.h"
+#include <QTemporaryDir>
+#include <QDirIterator>
+#include <QDir>
+#include <QFile>
 #include <utility>
 #include "libraries/math/3D/Ray.h"
 #include <cmath>
@@ -550,7 +555,62 @@ void checkPreparedAperture()
 }
 }
 
-int main()
+namespace {
+void checkProjectPersistence(const QString& repository)
+{
+    const QByteArray source = "#Inventor V2.1 ascii\r\n"
+        "TSceneKit { version \"2020\" # bracket ] ignored\r\n"
+        "group DEF Shared Group { label \"a\\\" # { ]\" children [ Group {} USE Shared ] } }\r\n";
+    ProjectDocument document;
+    QString error;
+    require(document.parse(source, &error), "independent parsing failed");
+    require(document.blocks().size() == 4 && document.roots().size() == 1, "wrong structural hierarchy");
+    require(document.blocks().at(0).children.size() == 1, "wrong child hierarchy");
+    require(document.bytes() == source, "source bytes changed");
+    require(!document.parse("#Inventor V2.1 ascii\nTSceneKit { ]", &error), "unbalanced block accepted");
+    require(!document.parse("#Inventor V2.1 binary\n", &error), "binary accepted as ASCII");
+    require(!document.parse("#Inventor V2.1 ascii\nTSceneKit { \"unfinished", &error), "unterminated string accepted");
+    require(document.bytes() == source, "failed parse changed previous document");
+    require(!document.replaceBlock(3, "{} {}", &error), "multiple replacement blocks accepted");
+    require(document.replaceBlock(3, "{ name \"edited\" }", &error), "valid replacement rejected");
+    QByteArray edited = source;
+    edited.replace("Group {}", "Group { name \"edited\" }");
+    require(document.bytes() == edited, "edit changed unrelated authored bytes");
+    QTemporaryDir directory;
+    require(directory.isValid(), "temporary directory unavailable");
+    const QString file = directory.filePath("roundtrip.tnhpp");
+    require(document.write(file, false, &error), "independent no-overwrite write failed");
+    require(!document.write(file, false, &error), "unexpected overwrite");
+    ProjectDocument loaded;
+    require(loaded.read(file, &error) && loaded.bytes() == edited, "independent read/write differed");
+    require(document.parse(source, &error) && document.write(file, true, &error), "atomic replacement failed");
+    require(loaded.read(file, &error) && loaded.bytes() == source, "atomic replacement differed");
+
+    // Exercise every repository example/fixture without loading Coin.
+    int count = 0;
+    for (const QString& subdirectory : {QString("examples"), QString("tests")}) {
+        QDirIterator scenes(repository + "/" + subdirectory, {"*.tnhpp"}, QDir::Files,
+                            QDirIterator::Subdirectories);
+        while (scenes.hasNext()) {
+            const QString scene = scenes.next();
+            QFile original(scene);
+            require(original.open(QIODevice::ReadOnly), "cannot open legacy fixture");
+            const QByteArray bytes = original.readAll();
+            if (!ProjectDocument::isAsciiProject(bytes))
+                continue; // the numerical codec deliberately does not support binary Inventor
+            if (!document.parse(bytes, &error))
+                throw std::runtime_error((scene + ": " + error).toStdString());
+            require(document.write(file, true, &error), "legacy fixture write failed");
+            require(loaded.read(file, &error) && loaded.bytes() == bytes, "legacy fixture lost data");
+            ++count;
+        }
+    }
+    require(count > 0, "no ASCII legacy fixtures found");
+    std::cout << "PASS: independent project persistence, " << count << " byte-exact legacy round trips\n";
+}
+}
+
+int main(int argc, char** argv)
 {
     try {
         checkPreparedAperture();
@@ -561,6 +621,8 @@ int main()
         checkIndependentSimulation();
         checkScientificLayout();
         checkScientificDocument();
+        require(argc == 2, "repository fixture path required");
+        checkProjectPersistence(QString::fromLocal8Bit(argv[1]));
         std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry, tracking and independent simulation\n";
         return 0;
     } catch (const std::exception& error) {

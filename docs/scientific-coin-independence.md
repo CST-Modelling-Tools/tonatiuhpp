@@ -303,3 +303,58 @@ compounding the effects from short benchmark pairs. The final performance
 gate, including the 500-million-ray reference benchmark and cross-platform
 verification, remains open. M4.4.3 will address independent project persistence
 and legacy file compatibility. No push or merge.
+
+
+## M4.4.3 — independent authored persistence boundary (local scientific acceptance closed)
+
+Project persistence is separate from the prepared numerical scene. A
+prepared BVH is not a suitable editable file: it lacks authored tracker
+configuration, resource sharing, plugin fields, comments, and presentation
+state. Retain the established Inventor ASCII format instead of introducing
+an incompatible reduced scientific snapshot or a second persistent format.
+
+- `ProjectDocument` lives in TonatiuhppLibraries and uses Qt byte/file
+  primitives. It indexes nested brace and bracket blocks without Coin,
+  respecting quoted/escaped strings and comments. Reads and structural edits
+  are transactional; unedited bytes are preserved exactly, including DEF/USE,
+  unknown node types, arbitrary field spellings and paths. It is not a
+  semantic validator or plugin factory.
+- Atomic writes use Qt's QSaveFile or a same-directory no-overwrite temporary
+  publication; a failed write cannot truncate a previously saved project.
+  GUI and script saves now share the compatibility serializer and native
+  writer; retain the six-digit legacy serialization precision, and preserve
+  script save verification and refusal to overwrite.
+- Normal project loads still use the Coin semantic reader and existing
+  project-relative asset search. Binary Inventor imports remain on that
+  unchanged compatibility path. The independent ASCII API does not claim
+  binary support. External assets are referenced, not embedded; the project
+  format and path semantics remain unchanged.
+- The independent test exercises structural edits, transactional failure,
+  byte-exact round trips of repository ASCII projects, and publication.
+  External validation repeats the scientific comparisons, including actual
+  script save/reload of shared and tracked scenes, exact field flux grid and
+  the complete regression suite.
+
+The authoring tree is still Coin-owned in the GUI. A typed authored-resource
+factory and mapping directly from persisted fields to ScientificDocument
+(including trackers, scripts and plugin lifecycle) remain necessary before
+ordinary CLI/GUI project operation can be described as Coin-independent.
+No new physics or production assessment hooks.
+
+On 2026-12-30 the maintainer reported successful Windows Release validation
+(evidence directory `TonatiuhPP-M443-20261230-180559382`): all 26 exact
+scientific comparisons, including actual shared-node and tracker save/reload,
+exact binary field flux-grid equality, and 234 of 234 native CTests (187
+scientific). The independent numerical build, project round-trip CTest and
+direct DLL import inspection are gates of the completed validation script.
+
+The matched 10-million-ray benchmark retained receiver power
+(42.22007492893063 MW), with 1.370 s and 7299270.07 rays/s before and
+1.337 s and 7479431.56 rays/s after (-2.41% elapsed time, +2.47% throughput).
+This single short pair shows no observed degradation, but does not establish
+a sustained performance improvement or resolve the earlier variations.
+Consolidated paired performance assessment against the published stable
+release, the 500-million-ray reference gate and cross-platform verification
+remain pending. M4.4.4 will address the independent interpretation of
+persisted scientific project data and construction of ScientificDocument
+while retaining legacy compatibility. No push or merge authorized.
