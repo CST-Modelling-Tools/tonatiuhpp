@@ -642,3 +642,28 @@ supported grammar rather than all NodeObject operations and plugin forms.
 Direct Filament rendering of the authoritative native editable document and
 remaining GUI/plugin migration must precede retirement of Coin and SoQt.
 Windows scientific validation passed for this scope; benchmark results and remaining release gates are recorded in PROJECT_STATUS.md.
+
+### Native GUI integration candidate (M4.5, validation pending)
+
+The opt-in native build adds the existing `tonatiuhpp-gui` target with
+`TONATIUHPP_NATIVE_GUI=ON` in the independent CLI configuration. It does
+not initialize or link Coin/SoQt. Its project editor is the same transactional
+native editor used by the CLI. Mesh vertices and normals evaluate the existing
+scientific surface and profile implementations, with display-only tessellation
+and existing polygon triangulation; optical ray intersections remain analytical.
+The display revision uses the same authored hierarchy and numerical transform
+resolution, with no second editable graphics scene. The shared Filament snapshot
+contract distinguishes this geometry source from legacy Coin display triangles.
+A matching rebuilt bridge is required.
+
+Open, new, save, save-as, occurrence tree selection, validated body replacement,
+group translation, one-step undo, basic navigation and saved-placement tracing
+are the candidate's initial supported workflow. Selected surfaces report both
+oriented sides using NativeScientificSession. The saved project camera is read,
+but interactive camera changes are not persisted yet. Sky/haze are presentation
+only. Native GUI does not yet replace all legacy GUI authoring, active trackers,
+arbitrary plugin/asset loading, scripts, exports/flux/ray overlays or package
+integration. Unsupported presentation types reject the project or edit instead
+of dropping optical surfaces. Rendering and optical accuracy must be validated
+separately. Final dependency retirement and cross-platform acceptance remain
+open; the production compatibility build is unchanged.

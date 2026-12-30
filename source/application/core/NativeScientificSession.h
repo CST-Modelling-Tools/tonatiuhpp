@@ -35,6 +35,7 @@ public:
     bool start(QString* error);
     bool waitForFinished(QString* error);
     void cancel();
+    bool hasFinished() const { return m_execution && m_execution->future.isFinished(); }
     bool isRunning() const { return m_state == State::Running; }
     State state() const { return m_state; }
     const RayTraceExecutorResult& result() const { return m_result; }

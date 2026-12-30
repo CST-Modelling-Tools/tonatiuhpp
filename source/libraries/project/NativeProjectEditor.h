@@ -10,6 +10,9 @@ class TONATIUH_LIBRARIES NativeProjectEditor
 {
 public:
     bool load(const QString& path, QString* error);
+    bool loadBytes(const QByteArray& bytes, QString* error);
+    const ProjectDocument& project() const { return m_project; }
+    std::unique_ptr<NativeProjectEditor> clone() const;
     bool save(const QString& path, QString* error);
     bool setTransformField(const QString& occurrence, const QString& field,
                            const QString& value, QString* error);

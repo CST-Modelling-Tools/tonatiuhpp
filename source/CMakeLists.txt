@@ -184,6 +184,10 @@ endif()
 # This is an independently consumable scientific component, not a second kernel.
 option(TONATIUHPP_NUMERICAL_ONLY "Build the Coin-independent numerical library only" OFF)
 option(TONATIUHPP_NATIVE_CLI_ONLY "Build the native file-based CLI without Coin or SoQt" OFF)
+option(TONATIUHPP_NATIVE_GUI "Build the native scientific GUI without Coin or SoQt" OFF)
+if(TONATIUHPP_NATIVE_GUI AND NOT TONATIUHPP_NATIVE_CLI_ONLY)
+  message(FATAL_ERROR "TONATIUHPP_NATIVE_GUI requires TONATIUHPP_NATIVE_CLI_ONLY=ON")
+endif()
 if(TONATIUHPP_NUMERICAL_ONLY OR TONATIUHPP_NATIVE_CLI_ONLY)
   find_package(Qt6 REQUIRED COMPONENTS Core Gui)
   add_subdirectory(libraries)
@@ -205,6 +209,35 @@ if(TONATIUHPP_NUMERICAL_ONLY OR TONATIUHPP_NATIVE_CLI_ONLY)
     target_link_libraries(tonatiuhpp-cli PRIVATE TonatiuhppLibraries Qt6::Core Qt6::Gui Qt6::Qml)
     target_compile_definitions(tonatiuhpp-cli PRIVATE TPP_NATIVE_CLI_ONLY APP_VERSION="${CMAKE_PROJECT_VERSION}")
     install(TARGETS tonatiuhpp-cli RUNTIME DESTINATION "${GLOBAL_INSTALL_BIN_DIR}")
+  endif()
+  if(TONATIUHPP_NATIVE_GUI)
+    find_package(Qt6 REQUIRED COMPONENTS Widgets)
+    add_executable(tonatiuhpp-gui WIN32
+      application/native_gui/main.cpp
+      application/native_gui/NativePresentation.cpp application/native_gui/NativePresentation.h
+      application/core/NativeScientificSession.cpp application/core/NativeScientificSession.h
+      ../experiments/filament/SnapshotFile.cpp)
+    target_include_directories(tonatiuhpp-gui PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/application"
+      "${CMAKE_CURRENT_SOURCE_DIR}/libraries"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../experiments/renderer"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../experiments/filament")
+    target_link_libraries(tonatiuhpp-gui PRIVATE TonatiuhppLibraries Qt6::Core Qt6::Gui Qt6::Widgets)
+    if(BUILD_TESTING)
+      add_executable(tonatiuhpp_native_presentation_test
+        ../tests/scientific/NativeGuiPresentationTest.cpp
+        application/native_gui/NativePresentation.cpp ../experiments/filament/SnapshotFile.cpp)
+      target_include_directories(tonatiuhpp_native_presentation_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/application/native_gui"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../experiments/renderer"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../experiments/filament")
+      target_link_libraries(tonatiuhpp_native_presentation_test PRIVATE TonatiuhppLibraries Qt6::Core Qt6::Gui)
+      add_test(NAME scientific.native_gui_presentation COMMAND tonatiuhpp_native_presentation_test)
+      if(WIN32)
+        set_tests_properties(scientific.native_gui_presentation PROPERTIES
+          ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Gui>")
+      endif()
+    endif()
   endif()
   if(BUILD_TESTING)
     add_executable(tonatiuhpp_prepared_aperture_test

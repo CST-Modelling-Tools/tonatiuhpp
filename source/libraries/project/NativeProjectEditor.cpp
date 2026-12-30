@@ -60,3 +60,24 @@ std::unique_ptr<ScientificDocument> NativeProjectEditor::snapshot(bool updateTra
     if (error) error->clear();
     return std::make_unique<ScientificDocument>(*m_scientific);
 }
+
+bool NativeProjectEditor::loadBytes(const QByteArray& bytes, QString* error)
+{
+    ProjectDocument candidate;
+    if (!candidate.parse(bytes, error)) return false;
+    auto revision = ScientificProjectReader::interpret(candidate, error,
+        ScientificProjectReader::TrackerPolicy::UseStoredPlacements);
+    if (!revision) return false;
+    m_project = std::move(candidate);
+    m_scientific = std::move(revision);
+    m_sourcePath.clear();
+    return true;
+}
+std::unique_ptr<NativeProjectEditor> NativeProjectEditor::clone() const
+{
+    auto result = std::make_unique<NativeProjectEditor>();
+    result->m_project = m_project;
+    result->m_sourcePath = m_sourcePath;
+    if (m_scientific) result->m_scientific = std::make_unique<ScientificDocument>(*m_scientific);
+    return result;
+}

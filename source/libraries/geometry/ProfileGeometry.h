@@ -42,6 +42,10 @@ public:
     CircularProfileGeometry(double rMinValue, double rMaxValue, double phiMinValue, double phiMaxValue): rMin(rMinValue), rMax(rMaxValue), phiMin(phiMinValue), phiMax(phiMaxValue) {}
     Box2D getBox() const override;
     bool isInside(double u, double v) const override;
+    double innerRadius() const { return rMin; }
+    double outerRadius() const { return rMax; }
+    double startAngle() const { return phiMin; }
+    double endAngle() const { return phiMax; }
 private:
     double rMin;
     double rMax;
@@ -55,6 +59,8 @@ public:
     RegularProfileGeometry(double rValue, int nValue): r(rValue), n(nValue) {}
     Box2D getBox() const override;
     bool isInside(double u, double v) const override;
+    double radius() const { return r; }
+    int sides() const { return n; }
 private:
     double r;
     int n;
@@ -66,6 +72,7 @@ public:
     PolygonProfileGeometry(QPolygonF polygonValue, Box2D boxValue): m_polygon(polygonValue), m_box(boxValue) {}
     Box2D getBox() const override;
     bool isInside(double u, double v) const override;
+    const QPolygonF& polygon() const { return m_polygon; }
 private:
     QPolygonF m_polygon;
     Box2D m_box;
@@ -77,6 +84,9 @@ public:
     TriangleProfileGeometry(vec2d pACValue, vec2d pBCValue, vec2d pCValue, double detValue, Box2D boxValue): m_pAC(pACValue), m_pBC(pBCValue), m_pC(pCValue), m_det(detValue), m_box(boxValue) {}
     Box2D getBox() const override;
     bool isInside(double u, double v) const override;
+    vec2d vertexA() const { return m_pC+m_pAC; }
+    vec2d vertexB() const { return m_pC+m_pBC; }
+    vec2d vertexC() const { return m_pC; }
 private:
     vec2d m_pAC;
     vec2d m_pBC;

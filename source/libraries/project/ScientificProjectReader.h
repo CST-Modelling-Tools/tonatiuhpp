@@ -1,12 +1,34 @@
 #pragma once
 
 #include <memory>
+#include <array>
 #include <QString>
 #include <QByteArray>
 #include "libraries/TonatiuhLibraries.h"
 #include "libraries/simulation/ScientificDocument.h"
 
 class ProjectDocument;
+
+// Authored presentation metadata; not part of scientific execution.
+struct NativePresentationInfo
+{
+    struct Occurrence {
+        qsizetype begin = 0, end = 0;
+        QString shapeType;
+        QByteArray meshKey, profileKey;
+        vec3d ambient{.3,.4,.5}, diffuse{.3,.3,.3}, specular{.1,.1,.1}, emissive{0,0,0};
+        double shininess=.1, transparency=0;
+        bool reverseNormals=false, mirror=false, trackerEnabled=false;
+    };
+    std::vector<Occurrence> occurrences;
+    double azimuth=0, elevation=90;
+    bool fill=true, grid=true;
+    vec3d min{-10,-10,0}, max{10,10,0}, steps{1,1,1};
+    std::array<int,3> divisions{5,5,5};
+    bool hasCamera=false, perspective=true;
+    vec3d position{0,-10,10};
+    double cameraAzimuth=0, cameraElevation=-45, angle=30, orthographicHeight=10;
+};
 
 // Independent interpreter for the supported scientific project
 // subset. Unsupported or ambiguous scientific input fails explicitly;
@@ -21,6 +43,7 @@ public:
     // callers may subsequently update the world and call updateTrackers().
     enum class TrackerPolicy { Reject, UseStoredPlacements, UpdateTrackers };
 
+    static bool presentation(const ProjectDocument& project, NativePresentationInfo& result, QString* error);
     static std::unique_ptr<ScientificDocument> interpret(
         const ProjectDocument& project, QString* error = nullptr,
         TrackerPolicy trackers = TrackerPolicy::Reject);

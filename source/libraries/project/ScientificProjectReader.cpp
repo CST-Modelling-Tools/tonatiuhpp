@@ -922,3 +922,109 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::setTransformField(
         return {};
     }
 }
+
+namespace {
+QByteArray presentationKey(const ProjectDocument& project,const NodePtr& node)
+{
+    if (!node) return {};
+    return node->type + project.bytes().mid(node->bodyBegin,node->bodyEnd-node->bodyBegin);
+}
+void presentationNodes(const ProjectDocument& project,const NodePtr& node,NativePresentationInfo& result)
+{
+    NativePresentationInfo::Occurrence entry;
+    entry.begin=node->bodyBegin;
+    entry.end=node->bodyEnd;
+    if (node->type=="TShapeKit") {
+        Fields f(node,{{"shapeRT",-1},{"profileRT",-1},{"materialRT",-1},{"material",-1}});
+        const auto shape=f.child("shapeRT"), profile=f.child("profileRT"), material=f.child("materialRT");
+        entry.shapeType=shape ? QString::fromUtf8(shape->type) : QStringLiteral("ShapePlanar");
+        entry.profileKey=presentationKey(project,profile);
+        entry.meshKey=presentationKey(project,shape)+'\0'+entry.profileKey;
+        if (auto visual=f.child("material")) {
+            Fields style(visual,{{"ambientColor",3},{"diffuseColor",3},{"specularColor",3},
+                {"emissiveColor",3},{"shininess",1},{"transparency",1},{"reverseNormals",1}});
+            entry.ambient=style.vector("ambientColor",entry.ambient);
+            entry.diffuse=style.vector("diffuseColor",entry.diffuse);
+            entry.specular=style.vector("specularColor",entry.specular);
+            entry.emissive=style.vector("emissiveColor",entry.emissive);
+            entry.shininess=style.floatNumber("shininess",entry.shininess);
+            entry.transparency=style.floatNumber("transparency",0);
+            entry.reverseNormals=choice(style.atom("reverseNormals","FALSE"),{"FALSE","TRUE"})!=0;
+        }
+        entry.mirror=material && material->type=="MaterialSpecular" && entry.transparency==0;
+        entry.meshKey.append(entry.reverseNormals?'R':'F');
+    } else if (node->type=="TrackerKit") {
+        Fields f(node,{{"armature",-1},{"target",-1},{"enabled",1},{"shape",1}});
+        if (!f.atom("shape",{},Kind::String).isEmpty()) reject("Tracker display mesh requires compatibility GUI.");
+        entry.trackerEnabled=choice(f.atom("enabled","TRUE"),{"FALSE","TRUE"})!=0;
+    }
+    result.occurrences.push_back(std::move(entry));
+    if (node->type=="TSeparatorKit") {
+        Fields f(node,{{"transform",-1},{"group",-1}});
+        if (auto group=f.child("group"))
+            for (const auto& child:group->items)
+                if (child.node) presentationNodes(project,child.node,result);
+    }
+}
+vec3d doubleVector(const Fields& f,const QByteArray& key,vec3d defaults)
+{
+    return {f.number(key,defaults.x,false,0),f.number(key,defaults.y,false,1),f.number(key,defaults.z,false,2)};
+}
+}
+bool ScientificProjectReader::presentation(const ProjectDocument& project, NativePresentationInfo& result, QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated project.");
+        NativePresentationInfo candidate;
+        auto root=Parser(project).parse();
+        expectType(root,"TSceneKit");
+        Fields f(root,{{"version",1},{"world",-1},{"group",-1}});
+        if (auto n=f.child("world")) {
+            Fields w(n,{{"sun",-1},{"air",-1},{"location",-1},{"terrain",-1},{"camera",-1}});
+            if (auto sun=w.child("sun")) {
+                Fields sf(sun,{{"position",-1},{"shape",-1},{"aperture",-1}});
+                if (auto pos=sf.child("position")) {
+                    Fields p(pos,{{"azimuth",1},{"elevation",1},{"irradiance",1},{"trackable",1}});
+                    candidate.azimuth=p.number("azimuth",0);
+                    candidate.elevation=p.number("elevation",90);
+                }
+            }
+            if (auto terrain=w.child("terrain")) {
+                Fields t(terrain,{{"grid",-1}});
+                if (auto node=t.child("grid")) {
+                    Fields g(node,{{"min",3},{"max",3},{"steps",3},{"divisions",3},{"file",1},{"fill",1},{"grid",1}});
+                    if (!g.atom("file",{},Kind::String).isEmpty()) reject("File-backed terrain requires compatibility GUI.");
+                    candidate.min=doubleVector(g,"min",candidate.min);
+                    candidate.max=doubleVector(g,"max",candidate.max);
+                    candidate.steps=doubleVector(g,"steps",candidate.steps);
+                    candidate.fill=choice(g.atom("fill","TRUE"),{"FALSE","TRUE"})!=0;
+                    candidate.grid=choice(g.atom("grid","TRUE"),{"FALSE","TRUE"})!=0;
+                    for (int i=0;i<3;++i) {
+                        const double v=g.number("divisions",5,false,i);
+                        if (v<1 || v>2147483647. || std::floor(v)!=v) reject("Invalid grid divisions.");
+                        candidate.divisions[i]=int(v);
+                    }
+                }
+            }
+            if (auto camera=w.child("camera")) {
+                Fields c(camera,{{"position",3},{"rotation",2},{"perspective",1},{"angle",1},{"orthographicHeight",1}});
+                candidate.hasCamera=true;
+                candidate.position=c.vector("position",{0,0,10});
+                candidate.cameraAzimuth=c.floatNumber("rotation",0,0);
+                candidate.cameraElevation=c.floatNumber("rotation",0,1);
+                candidate.perspective=choice(c.atom("perspective","TRUE"),{"FALSE","TRUE"})!=0;
+                candidate.angle=c.floatNumber("angle",30);
+                candidate.orthographicHeight=c.floatNumber("orthographicHeight",1000);
+            }
+        }
+        const auto layout=f.child("group");
+        if (!layout) reject("Missing layout.");
+        presentationNodes(project,layout,candidate);
+        result=std::move(candidate);
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return false;
+    }
+}

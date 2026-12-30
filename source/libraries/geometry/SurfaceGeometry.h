@@ -82,6 +82,7 @@ public:
     Box3D getBox(const ProfileGeometry* profile) const override;
     double getStepHint(double u, double v) const override;
     bool intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, const ProfileGeometry* profile) const override;
+    int capMask() const { return caps; }
 private:
     int caps;
 };
