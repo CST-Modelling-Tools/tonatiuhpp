@@ -4,6 +4,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# The viewport and its contract tests use ordinary headers, not C++ modules.
+# Recent CMake/Clang combinations can otherwise synthesize standard-library
+# module dependencies from GCC headers even when a target selects libc++.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_CXX_MODULE_STD OFF)
+
 # Geometry tests can be built without any GUI or third-party graphics library.
 enable_testing()
 add_executable(filament-geometry-test test_geometry.cpp)
