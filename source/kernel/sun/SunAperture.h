@@ -33,6 +33,7 @@ public:
 
     void setSize(double xMin, double xMax, double yMin, double yMax, double delta);
     void findTexture(int widthDivisions, int heightDivisions, const QVector<ApertureSurface>& surfaces);
+    void projectPrepared(const PreparedSunAperture& prepared) { m_prepared = prepared; }
     const PreparedSunAperture& prepared() const { return m_prepared; }
 
     SoSFString disabledNodes;

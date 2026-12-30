@@ -260,3 +260,46 @@ a sustained performance regression. Local scientific closure does not close
 the final performance gate: the consolidated 500-million-ray reference
 benchmark and cross-platform verification remain pending. M4.4.2 is next.
 No push or merge.
+
+
+## M4.4.2 local scientific acceptance closed — independently owned scientific document input
+
+The Coin-independent numerical library now exposes an in-memory document
+owner for scientific hierarchy, surface resources, placement, solar
+distribution, irradiance, atmospheric transmission and aperture exclusions.
+A native client can replace a validated topology, edit a surface or its
+placement, change the world, then resolve and prepare the existing
+`PreparedScene` and `PreparedIllumination` and run the existing
+`ScientificRayTracer`. This is not a second solver or numerical library.
+The shared scientific resource handles are immutable by contract. Explicit
+placement edits and prepared BVH transforms detach both existing matrices
+verbatim rather than reinverting them.
+
+Ordinary GUI and CLI simulation adapters populate the same owner from the
+current legacy document. They retain current occurrence identities for
+photon exports and selection. Solar aperture sizing is centralized using
+the historical bounds, angular margin and 10 m launch clearance. The legacy
+adapter retains the existing Coin float-rounded source frame (to preserve
+deterministic historical outputs); a newly constructed native document has
+a numerical source frame. Its prepared world supplies the same worker
+inputs and the legacy display aperture receives a projection. The original
+vacuum convention (null atmospheric resource, no random draw) remains.
+
+This is the native scientific model and preparation boundary, not the
+completed authoritative editable GUI document or a new file format.
+Ordinary legacy file loading and saving, scene tree editing/undo, script
+mutations, tracker application and plugin factories still use Coin.
+M4.4 must continue with these ownership and persistence transitions before
+M4.5 dependency closure. The independent test and exact before/after
+comparisons (including all three existing solar distributions) validate
+this boundary. Windows local scientific acceptance passed: independent
+numerical CTest, numerical DLL direct-import inspection, all 20 exact
+scientific comparisons, exact field flux grid and 234 native CTests (187
+scientific). The 10-million-ray benchmark produced identical receiver power
+(42.22007492893063 MW) in 1.334 s before and 1.452 s after (+8.85% elapsed time,
+-8.13% throughput). The benchmark includes scene preparation; the repeated
+indications of reduced throughput require controlled comparisons, not
+compounding the effects from short benchmark pairs. The final performance
+gate, including the 500-million-ray reference benchmark and cross-platform
+verification, remains open. M4.4.3 will address independent project persistence
+and legacy file compatibility. No push or merge.

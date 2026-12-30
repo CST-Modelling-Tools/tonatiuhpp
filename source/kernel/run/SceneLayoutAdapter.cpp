@@ -9,7 +9,7 @@
 #include <utility>
 
 SceneLayoutAdapter::SceneLayoutAdapter(const InstanceNode* root, Placement mode):
-    m_layout(extract(root, mode))
+    m_document(ScientificLayout(extract(root, mode)))
 {
 }
 
@@ -71,11 +71,11 @@ std::size_t SceneLayoutAdapter::append(const InstanceNode* instance, Placement m
 
 void SceneLayoutAdapter::resolveAndProject(const Transform& parent)
 {
-    m_layout.resolvePlacements(parent);
+    layout().resolvePlacements(parent);
     for (std::size_t i = 0; i < m_instances.size(); ++i) {
         if (!m_instances[i]) continue;
         auto* instance = const_cast<InstanceNode*>(m_instances[i]);
-        const auto& node = m_layout.node(i);
+        const auto& node = layout().node(i);
         instance->setBox(node.worldBox);
         instance->setTransform(node.worldTransform);
     }

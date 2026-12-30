@@ -40,7 +40,7 @@ void SceneBvh::initialize(SceneLayoutAdapter& adapter)
     const auto leaves = adapter.layout().traceLeaves();
     for (auto index : leaves)
         builder.prepareOptics(adapter, index);
-    m_scene = adapter.layout().prepareScene();
+    m_scene = adapter.document().prepareResolvedScene();
 }
 
 SceneBvh::~SceneBvh() = default;

@@ -101,8 +101,7 @@ PreparedScene::PreparedScene(const Box3D& layoutBox, std::vector<PreparedSurface
             const auto inverse = surface.transform.inversed().getMatrix();
             if (!direct || !inverse)
                 throw std::domain_error("Prepared surface requires a resolved transform.");
-            surface.transform = Transform(std::make_shared<Matrix4x4>(*direct),
-                                          std::make_shared<Matrix4x4>(*inverse));
+            surface.transform = surface.transform.detached();
         }
         const vec3d center = surface.box.center();
         m_leaves.push_back(Leaf{std::move(surface), center, m_leaves.size() + 1});

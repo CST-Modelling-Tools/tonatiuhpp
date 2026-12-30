@@ -9,6 +9,7 @@
 
 class InstanceNode;
 class ScientificLayout;
+class Transform;
 class TSceneKit;
 class SoTransform;
 class SoMaterial;
@@ -32,6 +33,7 @@ public:
     ~SunKit() override;
 
     void updateTransform();
+    Transform worldToSun() const;
     void setBox(Box3D box);
     void setBox(TSceneKit* scene);
     bool findTexture(int sizeX, int sizeY, InstanceNode* instanceRoot);

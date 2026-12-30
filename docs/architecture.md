@@ -78,6 +78,22 @@ scientific comparisons, identical field flux grid and all 234 native CTests).
 The observed benchmark variation is documented in PROJECT_STATUS.md; final
 performance and cross-platform acceptance remain pending.
 
+M4.4.2 introduces the independently owned in-memory `ScientificDocument`
+and `ScientificWorld`. Native clients can construct or replace typed
+hierarchy and immutable optical resources, edit local placement and world
+inputs, and prepare the same BVH, aperture and tracer without Coin. The
+existing GUI/CLI legacy adapters populate this document for simulation;
+the prepared illumination value owns the numerical solar and atmospheric
+resources and the source geometry. Aperture sizing is shared with the legacy
+SunKit, and its exact historically rounded launch transform is preserved.
+The prepared scene and illumination remain independent of subsequent native
+document edits. The authored GUI tree and project persistence are still
+legacy Coin boundaries; no parallel editable GUI model is maintained.
+M4.4.2 local scientific acceptance passed (20 exact scientific comparisons,
+identical field flux grid and all 234 native CTests). The observed benchmark
+variation is documented in PROJECT_STATUS.md; final performance and
+cross-platform acceptance remain pending.
+
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
 The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.

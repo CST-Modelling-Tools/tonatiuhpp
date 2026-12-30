@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include "libraries/sun/PreparedSunAperture.h"
+#include "libraries/simulation/ScientificWorld.h"
 
 #include <QVector>
 #include <QString>
@@ -96,11 +96,7 @@ private:
 
     InstanceNode* m_layoutRoot = nullptr;
     InstanceNode* m_sunInstance = nullptr;
-    std::optional<PreparedSunAperture> m_sunAperture;
-    Transform m_sunTransform;
-    double m_irradiance = 0.;
-    std::unique_ptr<const SolarDistribution> m_sunShape;
-    std::unique_ptr<const AtmosphericTransmission> m_tracingAir;
+    std::optional<PreparedIllumination> m_illumination;
     SimulationConfig m_configuration;
     PhotonsBuffer* m_photonBuffer = nullptr;
     QVector<InstanceNode*> m_exportSurfaceList;

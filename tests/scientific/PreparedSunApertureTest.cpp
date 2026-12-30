@@ -8,6 +8,7 @@
 #include "libraries/tracking/TrackerSolvers.h"
 #include "libraries/simulation/ScientificRayTracer.h"
 #include "libraries/simulation/ScientificLayout.h"
+#include "libraries/simulation/ScientificDocument.h"
 #include "libraries/random/StandardRandom.h"
 #include <utility>
 #include "libraries/math/3D/Ray.h"
@@ -322,6 +323,78 @@ void checkScientificLayout()
     require(rejected, "scientific hierarchy accepted unresolved bounds");
 }
 
+void checkScientificDocument()
+{
+    using Node = ScientificLayout::Node;
+    using Kind = ScientificLayout::Kind;
+    std::vector<Node> nodes(2);
+    nodes[0].kind = Kind::Group;
+    nodes[0].children = {1};
+    Transform rootPlacement = Transform::translate(0., 0., 0.);
+    nodes[0].localTransform = rootPlacement;
+    nodes[0].path = "/root";
+    nodes[1].kind = Kind::Surface;
+    nodes[1].path = "/root/receiver";
+    ScientificDocument document(std::move(nodes));
+    rootPlacement.getMatrix()->m[2][3] = 100.;
+    const auto plane = std::make_shared<const SurfaceGeometry>();
+    const auto profile = std::make_shared<const BoxProfileGeometry>(4., 4.);
+    const auto material = std::make_shared<const AbsorbingMaterial>();
+    document.setSurface(1, material, plane, profile);
+    Transform original = Transform::translate(0., 0., 2.);
+    document.setPlacement(1, original);
+    original.getMatrix()->m[2][3] = 100.; // independent authored placement
+    ScientificWorld world;
+    world.irradiance = 950.;
+    world.solar = std::make_shared<PillboxDistribution>(0., 0.);
+    document.setWorld(world);
+    auto initial = document.prepare(40, 40);
+    PreparedIntersection hit;
+    const Ray vertical(vec3d::Zero, vec3d::UnitZ);
+    require(initial.scene->findNearestHit(vertical, hit) && hit.distance == 2.,
+            "native document placement is not independently owned");
+    require(initial.illumination.aperture.getArea() > 0.
+            && initial.illumination.irradiance == 950.
+            && std::abs(initial.illumination.launchTransform.transformPoint(vec3d::Zero).z + 8.04) < 1e-12,
+            "native document solar source preparation failed");
+    StandardRandom random(12345);
+    ScientificRayTracer tracer(*initial.scene, SunOccurrence,
+        initial.illumination.aperture, initial.illumination.launchTransform,
+        initial.illumination.solar.get(), initial.illumination.air.get(), &random);
+    tracer(64);
+    require(tracer.energyBudget().matches(64)
+            && tracer.energyBudget().surfaceAbsorbed > 0,
+            "native document cannot execute the existing scientific tracer");
+
+    document.setPlacement(1, Transform::translate(0., 0., 5.));
+    world.irradiance = 800.;
+    world.air = std::make_shared<ExponentialTransmission>(0.3);
+    document.setWorld(world);
+    auto revised = document.prepare(40, 40);
+    PreparedIntersection moved, old;
+    require(revised.scene->findNearestHit(vertical, moved) && moved.distance == 5.
+            && initial.scene->findNearestHit(vertical, old) && old.distance == 2.,
+            "document edit changed a previously prepared scene");
+    require(revised.illumination.irradiance == 800. && revised.illumination.air
+            && std::abs(revised.illumination.air->transmission(5.) - std::exp(-0.3*5.)) < 1e-14
+            && initial.illumination.irradiance == 950. && !initial.illumination.air
+            && std::abs(revised.illumination.launchTransform.transformPoint(vec3d::Zero).z + 5.04) < 1e-12,
+            "edited document world changed a previous simulation");
+    world.disabledPaths = QStringList{"/root/receiver"};
+    document.setWorld(world);
+    bool rejected = false;
+    try { document.prepare(40, 40); }
+    catch (const std::domain_error&) { rejected = true; }
+    require(rejected, "excluded native document launched rays without a selected surface");
+    std::vector<Node> malformed(1);
+    malformed[0].children = {0};
+    rejected = false;
+    try { document.replaceLayout(std::move(malformed)); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected && document.layout().size() == 2,
+            "invalid document replacement destroyed the active layout");
+}
+
 void checkIndependentSimulation()
 {
     const auto plane = std::make_shared<const SurfaceGeometry>();
@@ -487,6 +560,7 @@ int main()
         checkTrackingModels();
         checkIndependentSimulation();
         checkScientificLayout();
+        checkScientificDocument();
         std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry, tracking and independent simulation\n";
         return 0;
     } catch (const std::exception& error) {

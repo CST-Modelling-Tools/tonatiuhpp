@@ -196,8 +196,8 @@ int RayTraceExecutor::workerCountForRays(ulong rays)
 RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
 {
     RayTraceExecution execution;
-    if (!context.m_layoutRoot || !context.m_sunInstance || !context.m_sunAperture
-        || !context.m_sunShape || context.m_configuration.rays == 0) {
+    if (!context.m_layoutRoot || !context.m_sunInstance || !context.m_illumination
+        || !context.m_illumination->solar || context.m_configuration.rays == 0) {
         execution.errorMessage = "RayTraceExecutor requires a valid prepared trace context.";
         return execution;
     }
@@ -257,10 +257,10 @@ RayTraceExecution RayTraceExecutor::start(PreparedTraceContext&& context)
                 SurfacePowerTally tally{workerContext->m_surfacePowerSelection, counts};
                 RayTracer tracer(*workerContext->m_sceneBvh,
                                  workerContext->m_sunInstance,
-                                 *workerContext->m_sunAperture,
-                                 workerContext->m_sunTransform,
-                                 workerContext->m_sunShape.get(),
-                                 workerContext->m_tracingAir.get(),
+                                 workerContext->m_illumination->aperture,
+                                 workerContext->m_illumination->launchTransform,
+                                 workerContext->m_illumination->solar.get(),
+                                 workerContext->m_illumination->air.get(),
                                  &random,
                                  workerContext->m_photonBuffer,
                                  workerContext->m_photonBuffer ? &executor->m_photonBufferMutex : nullptr,

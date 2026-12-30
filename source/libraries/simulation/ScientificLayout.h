@@ -44,6 +44,12 @@ public:
     bool collectAperture(const QStringList& disabledPaths, const Transform& worldToSun,
                          QVector<ApertureSurface>& surfaces) const;
     std::vector<std::size_t> traceLeaves() const;
+    // Edits are applied to authored inputs; resolvePlacements recomputes
+    // all affected world transforms and bounds before the next preparation.
+    void setPlacement(std::size_t index, std::optional<Transform> placement);
+    void setSurface(std::size_t index, std::shared_ptr<const OpticalMaterial> material,
+                    std::shared_ptr<const SurfaceGeometry> shape,
+                    std::shared_ptr<const ProfileGeometry> profile);
     void setOptics(std::size_t index, std::shared_ptr<const OpticalMaterial> material,
                    std::shared_ptr<const SurfaceGeometry> shape,
                    std::shared_ptr<const ProfileGeometry> profile);

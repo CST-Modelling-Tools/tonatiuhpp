@@ -108,12 +108,12 @@ PreparedTraceContext& PreparedTraceContext::operator=(PreparedTraceContext&&) no
 
 double PreparedTraceContext::sunApertureArea() const
 {
-    return m_sunAperture ? m_sunAperture->getArea() : 0.;
+    return m_illumination ? m_illumination->aperture.getArea() : 0.;
 }
 
 double PreparedTraceContext::irradiance() const
 {
-    return m_irradiance;
+    return m_illumination ? m_illumination->irradiance : 0.;
 }
 
 double PreparedTraceContext::powerPerRay() const
@@ -163,9 +163,28 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
     }
 
     reportProgress(progress, "Finding sun aperture cells.");
-    if (!sunKit->findTexture(configuration.sunWidthDivisions,
-                             configuration.sunHeightDivisions, layout->layout()))
+    ScientificWorld world;
+    world.worldToSun = sunKit->worldToSun();
+    world.irradiance = sunPosition->irradiance.getValue();
+    world.disabledPaths = QString(sunAperture->disabledNodes.getValue().getString()).split(";", Qt::SkipEmptyParts);
+    world.solar = sunShape->prepareDistribution();
+    if (!world.solar) return fail(errorMessage, "Sun distribution preparation failed.");
+    if (tracingAir) {
+        world.air = tracingAir->prepareTransmission();
+        if (!world.air) return fail(errorMessage, "Atmospheric transmission preparation failed.");
+    }
+    try {
+        layout->document().setWorld(std::move(world));
+        prepared.m_illumination = layout->document().prepareResolvedIllumination(
+            configuration.sunWidthDivisions, configuration.sunHeightDivisions,
+            tgf::makeTransform(sunKit->m_transform));
+    } catch (const std::exception& error) {
+        return fail(errorMessage, QString::fromUtf8(error.what()));
+    }
+    if (!prepared.m_illumination)
         return fail(errorMessage, "There are no surfaces defined for ray tracing.");
+    // The Coin solar aperture is only a projection of the prepared value.
+    sunAperture->projectPrepared(prepared.m_illumination->aperture);
 
     if (!sunTransformBeforeSampling) {
         prepared.m_sunInstance->setNode(sunKit);
@@ -211,15 +230,6 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
 
     // Store the entire validated effective configuration once: propagation,
     // result normalization and diagnostics must agree on rays, seed and grid.
-    prepared.m_sunShape = sunShape->prepareDistribution();
-    if (!prepared.m_sunShape) return fail(errorMessage, "Sun distribution preparation failed.");
-    if (tracingAir) {
-        prepared.m_tracingAir = tracingAir->prepareTransmission();
-        if (!prepared.m_tracingAir) return fail(errorMessage, "Atmospheric transmission preparation failed.");
-    }
-    prepared.m_sunAperture.emplace(sunAperture->prepared());
-    prepared.m_sunTransform = prepared.m_sunInstance->getTransform();
-    prepared.m_irradiance = sunPosition->irradiance.getValue();
     prepared.m_configuration = configuration;
     *context = std::move(prepared);
     return true;

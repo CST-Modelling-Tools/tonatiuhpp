@@ -1,4 +1,4 @@
-#include "libraries/simulation/ScientificLayout.h"
+#include "libraries/simulation/ScientificDocument.h"
 #include "SunKit.h"
 
 #include "SunPosition.h"
@@ -94,43 +94,30 @@ void SunKit::updateTransform()
         SbRotation(SbVec3f(0., 0., 1.), -sp->azimuth.getValue()*gcf::degree);
 }
 
+Transform SunKit::worldToSun() const
+{
+    SbMatrix mr;
+    mr.setRotate(m_transform->rotation.getValue());
+    return tgf::makeTransform(mr).inversed();
+}
+
 void SunKit::setBox(Box3D box)
 {
     updateTransform();
     SbMatrix mr;
     mr.setRotate(m_transform->rotation.getValue());
 
-    Transform tr = tgf::makeTransform(mr).inversed();
-    box = tr(box);
-
-    //box is global
-    vec3d vA = box.min();
-    vec3d vB = box.max();
-    double distMax = vB.z + 10. - vA.z;
-    double back = vA.z - 10.;
-
-    if (-gcf::infinity == box.volume() )
-    {
-        vA.x = 0.;
-        vB.x = 0.;
-        vA.y = 0.;
-        vB.y = 0.;
-        distMax = 0.;
-    }
-
-    double delta = 0.01;
     SunShape* sunshape = static_cast<SunShape*>(getPart("shape", false));
     if (!sunshape) return;
-    double thetaMax = sunshape->getThetaMax();
-    if (thetaMax > 0.)
-        delta = distMax*tan(thetaMax);
+    const auto sizing = SolarApertureSizing::calculate(
+        box, tgf::makeTransform(mr).inversed(), sunshape->getThetaMax());
 
     SunAperture* shape = static_cast<SunAperture*>(getPart("aperture", false));
     if (!shape) return;
-    shape->setSize(vA.x, vB.x, vA.y, vB.y, delta);
+    shape->setSize(sizing.xMin, sizing.xMax, sizing.yMin, sizing.yMax, sizing.delta);
 
     SbVec3f res;
-    mr.multVecMatrix(SbVec3f(0., 0., back), res);
+    mr.multVecMatrix(SbVec3f(0., 0., sizing.back), res);
     m_transform->translation = res;
 }
 
@@ -171,9 +158,7 @@ bool SunKit::findTexture(int sizeX, int sizeY, const ScientificLayout& layout)
     auto* aperture = static_cast<SunAperture*>(getPart("aperture", false));
     if (!aperture) return false;
     const QStringList disabled = QString(aperture->disabledNodes.getValue().getString()).split(";", Qt::SkipEmptyParts);
-    SbMatrix mr;
-    mr.setRotate(m_transform->rotation.getValue());
-    const Transform tSun = tgf::makeTransform(mr).inversed();
+    const Transform tSun = worldToSun();
     QVector<ApertureSurface> surfaces;
     if (!layout.collectAperture(disabled, tSun, surfaces)) return false;
     aperture->findTexture(sizeX, sizeY, surfaces);

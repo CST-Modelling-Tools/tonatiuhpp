@@ -107,6 +107,34 @@ bool ScientificLayout::collect(std::size_t index, std::vector<std::size_t>& leav
     return true;
 }
 
+void ScientificLayout::setPlacement(std::size_t index, std::optional<Transform> placement)
+{
+    Node& n = m_nodes.at(index);
+    if (n.kind == Kind::Other || (n.kind == Kind::Group && !placement) ||
+        (placement && (!placement->getMatrix() || !placement->inversed().getMatrix())))
+        throw std::invalid_argument("Invalid scientific occurrence placement.");
+    if (placement) {
+        placement = placement->detached();
+    }
+    n.localTransform = std::move(placement);
+}
+
+void ScientificLayout::setSurface(std::size_t index,
+        std::shared_ptr<const OpticalMaterial> material,
+        std::shared_ptr<const SurfaceGeometry> shape,
+        std::shared_ptr<const ProfileGeometry> profile)
+{
+    Node& n = m_nodes.at(index);
+    if (n.kind != Kind::Surface || !shape || !profile)
+        throw std::invalid_argument("Scientific surface requires shape and profile resources.");
+    const Box3D box = shape->getBox(profile.get());
+    if (!isFinitePreparedBox(box))
+        throw std::domain_error("Scientific surface has invalid local bounds.");
+    n.localBox = box;
+    n.apertureEligible = true;
+    setOptics(index, std::move(material), std::move(shape), std::move(profile));
+}
+
 void ScientificLayout::setOptics(std::size_t index,
         std::shared_ptr<const OpticalMaterial> material,
         std::shared_ptr<const SurfaceGeometry> shape,

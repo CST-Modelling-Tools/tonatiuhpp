@@ -1,7 +1,7 @@
 #pragma once
 
 #include "kernel/TonatiuhKernel.h"
-#include "libraries/simulation/ScientificLayout.h"
+#include "libraries/simulation/ScientificDocument.h"
 
 class InstanceNode;
 
@@ -14,13 +14,14 @@ public:
     enum class Placement { ResolveLocal, ExistingWorld, ExistingWorldWithAperture };
     SceneLayoutAdapter(const InstanceNode* root, Placement mode);
     void resolveAndProject(const Transform& parent);
-    ScientificLayout& layout() { return m_layout; }
-    const ScientificLayout& layout() const { return m_layout; }
+    ScientificLayout& layout() { return m_document.layout(); }
+    const ScientificLayout& layout() const { return m_document.layout(); }
+    ScientificDocument& document() { return m_document; }
     const InstanceNode* instance(std::size_t index) const { return m_instances.at(index); }
 private:
     std::vector<ScientificLayout::Node> extract(const InstanceNode* root, Placement mode);
     std::size_t append(const InstanceNode* node, Placement mode,
                        std::vector<ScientificLayout::Node>& nodes);
     std::vector<const InstanceNode*> m_instances;
-    ScientificLayout m_layout;
+    ScientificDocument m_document;
 };

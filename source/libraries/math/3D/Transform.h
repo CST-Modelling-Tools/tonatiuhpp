@@ -23,6 +23,8 @@ public:
     Transform(const std::shared_ptr<Matrix4x4>& mdir, const std::shared_ptr<Matrix4x4>& minv);
 
     std::shared_ptr<Matrix4x4> getMatrix() const {return m_mdir;}
+    // Capture both matrices verbatim, without repeating the inversion.
+    Transform detached() const;
     Transform transposed() const {return Transform(m_mdir->transposed(), m_minv->transposed());}
     Transform inversed() const {return Transform(m_minv, m_mdir);}
     vec3d getScales() const;

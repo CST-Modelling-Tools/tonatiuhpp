@@ -52,6 +52,8 @@ set(HEADERS
     random/Random.h
     random/StandardRandom.h
     simulation/ScientificLayout.h
+    simulation/ScientificDocument.h
+    simulation/ScientificWorld.h
     simulation/PreparedScene.h
     simulation/ScientificRayTracer.h
     simulation/RayEnergyBudget.h
@@ -97,6 +99,7 @@ set(SOURCES
     tracking/TrackerSolvers.cpp
     random/StandardRandom.cpp
     simulation/ScientificLayout.cpp
+    simulation/ScientificDocument.cpp
     simulation/PreparedScene.cpp
     simulation/ScientificRayTracer.cpp
     sun/PreparedSunAperture.cpp
