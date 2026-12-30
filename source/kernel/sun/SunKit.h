@@ -8,6 +8,7 @@
 #include "libraries/math/3D/Box3D.h"
 
 class InstanceNode;
+class ScientificLayout;
 class TSceneKit;
 class SoTransform;
 class SoMaterial;
@@ -34,6 +35,7 @@ public:
     void setBox(Box3D box);
     void setBox(TSceneKit* scene);
     bool findTexture(int sizeX, int sizeY, InstanceNode* instanceRoot);
+    bool findTexture(int sizeX, int sizeY, const ScientificLayout& layout);
 
 public:
     // Borrowed access only: SunKit holds one owning Coin reference each.

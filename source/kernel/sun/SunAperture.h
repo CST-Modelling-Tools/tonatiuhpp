@@ -32,7 +32,7 @@ public:
     vec3d Sample(double u, double v, int w, int h) const;
 
     void setSize(double xMin, double xMax, double yMin, double yMax, double delta);
-    void findTexture(int widthDivisions, int heightDivisions, const QVector<QPair<TShapeKit*, Transform>>& surfaces);
+    void findTexture(int widthDivisions, int heightDivisions, const QVector<ApertureSurface>& surfaces);
     const PreparedSunAperture& prepared() const { return m_prepared; }
 
     SoSFString disabledNodes;

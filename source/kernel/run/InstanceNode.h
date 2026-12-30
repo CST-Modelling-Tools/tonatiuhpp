@@ -95,7 +95,6 @@ public:
     void extendBoxForLight(SbBox3f* extendedBox);
 
     void updateTree(const Transform& tParent);
-    void collectShapeTransforms(QStringList disabledNodes, QVector<QPair<TShapeKit*, Transform>>& shapes);
 
 private:
     bool canAdopt(const InstanceNode* child) const;

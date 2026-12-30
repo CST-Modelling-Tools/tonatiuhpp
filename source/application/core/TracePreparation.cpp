@@ -12,6 +12,7 @@
 #include "kernel/photons/PhotonsBuffer.h"
 #include "kernel/run/InstanceNode.h"
 #include "kernel/run/SceneBvh.h"
+#include "kernel/run/SceneLayoutAdapter.h"
 #include "kernel/scene/TSceneKit.h"
 #include "kernel/scene/TShapeKit.h"
 #include "kernel/sun/SunAperture.h"
@@ -140,8 +141,14 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
     // The adapters validate the configuration and resolve the sun before
     // scene synchronization, preserving their original initialization order.
     reportProgress(progress, "Updating ray-tracing instance tree.");
-    prepared.m_layoutRoot->updateTree(Transform::Identity);
-    const Box3D& layoutBox = prepared.m_layoutRoot->getBox();
+    std::unique_ptr<SceneLayoutAdapter> layout;
+    try {
+        layout = std::make_unique<SceneLayoutAdapter>(prepared.m_layoutRoot, SceneLayoutAdapter::Placement::ResolveLocal);
+        layout->resolveAndProject(Transform::Identity);
+    } catch (const std::exception& error) {
+        return fail(errorMessage, QString::fromUtf8(error.what()));
+    }
+    const Box3D& layoutBox = layout->layout().bounds();
     if (!layoutBox.isValid())
         return fail(errorMessage, invalidBoundsMessage);
 
@@ -157,7 +164,7 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
 
     reportProgress(progress, "Finding sun aperture cells.");
     if (!sunKit->findTexture(configuration.sunWidthDivisions,
-                             configuration.sunHeightDivisions, prepared.m_layoutRoot))
+                             configuration.sunHeightDivisions, layout->layout()))
         return fail(errorMessage, "There are no surfaces defined for ray tracing.");
 
     if (!sunTransformBeforeSampling) {
@@ -170,7 +177,7 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
     // Invalid/nonconservative boxes are a preparation error, never a hidden
     // switch back to recursive authored-tree traversal.
     try {
-        prepared.m_sceneBvh = std::make_unique<SceneBvh>(prepared.m_layoutRoot);
+        prepared.m_sceneBvh = std::make_unique<SceneBvh>(*layout);
     } catch (const std::domain_error& error) {
         return fail(errorMessage, QString::fromUtf8(error.what()));
     }

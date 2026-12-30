@@ -1,4 +1,5 @@
 #include "SceneBvh.h"
+#include "SceneLayoutAdapter.h"
 
 #include <stdexcept>
 #include <utility>
@@ -14,104 +15,80 @@
 struct SceneBvh::Builder
 {
     SceneBvh& owner;
-    std::vector<PreparedSurface> surfaces;
     std::unordered_map<const MaterialRT*, std::shared_ptr<const OpticalMaterial>> m_materials;
     std::unordered_map<const ShapeRT*, std::shared_ptr<const SurfaceGeometry>> m_shapes;
     std::unordered_map<const ProfileRT*, std::shared_ptr<const ProfileGeometry>> m_profiles;
-    bool collect(const InstanceNode* instance);
+    void prepareOptics(SceneLayoutAdapter& adapter, std::size_t index);
 };
 
 SceneBvh::SceneBvh(const InstanceNode* layoutRoot)
 {
     if (!layoutRoot)
         throw std::invalid_argument("Scene BVH requires a non-null layout root.");
+    SceneLayoutAdapter adapter(layoutRoot, SceneLayoutAdapter::Placement::ExistingWorld);
+    initialize(adapter);
+}
+
+SceneBvh::SceneBvh(SceneLayoutAdapter& adapter)
+{
+    initialize(adapter);
+}
+
+void SceneBvh::initialize(SceneLayoutAdapter& adapter)
+{
     Builder builder{*this};
-    if (!builder.collect(layoutRoot))
-        throw std::domain_error("Scene BVH requires finite, conservative world-space bounds.");
-    m_scene = std::make_unique<PreparedScene>(layoutRoot->getBox(), std::move(builder.surfaces));
+    const auto leaves = adapter.layout().traceLeaves();
+    for (auto index : leaves)
+        builder.prepareOptics(adapter, index);
+    m_scene = adapter.layout().prepareScene();
 }
 
 SceneBvh::~SceneBvh() = default;
 
-bool SceneBvh::Builder::collect(const InstanceNode* instance)
+void SceneBvh::Builder::prepareOptics(SceneLayoutAdapter& adapter, std::size_t index)
 {
-    if (!instance || !instance->getNode())
-        return false;
-
-    // Match the authored tree's unary-chain node semantics while
-    // gathering canonical, distinct shape occurrences in authored order.
-    if (instance->childCount() == 1) {
-        const std::size_t previousCount = surfaces.size();
-        if (!collect(instance->childAt(0)))
-            return false;
-        // All ancestor bounds must conservatively contain the shapes
-        // represented by this BVH, or preparation must fail.
-        for (std::size_t i = previousCount; i < surfaces.size(); ++i) {
-            if (!preparedBoxContains(instance->getBox(), surfaces[i].box))
-                return false;
+    const auto* instance = adapter.instance(index);
+    auto* kit = static_cast<TShapeKit*>(instance->getNode());
+    auto* authored = static_cast<MaterialRT*>(kit->materialRT.getValue());
+    std::shared_ptr<const OpticalMaterial> material;
+    // Transparent surfaces remain excluded from physical intersections.
+    // Keep their leaves and original order/bounds for compatibility.
+    if (authored && authored->getTypeId() != MaterialTransparent::getClassTypeId()) {
+        auto found = m_materials.find(authored);
+        if (found == m_materials.end()) {
+            auto prepared = authored->prepareMaterial();
+            if (!prepared)
+                throw std::domain_error("Scientific integrity failure: missing prepared material.");
+            found = m_materials.emplace(authored, std::move(prepared)).first;
         }
-        return true;
+        material = found->second;
     }
-
-    const SoType nodeType = instance->getNode()->getTypeId();
-    if (nodeType == TShapeKit::getClassTypeId()) {
-        if (!isFinitePreparedBox(instance->getBox()))
-            return false; // Reject uncertain bounds during preparation.
-        auto* kit = static_cast<TShapeKit*>(instance->getNode());
-        auto* authored = static_cast<MaterialRT*>(kit->materialRT.getValue());
-        std::shared_ptr<const OpticalMaterial> material;
-        // Transparent surfaces remain excluded from physical intersections.
-        // Keep their leaves and original order/bounds for compatibility.
-        if (authored && authored->getTypeId() != MaterialTransparent::getClassTypeId()) {
-            auto found = m_materials.find(authored);
-            if (found == m_materials.end()) {
-                auto prepared = authored->prepareMaterial();
+    std::shared_ptr<const SurfaceGeometry> shape;
+    std::shared_ptr<const ProfileGeometry> profile;
+    if (material) {
+        auto* authoredShape = static_cast<ShapeRT*>(kit->shapeRT.getValue());
+        auto* authoredProfile = static_cast<ProfileRT*>(kit->profileRT.getValue());
+        if (authoredShape) {
+            auto found = m_shapes.find(authoredShape);
+            if (found == m_shapes.end())
+                found = m_shapes.emplace(authoredShape, authoredShape->prepareShape()).first;
+            shape = found->second;
+        }
+        if (authoredProfile) {
+            auto found = m_profiles.find(authoredProfile);
+            if (found == m_profiles.end()) {
+                auto prepared = authoredProfile->prepareProfile();
                 if (!prepared)
-                    throw std::domain_error("Scientific integrity failure: missing prepared material.");
-                found = m_materials.emplace(authored, std::move(prepared)).first;
+                    throw std::domain_error("Scientific integrity failure: missing prepared profile.");
+                found = m_profiles.emplace(authoredProfile, std::move(prepared)).first;
             }
-            material = found->second;
-        }
-        std::shared_ptr<const SurfaceGeometry> shape;
-        std::shared_ptr<const ProfileGeometry> profile;
-        if (material) {
-            auto* authoredShape = static_cast<ShapeRT*>(kit->shapeRT.getValue());
-            auto* authoredProfile = static_cast<ProfileRT*>(kit->profileRT.getValue());
-            if (authoredShape) {
-                auto found = m_shapes.find(authoredShape);
-                if (found == m_shapes.end())
-                    found = m_shapes.emplace(authoredShape, authoredShape->prepareShape()).first;
-                shape = found->second;
-            }
-            if (authoredProfile) {
-                auto found = m_profiles.find(authoredProfile);
-                if (found == m_profiles.end()) {
-                    auto prepared = authoredProfile->prepareProfile();
-                    if (!prepared)
-                        throw std::domain_error("Scientific integrity failure: missing prepared profile.");
-                    found = m_profiles.emplace(authoredProfile, std::move(prepared)).first;
-                }
-                profile = found->second;
-            }
-        }
-        const OccurrenceId id = surfaces.size() + 2;
-        surfaces.push_back(PreparedSurface{id, instance->getBox(), instance->getTransform(),
-                                            std::move(material), std::move(shape), std::move(profile)});
-        owner.m_identities.push_back(Identity{const_cast<InstanceNode*>(instance), authored});
-        owner.m_ids.emplace(instance, id);
-    } else if (nodeType == TSeparatorKit::getClassTypeId()) {
-        const std::size_t previousCount = surfaces.size();
-        for (const InstanceNode* child : instance->children()) {
-            if (!collect(child))
-                return false;
-        }
-        for (std::size_t i = previousCount; i < surfaces.size(); ++i) {
-            if (!preparedBoxContains(instance->getBox(), surfaces[i].box))
-                return false;
+            profile = found->second;
         }
     }
-    // Non-separator, non-shape nodes are not traceable geometry.
-    return true;
+    const OccurrenceId id = owner.m_identities.size() + 2;
+    adapter.layout().setOptics(index, std::move(material), std::move(shape), std::move(profile));
+    owner.m_identities.push_back(Identity{const_cast<InstanceNode*>(instance), authored});
+    owner.m_ids.emplace(instance, id);
 }
 
 OccurrenceId SceneBvh::idFor(const InstanceNode* instance, const InstanceNode* sun) const

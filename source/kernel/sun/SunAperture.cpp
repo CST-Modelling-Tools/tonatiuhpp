@@ -37,19 +37,9 @@ void SunAperture::setSize(double xMin, double xMax, double yMin, double yMax, do
     disabledNodes = disabledNodes.getValue().getString();
 }
 
-void SunAperture::findTexture(int xPixels, int yPixels,
-                              const QVector<QPair<TShapeKit*, Transform>>& surfaces)
+void SunAperture::findTexture(int xPixels, int yPixels, const QVector<ApertureSurface>& surfaces)
 {
-    QVector<ApertureSurface> resolved;
-    resolved.reserve(surfaces.size());
-    for (const QPair<TShapeKit*, Transform>& s : surfaces) {
-        auto* shape = static_cast<ShapeRT*>(s.first->shapeRT.getValue());
-        if (!shape) continue;
-        auto* profile = static_cast<ProfileRT*>(s.first->profileRT.getValue());
-        if (!profile) continue;
-        resolved.append(ApertureSurface{shape->getBox(profile), s.second});
-    }
-    m_prepared.findTexture(xPixels, yPixels, resolved);
+    m_prepared.findTexture(xPixels, yPixels, surfaces);
 }
 
 void SunAperture::computeBBox(SoAction*, SbBox3f& box, SbVec3f& /*center*/)

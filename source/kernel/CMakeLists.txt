@@ -52,6 +52,7 @@ set(HEADERS
     run/SurfacePowerTally.h
     run/RayTracer.h
     run/SceneBvh.h
+    run/SceneLayoutAdapter.h
     scene/GridNode.h
     scene/LocationNode.h
     scene/MaterialGL.h
@@ -121,6 +122,7 @@ set(SOURCES
     run/InstanceNode.cpp
     run/RayTracer.cpp
     run/SceneBvh.cpp
+    run/SceneLayoutAdapter.cpp
     scene/GridNode.cpp
     scene/LocationNode.cpp
     scene/MaterialGL.cpp

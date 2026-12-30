@@ -66,6 +66,18 @@ inspection, 13 scientific comparisons, exact field flux grid and 234 native
 CTests). Cross-platform verification remains pending.
 
 
+M4.4.1 introduces `ScientificLayout`, a transient typed occurrence hierarchy
+in the numerical library. The layout resolves placement and bounds, selects
+solar-aperture occurrences and supplies ordered leaves to the same prepared
+scene. A narrow Coin compatibility adapter extracts the legacy fields and
+projects placement back onto existing instance identities. It is not a second
+editable document, nor a new mathematical library. The persistent model,
+normal project I/O, tracker mutation, scripts and plugin registration still
+require migration. M4.4.1 local scientific acceptance passed (16 exact
+scientific comparisons, identical field flux grid and all 234 native CTests).
+The observed benchmark variation is documented in PROJECT_STATUS.md; final
+performance and cross-platform acceptance remain pending.
+
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
 The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.

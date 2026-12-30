@@ -1,4 +1,5 @@
 #include "InstanceNode.h"
+#include "SceneLayoutAdapter.h"
 #include "libraries/simulation/PreparedScene.h"
 
 #include <iostream>
@@ -195,47 +196,8 @@ void InstanceNode::extendBoxForLight(SbBox3f* extendedBox)
  */
 void InstanceNode::updateTree(const Transform& tParent)
 {
-    if (TSeparatorKit* separatorKit = dynamic_cast<TSeparatorKit*>(m_node))
-    {
-        TTransform* t = SO_GET_PART(separatorKit, "transform", TTransform);
-        m_transform = tParent * tgf::makeTransform(t);
-
-        Box3D box;
-        for (InstanceNode* child : m_children)
-        {
-            child->updateTree(m_transform);
-            box.expand(child->m_box);
-        }
-        m_box = box;
-    }
-    else if (TShapeKit* shapeKit = dynamic_cast<TShapeKit*>(m_node))
-    {
-        TShapeKit* kit = (TShapeKit*) m_node;
-
-        if (TTransform* t = (TTransform*) shapeKit->getPart("transform", false))
-            m_transform = tParent * tgf::makeTransform(t);
-        else
-            m_transform = tParent;
-
-        ShapeRT* shape = (ShapeRT*) kit->shapeRT.getValue();
-        ProfileRT* profile = (ProfileRT*) kit->profileRT.getValue();
-        m_box = m_transform(shape->getBox(profile));
-    }
-}
-
-void InstanceNode::collectShapeTransforms(QStringList disabledNodes, QVector<QPair<TShapeKit*, Transform>>& shapes)
-{
-    if (disabledNodes.contains(getURL())) return;
-
-    if (dynamic_cast<TSeparatorKit*>(m_node))
-    {
-        for (InstanceNode* child : m_children)
-            child->collectShapeTransforms(disabledNodes, shapes);
-    }
-    else if (TShapeKit* shape = dynamic_cast<TShapeKit*>(m_node))
-    {
-        shapes << QPair<TShapeKit*, Transform>(shape, m_transform);
-    }
+    SceneLayoutAdapter adapter(this, SceneLayoutAdapter::Placement::ResolveLocal);
+    adapter.resolveAndProject(tParent);
 }
 
 // -----------------------------------------------------------------------------

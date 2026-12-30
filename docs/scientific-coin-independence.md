@@ -225,3 +225,38 @@ is accepted for M4.3; a single short benchmark pair does not establish a
 systematic performance change. The full 500-million-ray release benchmark
 and cross-platform verification remain pending. M4.4 is next; no push or
 merge authorized.
+
+
+## M4.4.1 local scientific acceptance closed — neutral occurrence layout
+
+The first authored-model boundary moves scientific placement, conservative
+bounds, solar-aperture selection (including disabled paths and whole
+subtrees) and ordered leaf collection out of Coin-aware recursion. The
+existing geometry, transforms, BVH and tracer are reused. Shared geometry
+resources remain shared and each occurrence retains distinct placement and
+original ordering. The adapter retains exact Coin transform conversion and
+legacy identities for current file, GUI, script and photon-output compatibility.
+
+The layout is temporary preparation data, not the authoritative persistent
+document. Coin remains authoritative for editing, tracker mutation, legacy I/O,
+factory registration and normal CLI loading. These must still be migrated
+before M4.4 can close; the ordinary CLI is not yet Coin-free. No new external
+dependency, file format, second tracer or production test instrumentation is
+introduced. Preparation allocates extra temporary per-occurrence storage;
+large-field performance remains an explicit acceptance concern.
+
+Acceptance: the independent numerical CTest (nested transforms, shared
+resources, duplicate paths, disabled subtrees, hit order, invalid hierarchy
+and bounds), numerical DLL direct-import inspection, exact before/after
+hit signatures, ordered ray histories and photon exports including an
+authored DEF/USE scene, exact field flux-grid comparison, matched field
+benchmark timings and complete native regression suite. Windows local scientific acceptance passed: independent numerical CTest,
+numerical DLL direct-import inspection, all 16 exact scientific comparisons,
+exact field flux grid and 234 native CTests (187 scientific). For 10 million
+rays, the same receiver power (42.22007492893063 MW) was obtained in 1.269 s
+before and 1.459 s after (+14.97% time, -13.02% throughput). Timing includes
+scientific preparation. One short pair cannot isolate the cause or establish
+a sustained performance regression. Local scientific closure does not close
+the final performance gate: the consolidated 500-million-ray reference
+benchmark and cross-platform verification remain pending. M4.4.2 is next.
+No push or merge.

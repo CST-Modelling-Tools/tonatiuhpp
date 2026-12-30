@@ -7,6 +7,7 @@
 #include "libraries/geometry/TriangleMeshGeometry.h"
 #include "libraries/tracking/TrackerSolvers.h"
 #include "libraries/simulation/ScientificRayTracer.h"
+#include "libraries/simulation/ScientificLayout.h"
 #include "libraries/random/StandardRandom.h"
 #include <utility>
 #include "libraries/math/3D/Ray.h"
@@ -251,6 +252,76 @@ void checkTrackingModels()
             "two-axis unsolved fallback changed");
 }
 
+void checkScientificLayout()
+{
+    using Node = ScientificLayout::Node;
+    using Kind = ScientificLayout::Kind;
+    const auto plane = std::make_shared<const SurfaceGeometry>();
+    const auto profile = std::make_shared<const BoxProfileGeometry>(4., 4.);
+    const auto absorber = std::make_shared<const AbsorbingMaterial>();
+    std::vector<Node> nodes(5);
+    nodes[0].kind = Kind::Group;
+    nodes[0].localTransform = Transform::translate(0., 0., 2.);
+    nodes[0].path = "/root";
+    nodes[0].children = {1, 4};
+    nodes[1].kind = Kind::Group;
+    nodes[1].localTransform = Transform::translate(3., 0., 0.);
+    nodes[1].path = "/root/nested";
+    nodes[1].children = {2, 3};
+    for (std::size_t i = 2; i < nodes.size(); ++i) {
+        nodes[i].kind = Kind::Surface;
+        nodes[i].localBox = plane->getBox(profile.get());
+        nodes[i].apertureEligible = true;
+        nodes[i].material = absorber;
+        nodes[i].shape = plane;
+        nodes[i].profile = profile;
+    }
+    nodes[2].path = "/root/nested/shared";
+    nodes[3].path = "/root/nested/shared";
+    nodes[4].path = "/root/other";
+    nodes[4].localTransform = Transform::translate(0., 0., 3.);
+
+    ScientificLayout layout(nodes);
+    layout.resolvePlacements(Transform::Identity);
+    require(layout.node(2).worldBox.center().x == 3.
+            && layout.node(2).worldBox.center().z == 2.
+            && layout.node(4).worldBox.center().z == 5.,
+            "nested scientific placement changed");
+    require(preparedBoxContains(layout.bounds(), layout.node(2).worldBox)
+            && preparedBoxContains(layout.bounds(), layout.node(4).worldBox),
+            "scientific parent bounds are not conservative");
+    require(layout.traceLeaves() == std::vector<std::size_t>{2, 3, 4},
+            "scientific occurrence order changed");
+    QVector<ApertureSurface> aperture;
+    require(layout.collectAperture({"/root/nested"}, Transform::Identity, aperture)
+            && aperture.size() == 1
+            && aperture[0].toSun.transformPoint(vec3d::Zero).z == 5.,
+            "disabled subtree must affect only solar aperture");
+    require(layout.collectAperture({"/root/nested/shared"}, Transform::Identity, aperture)
+            && aperture.size() == 1, "duplicate paths must both be excluded");
+    require(!layout.collectAperture({"/root"}, Transform::Identity, aperture)
+            && aperture.empty(), "disabled root must exclude the whole aperture");
+    require(layout.collectAperture({}, Transform::Identity, aperture)
+            && aperture.size() == 3, "shared surfaces lost from aperture");
+    const auto scene = layout.prepareScene();
+    PreparedIntersection hit;
+    require(scene->shapeCount() == 3
+            && scene->findNearestHit(Ray(vec3d(3., 0., 0.), vec3d::UnitZ), hit)
+            && hit.occurrence == 2 && hit.distance == 2.,
+            "shared-resource occurrence identity or tie order changed");
+    bool rejected = false;
+    nodes[0].children.push_back(2);
+    try { ScientificLayout invalid(nodes); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected, "scientific hierarchy accepted a multiply parented occurrence");
+    nodes[0].children.pop_back();
+    ScientificLayout unresolved(nodes);
+    rejected = false;
+    try { unresolved.traceLeaves(); }
+    catch (const std::domain_error&) { rejected = true; }
+    require(rejected, "scientific hierarchy accepted unresolved bounds");
+}
+
 void checkIndependentSimulation()
 {
     const auto plane = std::make_shared<const SurfaceGeometry>();
@@ -415,6 +486,7 @@ int main()
         checkGeometryModels();
         checkTrackingModels();
         checkIndependentSimulation();
+        checkScientificLayout();
         std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry, tracking and independent simulation\n";
         return 0;
     } catch (const std::exception& error) {

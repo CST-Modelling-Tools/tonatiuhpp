@@ -8,12 +8,15 @@
 #include "kernel/run/InstanceNode.h"
 #include "libraries/simulation/PreparedScene.h"
 
+class SceneLayoutAdapter;
+
 // Authored-model adapter. Only this boundary knows InstanceNode identity;
 // the numerical scene owns its geometry/resources and performs all traversal.
 class TONATIUH_KERNEL SceneBvh
 {
 public:
     explicit SceneBvh(const InstanceNode* layoutRoot);
+    explicit SceneBvh(SceneLayoutAdapter& adapter);
     ~SceneBvh();
     SceneBvh(const SceneBvh&) = delete;
     SceneBvh& operator=(const SceneBvh&) = delete;
@@ -27,6 +30,7 @@ public:
 
 private:
     struct Builder;
+    void initialize(SceneLayoutAdapter& adapter);
     struct Identity
     {
         InstanceNode* instance;

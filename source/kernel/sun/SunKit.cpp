@@ -1,3 +1,4 @@
+#include "libraries/simulation/ScientificLayout.h"
 #include "SunKit.h"
 
 #include "SunPosition.h"
@@ -18,6 +19,7 @@
 #include "scene/TSceneKit.h"
 #include "scene/TSeparatorKit.h"
 #include "kernel/run/InstanceNode.h"
+#include "kernel/run/SceneLayoutAdapter.h"
 #include "libraries/math/3D/Box3D.h"
 #include "libraries/math/3D/Matrix4x4.h"
 #include "libraries/math/3D/Transform.h"
@@ -159,20 +161,21 @@ bool SunKit::findTexture(int sizeX, int sizeY, InstanceNode* instanceRoot)
 {
     if (!instanceRoot) return false;
 
-    SunAperture* aperture = static_cast<SunAperture*>(getPart("aperture", false));
+    SceneLayoutAdapter adapter(instanceRoot, SceneLayoutAdapter::Placement::ExistingWorldWithAperture);
+    return findTexture(sizeX, sizeY, adapter.layout());
+}
+
+
+bool SunKit::findTexture(int sizeX, int sizeY, const ScientificLayout& layout)
+{
+    auto* aperture = static_cast<SunAperture*>(getPart("aperture", false));
     if (!aperture) return false;
-
-    QStringList disabledList = QString(aperture->disabledNodes.getValue().getString()).split(";", Qt::SkipEmptyParts);
-    QVector< QPair<TShapeKit*, Transform> > surfacesList;
-    instanceRoot->collectShapeTransforms(disabledList, surfacesList);
-    if (surfacesList.isEmpty()) return false;
-
+    const QStringList disabled = QString(aperture->disabledNodes.getValue().getString()).split(";", Qt::SkipEmptyParts);
     SbMatrix mr;
     mr.setRotate(m_transform->rotation.getValue());
-    Transform tSun = tgf::makeTransform(mr).inversed();
-    for (auto& s : surfacesList)
-        s.second = tSun*s.second;
-
-    aperture->findTexture(sizeX, sizeY, surfacesList);
+    const Transform tSun = tgf::makeTransform(mr).inversed();
+    QVector<ApertureSurface> surfaces;
+    if (!layout.collectAperture(disabled, tSun, surfaces)) return false;
+    aperture->findTexture(sizeX, sizeY, surfaces);
     return true;
 }
