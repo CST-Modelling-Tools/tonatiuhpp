@@ -2,6 +2,7 @@
 
 
 #include <exception>
+#include <stdexcept>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -159,6 +160,8 @@ void ScientificTraceExecutor::abortPartialStart(int submittedWorkers, int planne
     }
     pending.waitForFinished();
 }
+
+ulong ScientificTraceExecutor::rayChunkSize() { return kRayChunkSize; }
 
 QVector<ulong> ScientificTraceExecutor::chunkSizes(ulong rays)
 {
@@ -356,7 +359,9 @@ bool ScientificTraceExecutor::waitForFinished(ScientificTraceExecution* executio
 }
 
 ScientificTraceExecution ScientificTraceExecutor::start(PreparedScientificDocument&& document,
-    ulong rays, std::uint64_t masterSeed)
+    ulong rays, std::uint64_t masterSeed,
+    std::vector<std::pair<OccurrenceId, bool>> powerTargets,
+    ScientificRayTracer::HitCallback hit)
 {
     if (!document.scene || !document.illumination.solar || rays == 0) {
         ScientificTraceExecution failed;
@@ -371,20 +376,40 @@ ScientificTraceExecution ScientificTraceExecutor::start(PreparedScientificDocume
     struct NativeChunk
     {
         std::shared_ptr<const PreparedScientificDocument> input;
+        SurfacePowerSelectionFor<OccurrenceId> selection;
+        ScientificRayTracer::HitCallback hit;
+        struct InteractionSink {
+            SurfacePowerTallyFor<OccurrenceId>* tally;
+            void operator()(OccurrenceId id, bool front, MaterialInteraction event) const
+            { tally->record(id, front, event); }
+        };
         RayEnergyBudget operator()(StandardRandom& random, qulonglong firstRay,
-            ulong rays, std::vector<SurfacePowerCounts>&, std::atomic_bool& exportFailed) const
+            ulong rays, std::vector<SurfacePowerCounts>& counts, std::atomic_bool& exportFailed) const
         {
             const auto& light = input->illumination;
+            SurfacePowerTallyFor<OccurrenceId> tally{selection, counts};
+            ScientificRayTracer::InteractionCallback interaction;
+            if (!counts.empty()) interaction = InteractionSink{&tally};
             ScientificRayTracer tracer(*input->scene, SunOccurrence, light.aperture,
                 light.launchTransform, light.solar.get(), light.air.get(), &random,
-                {}, {}, &exportFailed, {}, {}, firstRay);
+                {}, {}, &exportFailed, hit, {}, firstRay, std::move(interaction));
             tracer(rays);
             return tracer.energyBudget();
         }
     };
     try {
-        return start(rays, masterSeed, 0,
-            NativeChunk{std::make_shared<const PreparedScientificDocument>(std::move(document))});
+        SurfacePowerSelectionFor<OccurrenceId> selection;
+        for (std::size_t i=0; i<powerTargets.size(); ++i) {
+            const auto [id, front] = powerTargets[i];
+            if (id < 2 || id-2 >= document.scene->shapeCount())
+                throw std::invalid_argument("Invalid native oriented surface occurrence.");
+            auto& slot = selection[id][front ? 1 : 0];
+            if (slot) throw std::invalid_argument("Duplicate native oriented surface occurrence.");
+            slot = i;
+        }
+        return start(rays, masterSeed, powerTargets.size(),
+            NativeChunk{std::make_shared<const PreparedScientificDocument>(std::move(document)),
+                std::move(selection), std::move(hit)});
     } catch (const std::exception& error) {
         ScientificTraceExecution failed;
         failed.errorMessage = QString("Could not start ray tracing: %1").arg(error.what());

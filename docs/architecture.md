@@ -292,3 +292,18 @@ existing project before adding functionality. Retain one implementation of
 CSP-specific physics. New dependencies need demonstrated benefit and
 portable maintenance; review redundant mathematical utilities separately
 from behavior-preserving migrations. See [AGENTS.md](../AGENTS.md).
+
+
+### Native file-based scientific CLI (M4.4.8 candidate)
+
+A separate CMake configuration, `TONATIUHPP_NATIVE_CLI_ONLY=ON`, builds the
+ordinary CLI target against the same numerical library without Coin or SoQt
+discovery. Its file-based session owns the prepared scientific document,
+dispatches the same parallel executor, resolves canonical paths to distinct
+scientific occurrences and writes the shared CLI and benchmark result formats.
+It does not load or traverse a renderer scene. Qt Qml still hosts scripts;
+native supported file-first operations do not require an editable Coin scene.
+The full compatibility build retains legacy authoring, photon export and
+plugin support. Native result metadata distinguishes the backend; this
+boundary is transitional, not a claim that the full GUI or all scripts
+are yet Coin independent. See [scientific migration](scientific-coin-independence.md).

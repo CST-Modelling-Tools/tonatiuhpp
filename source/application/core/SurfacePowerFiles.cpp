@@ -11,9 +11,11 @@
 #include <QJsonDocument>
 #include <QStringList>
 
-#include "core/RayTraceExecutor.h"
+#include "core/TraceResult.h"
+#ifndef TPP_NATIVE_CLI_ONLY
 #include "kernel/run/InstanceNode.h"
 #include "kernel/scene/TShapeKit.h"
+#endif
 
 namespace SurfacePowerFiles
 {
@@ -25,6 +27,7 @@ bool failParse(QString* errorMessage, const QString& message)
     return false;
 }
 
+#ifndef TPP_NATIVE_CLI_ONLY
 void collectSurfaceUrls(const InstanceNode* node, QMap<QString, int>& urls)
 {
     if (!node || !node->getNode())
@@ -34,6 +37,8 @@ void collectSurfaceUrls(const InstanceNode* node, QMap<QString, int>& urls)
     for (const InstanceNode* child : node->children())
         collectSurfaceUrls(child, urls);
 }
+
+#endif
 
 bool readJobObject(const QString& path, QJsonObject* job, QString* error)
 {
@@ -127,12 +132,15 @@ QJsonObject surfacePowerJson(const RayTraceExecutorResult& result,
 
 }
 
+#ifndef TPP_NATIVE_CLI_ONLY
 QMap<QString, int> catalog(const InstanceNode* layoutRoot)
 {
     QMap<QString, int> urls;
     collectSurfaceUrls(layoutRoot, urls);
     return urls;
 }
+
+#endif
 
 bool parseAnalysisParameters(const QJsonObject& document, SimulationConfig* configuration,
                              bool* updateTrackers, QString* error)
@@ -270,12 +278,14 @@ QJsonObject integratedSurfacePowerJson(const RayTraceExecutorResult& result)
         row.insert("side", surface.isFront ? QStringLiteral("front") : QStringLiteral("back"));
         surfaces.append(row);
     }
-    return QJsonObject{
+    QJsonObject json{
         {"schema_version", 2},
         {"input_power_w", result.inputPowerWatts()},
         {"power_per_ray_w", result.powerPerRay},
         {"surfaces", surfaces}
     };
+    if (!result.scientificBackend.isEmpty()) json.insert("scientific_backend", result.scientificBackend);
+    return json;
 }
 
 bool saveSurfacePowerResults(const QString& directory, const QString& scenePath,

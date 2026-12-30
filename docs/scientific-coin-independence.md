@@ -574,3 +574,42 @@ runs. M4.4.8 targets ordinary CLI loading and scientific result handling.
 Native receiver/export parity, authoring/plugin migration, consolidated
 performance and cross-platform/release gates remain open.
 No push or merge authorized.
+
+
+## M4.4.8 — Native file-based CLI (candidate)
+
+Configure `source` with `-DTONATIUHPP_NATIVE_CLI_ONLY=ON`, in a separate
+build directory. The regular `tonatiuhpp-cli` target links only
+TonatiuhppLibraries and the existing Qt Core, Gui and Qml dependencies;
+the CMake branch exits before discovery of Coin and SoQt. No Filament
+or display is needed. The numerical-only option remains available.
+
+The native build accepts the supported ASCII project subset, `validate-scene`,
+`list-surfaces`, `trace-scene --no-export` (including `--update-trackers`),
+`surface-power JOB.json`, `benchmark CONFIG.json`, and `run-script` for
+file-first scientific work. Script operations include `tn.validateScene`,
+`tn.traceScene`, `tn.startTrace` / `tn.cancelTrace` / `tn.finishTrace`,
+`tn.runBenchmark`, `tn.runSurfacePowerAnalysis` with explicit `scene`,
+`tn.writeJson`, print and DataObject. File paths in native script operations
+are resolved relative to the script. File-first traces preserve stored
+tracker placements unless explicitly asked to update them.
+
+The common executor's optional oriented-power selection now accepts prepared
+occurrence IDs, in addition to the compatibility adapter's pointer-to-ID
+mapping. Both use identical integer tallies and normalization. Native
+preparation reads a single document and uses trace-leaf order for occurrence
+identity (Sun = 1, surfaces start at 2). A missing or ambiguous target is an
+error, not a silently empty result. Native outputs include
+`scientific_backend: native`; legacy outputs retain their existing contract.
+The benchmark's existing receiver binning and binary grid format are shared.
+
+The standalone build is intentionally not yet a full replacement for the
+compatibility CLI. Imported Coin plugins, editable NodeObject scripts,
+live scene generation and File photon export are not supported in this build.
+Unsupported projects fail explicitly. Existing full builds retain these
+features; their exact baseline scientific comparisons must continue to pass.
+The native interpreter uses double precision placements, so exact equality
+of the native and compatibility field grids is not assumed. Compare native
+repeats exactly, compare native/compatibility absolute and relative scientific
+metrics, and retain the evidence for acceptance. Windows validation and
+cross-platform dependency/release acceptance are pending.

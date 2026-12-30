@@ -9,7 +9,13 @@
 
 class QJSEngine;
 class CorePluginRegistry;
+#ifdef TPP_NATIVE_CLI_ONLY
+class NativeScientificSession;
+using HeadlessTraceSession = NativeScientificSession;
+#else
 class SimulationSession;
+using HeadlessTraceSession = SimulationSession;
+#endif
 
 class HeadlessScriptApi : public QObject
 {
@@ -23,6 +29,9 @@ public:
     Q_INVOKABLE bool writeJson(const QString& fileName, const QJSValue& value);
     Q_INVOKABLE bool validateScene(const QString& fileName);
     Q_INVOKABLE int runBenchmark(const QString& configFileName);
+#ifdef TPP_NATIVE_CLI_ONLY
+    Q_INVOKABLE QJSValue runSurfacePowerAnalysis(const QJSValue& options);
+#endif
     Q_INVOKABLE QJSValue traceScene(const QJSValue& options);
     // No-export file-based async session: cancellation is explicit, and a
     // cancelled result never contains accepted scientific output fields.
@@ -47,7 +56,7 @@ private:
     QStringList m_errors;
     // A host can own at most one script-controlled trace at a time.
     // SimulationSession joins workers and releases scene/plugin pins on exit.
-    std::unique_ptr<SimulationSession> m_pendingTrace;
+    std::unique_ptr<HeadlessTraceSession> m_pendingTrace;
     QString m_pendingSceneFile;
     ulong m_pendingRays = 0;
     ulong m_pendingSeed = 0;

@@ -18,7 +18,7 @@
 #include "libraries/math/3D/Transform.h"
 #include "libraries/math/3D/vec3d.h"
 
-struct SurfacePowerTally;
+#include "kernel/run/SurfacePowerTally.h"
 class InstanceNode;
 class SceneBvh;
 struct Photon;

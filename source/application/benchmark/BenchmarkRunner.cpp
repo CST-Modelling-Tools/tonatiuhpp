@@ -25,10 +25,16 @@
 #include <QThreadPool>
 #include <QtEndian>
 
+#include "core/TraceResult.h"
+#ifdef TPP_NATIVE_CLI_ONLY
+#include "core/NativeScientificSession.h"
+#else
 #include "core/RayTraceExecutor.h"
 #include "core/SimulationSession.h"
 #include "core/TracePreparation.h"
 #include "kernel/run/RayTracer.h"
+#endif
+#include "libraries/simulation/ScientificTraceExecutor.h"
 #include "libraries/math/gcf.h"
 
 namespace
@@ -441,7 +447,8 @@ public:
     {
     }
 
-    void onHit(const RayTracerHit& hit)
+    template<class Hit>
+    void onHit(const Hit& hit)
     {
         if (hit.isFront != m_targetSideIsFront)
             return;
@@ -558,7 +565,8 @@ public:
     {
     }
 
-    void operator()(const RayTracerHit& hit) const
+    template<class Hit>
+    void operator()(const Hit& hit) const
     {
         // Hits are accumulated per worker thread and merged after tracing.
         if (!m_state || !m_state->accumulators || m_state->accumulators->empty())
@@ -767,10 +775,12 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
         fail(errorMessage, QString("Unsupported benchmark: %1.").arg(config.benchmark));
         return 1;
     }
+#ifndef TPP_NATIVE_CLI_ONLY
     if (!scene) {
         fail(errorMessage, "Scene is not loaded.");
         return 1;
     }
+#endif
 
     const QDir configDir = QFileInfo(configFileName).absoluteDir();
     const QString sceneFileName = resolveRelativePath(configDir, config.sceneFile);
@@ -813,13 +823,26 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
         out << "flux_grid_binary_output_file: " << fluxGridBinaryOutputFileName << Qt::endl;
 
     std::vector<BenchmarkAccumulator> threadAccumulators;
-    const qulonglong taskCount = RayTraceExecutor::taskCountForRays(config.rays);
+    const qulonglong taskCount = ScientificTraceExecutor::taskCountForRays(config.rays);
     const qulonglong poolThreadCount = static_cast<qulonglong>(qMax(1, QThreadPool::globalInstance()->maxThreadCount()));
     const qulonglong accumulatorCount = qMax<qulonglong>(1, qMin(taskCount, poolThreadCount));
     threadAccumulators.reserve(static_cast<size_t>(accumulatorCount));
     for (qulonglong index = 0; index < accumulatorCount; ++index)
         threadAccumulators.emplace_back(config);
 
+#ifdef TPP_NATIVE_CLI_ONLY
+    NativeScientificSession session;
+    QString traceError;
+    SimulationConfig nativeConfig;
+    nativeConfig.rays = config.rays;
+    nativeConfig.masterSeed = config.seed;
+    const auto hitState = std::make_shared<BenchmarkHitState>(&threadAccumulators);
+    const BenchmarkHitCallback callback(hitState);
+    if (!session.prepare(sceneFileName, nativeConfig, false, &traceError, callback)
+        || !session.start(&traceError) || !session.waitForFinished(&traceError))
+        return fail(errorMessage, QString("Benchmark trace failed: %1").arg(traceError)), 1;
+    const auto& traceResult = session.result();
+#else
     SimulationSession session;
     QString traceError;
     const std::shared_ptr<BenchmarkHitState> hitState = std::make_shared<BenchmarkHitState>(&threadAccumulators);
@@ -840,6 +863,7 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
         return fail(errorMessage, QString("Benchmark trace failed: %1").arg(traceError)), 1;
     }
     const RayTraceExecutorResult& traceResult = session.result();
+#endif
     if (!std::isfinite(traceResult.powerPerRay) || traceResult.powerPerRay < 0.)
         return fail(errorMessage, "Benchmark trace produced invalid power-per-ray."), 1;
 
@@ -883,6 +907,7 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
 
     QJsonObject result;
     result["schema_version"] = 1;
+    if (!traceResult.scientificBackend.isEmpty()) result["scientific_backend"] = traceResult.scientificBackend;
     result["benchmark"] = config.benchmark;
     result["scene_file"] = sceneFileName;
     result["rays"] = static_cast<double>(config.rays);

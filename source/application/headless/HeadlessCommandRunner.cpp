@@ -18,21 +18,26 @@
 #include <QTextStream>
 
 #include "benchmark/BenchmarkRunner.h"
+#include "core/SurfacePowerFiles.h"
+#include "core/TraceResult.h"
+#include "headless/HeadlessScriptHost.h"
+#include "updater/IfwUpdateService.h"
+#ifdef TPP_NATIVE_CLI_ONLY
+#include "core/NativeScientificSession.h"
+#else
 #include "core/CorePluginRegistry.h"
 #include "core/PhotonExportFileService.h"
 #include "core/RayTraceExecutor.h"
 #include "core/SimulationSession.h"
-#include "core/SurfacePowerFiles.h"
 #include "core/SceneLoader.h"
 #include "core/SceneInstanceBuilder.h"
 #include "core/TracePreparation.h"
 #include "core/TonatiuhCore.h"
-#include "headless/HeadlessScriptHost.h"
-#include "updater/IfwUpdateService.h"
 #include "kernel/photons/PhotonsAbstract.h"
 #include "kernel/photons/PhotonsBuffer.h"
 #include "kernel/photons/PhotonsSettings.h"
 #include "kernel/run/InstanceNode.h"
+#endif
 
 namespace
 {
@@ -66,6 +71,7 @@ struct UpdateCheckCompletion
     }
 };
 
+#ifndef TPP_NATIVE_CLI_ONLY
 // The direct CLI and scripted hosts now share widget-free factory lookup,
 // strict output-directory validation and explicit exporter/plugin ownership.
 using PhotonExporterPlugin = PhotonExportFileService::Plugin;
@@ -98,6 +104,8 @@ bool createPhotonFileExporter(const QString& directory,
     plugin->exporter->setPhotonSettings(settings);
     return true;
 }
+
+#endif
 
 bool failParse(QString* errorMessage, const QString& message)
 {
@@ -202,6 +210,14 @@ int HeadlessCommandRunner::validateScene(const QString& fileName) const
     QTextStream out(stdout);
     QTextStream err(stderr);
 
+#ifdef TPP_NATIVE_CLI_ONLY
+    QString errorMessage;
+    if (!ScientificProjectReader::read(fileName, &errorMessage,
+            ScientificProjectReader::TrackerPolicy::UseStoredPlacements)) {
+        err << "Scene validation failed: " << errorMessage << Qt::endl;
+        return 1;
+    }
+#else
     TonatiuhCore::initializeCoin();
     CorePluginRegistry plugins;
     initializeSceneServices(fileName, &plugins);
@@ -213,6 +229,7 @@ int HeadlessCommandRunner::validateScene(const QString& fileName) const
         return 1;
     }
 
+#endif
     out << "Scene validation succeeded: " << QFileInfo(fileName).absoluteFilePath() << Qt::endl;
     return 0;
 }
@@ -226,6 +243,16 @@ int HeadlessCommandRunner::listSurfaces(const QStringList& args) const
     const QString catalogPath = QFileInfo(args[2]).absoluteFilePath();
     if (QFileInfo::exists(catalogPath) || QFileInfo(catalogPath).isSymLink())
         return printUsageError("Catalog output must be a new file.");
+#ifdef TPP_NATIVE_CLI_ONLY
+    QString error;
+    auto scene = ScientificProjectReader::read(args[0], &error,
+        ScientificProjectReader::TrackerPolicy::UseStoredPlacements);
+    if (!scene) {
+        err << "Scene load failed: " << error << Qt::endl;
+        return 1;
+    }
+    const auto urls = NativeScientificSession::catalog(scene->layout());
+#else
     TonatiuhCore::initializeCoin();
     CorePluginRegistry plugins;
     initializeSceneServices(args[0], &plugins);
@@ -241,12 +268,16 @@ int HeadlessCommandRunner::listSurfaces(const QStringList& args) const
         return 1;
     }
     const auto urls = SurfacePowerFiles::catalog(tree.layoutRoot);
+#endif
     QJsonArray rows;
     for (auto it = urls.cbegin(); it != urls.cend(); ++it)
         rows.append(QJsonObject{{"surface_url", it.key()}, {"occurrence_count", it.value()},
                                 {"selectable", it.value() == 1 && !it.key().isEmpty()}});
-    const QJsonObject catalog{{"schema_version", 1},
+    QJsonObject catalog{{"schema_version", 1},
         {"scene_file", QFileInfo(args[0]).absoluteFilePath()}, {"surfaces", rows}};
+#ifdef TPP_NATIVE_CLI_ONLY
+    catalog.insert("scientific_backend", "native");
+#endif
     if (!SurfacePowerFiles::writeNewJson(catalogPath, catalog, &error)) {
         err << error << Qt::endl;
         return 1;
@@ -294,6 +325,36 @@ int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
     if (fileResults && !SurfacePowerFiles::validateNewResultDirectory(parsed.surfacePowerOutputDirectory, &errorMessage))
         return printUsageError(errorMessage);
 
+#ifdef TPP_NATIVE_CLI_ONLY
+    const QString sceneFilePath = QFileInfo(parsed.sceneFileName).absoluteFilePath();
+    if (!parsed.noExport || !parsed.photonExportDirectory.isEmpty())
+        return printUsageError("Native CLI does not yet support File photon export; use --no-export or the compatibility build.");
+    NativeScientificSession session;
+    SimulationConfig config;
+    config.rays = parsed.rays;
+    config.masterSeed = parsed.seed;
+    config.surfacePowerTargets = parsed.surfacePowerTargets;
+    if (!session.prepare(parsed.sceneFileName, config, parsed.updateTrackers, &errorMessage)) {
+        err << "Trace failed: " << errorMessage << Qt::endl;
+        return 1;
+    }
+    out << "scientific_backend: native" << Qt::endl;
+    if (!fileResults) {
+        out << "Tracing scene: " << sceneFilePath << Qt::endl;
+        out << "scene_file: " << sceneFilePath << Qt::endl;
+        out << "rays: " << parsed.rays << Qt::endl;
+        out << "seed: " << parsed.seed << Qt::endl;
+        out << "photon_export: false" << Qt::endl;
+        out << "export_path: none" << Qt::endl;
+        if (parsed.updateTrackers) out << "tracker_update: enabled" << Qt::endl;
+    }
+    out << "Tracing " << parsed.rays << " rays..." << Qt::endl;
+    if (!session.start(&errorMessage) || !session.waitForFinished(&errorMessage)) {
+        err << "Trace failed: " << errorMessage << Qt::endl;
+        return 1;
+    }
+    const auto& result = session.result();
+#else
     TonatiuhCore::initializeCoin();
     auto plugins = std::make_shared<CorePluginRegistry>();
     initializeSceneServices(parsed.sceneFileName, plugins.get());
@@ -372,8 +433,9 @@ int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
         err << "Photon export failed to finish writing." << Qt::endl;
         return 1;
     }
+#endif
     if (fileResults) {
-        if (session.state() != SimulationSession::State::Completed || result.surfacePower.empty()) {
+        if (session.state() != decltype(session)::State::Completed || result.surfacePower.empty()) {
             err << "Surface power trace did not complete." << Qt::endl;
             return 1;
         }
@@ -400,6 +462,12 @@ int HeadlessCommandRunner::traceScene(const TraceSceneArguments& parsed) const
     out << "worker_count: " << result.workerCount << Qt::endl;
     out << "chunk_count: " << result.chunkCount << Qt::endl;
     out << "chunk_size: " << result.chunkSize << Qt::endl;
+#ifdef TPP_NATIVE_CLI_ONLY
+    out << "surface_absorbed: " << result.energyBudget.surfaceAbsorbed << Qt::endl;
+    out << "air_absorbed: " << result.energyBudget.airAbsorbed << Qt::endl;
+    out << "escaped: " << result.energyBudget.escaped << Qt::endl;
+    out << "power_per_ray_w: " << result.powerPerRay << Qt::endl;
+#endif
     return 0;
 }
 
@@ -418,6 +486,9 @@ int HeadlessCommandRunner::benchmark(const QStringList& args) const
         return 1;
     }
 
+#ifdef TPP_NATIVE_CLI_ONLY
+    const int result = benchmarkRunner.run(args[0], nullptr, &errorMessage);
+#else
     TonatiuhCore::initializeCoin();
     CorePluginRegistry plugins;
     initializeSceneServices(sceneFileName, &plugins);
@@ -429,6 +500,7 @@ int HeadlessCommandRunner::benchmark(const QStringList& args) const
     }
 
     const int result = benchmarkRunner.run(args[0], scene.get(), &errorMessage);
+#endif
     if (result != 0)
         err << "Benchmark failed: " << errorMessage << Qt::endl;
     return result;
@@ -443,12 +515,15 @@ int HeadlessCommandRunner::runScript(const QStringList& args) const
     return host.runScript(args[0]);
 }
 
+#ifndef TPP_NATIVE_CLI_ONLY
 void HeadlessCommandRunner::initializeSceneServices(const QString& fileName, CorePluginRegistry* plugins) const
 {
     if (plugins)
         plugins->loadScenePlugins(TonatiuhCore::pluginSearchPaths(QCoreApplication::applicationDirPath()));
     TonatiuhCore::setProjectSearchPaths(fileName);
 }
+
+#endif
 
 bool HeadlessCommandRunner::parseTraceSceneArguments(const QStringList& args, TraceSceneArguments* parsed, QString* errorMessage) const
 {
@@ -552,12 +627,17 @@ bool HeadlessCommandRunner::parseTraceSceneArguments(const QStringList& args, Tr
     if ((parsed->hasPhotonFileName || parsed->hasPhotonFileSize) &&
         parsed->photonExportDirectory.isEmpty())
         return failParse(errorMessage, "File options require --photon-export-dir PATH.");
+#ifdef TPP_NATIVE_CLI_ONLY
+    if (!parsed->photonExportDirectory.isEmpty())
+        return failParse(errorMessage, "Native CLI does not support File photon export.");
+#else
     if (!parsed->photonExportDirectory.isEmpty()) {
         if (!PhotonExportFileService::validateFileOptions(
                 parsed->photonFileName, parsed->photonFileSize, errorMessage))
             return false;
     }
 
+#endif
     return true;
 }
 
@@ -592,6 +672,10 @@ void HeadlessCommandRunner::printUsage() const
 {
     QTextStream out(stdout);
     out << "Tonatiuh++ headless mode" << Qt::endl;
+#ifdef TPP_NATIVE_CLI_ONLY
+    out << "Native scientific backend (no Coin3D). Supported ASCII projects only. "
+           "File photon export and editable scene scripting require the compatibility build." << Qt::endl;
+#endif
     out << Qt::endl;
     out << "Usage:" << Qt::endl;
     out << "  tonatiuhpp-cli --help" << Qt::endl;

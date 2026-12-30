@@ -13,6 +13,7 @@
 #include "libraries/TonatiuhLibraries.h"
 #include "libraries/simulation/RayEnergyBudget.h"
 #include "libraries/simulation/SurfacePowerCounts.h"
+#include "libraries/simulation/ScientificRayTracer.h"
 
 class StandardRandom;
 struct PreparedScientificDocument;
@@ -62,6 +63,7 @@ public:
     ScientificTraceExecutor(const ScientificTraceExecutor&) = delete;
     ScientificTraceExecutor& operator=(const ScientificTraceExecutor&) = delete;
 
+    static ulong rayChunkSize();
     static QVector<ulong> chunkSizes(ulong rays);
     static qulonglong taskCountForRays(ulong rays);
     static int workerCountForRays(ulong rays);
@@ -69,9 +71,12 @@ public:
     ScientificTraceExecution start(ulong rays, std::uint64_t masterSeed,
         std::size_t powerTargetCount, TraceChunk traceChunk);
     // Native non-recording execution: takes ownership of the prepared
-    // scientific document. Export and oriented selections are adapter policy.
+    // scientific document. File export remains adapter policy. A selection
+    // uses prepared occurrence IDs; the caller resolves authored identities.
     ScientificTraceExecution start(PreparedScientificDocument&& document,
-        ulong rays, std::uint64_t masterSeed);
+        ulong rays, std::uint64_t masterSeed,
+        std::vector<std::pair<OccurrenceId, bool>> powerTargets = {},
+        ScientificRayTracer::HitCallback hit = {});
     // As in the compatibility session, successful worker completion is not
     // sufficient to accept a cancelled or export-failed run. Check the
     // future, exportFailed(), and completed ray/chunk counts as well.

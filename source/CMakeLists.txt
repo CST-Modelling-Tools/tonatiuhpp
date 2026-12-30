@@ -183,9 +183,29 @@ endif()
 # Build the actual numerical library without Coin discovery or linkage.
 # This is an independently consumable scientific component, not a second kernel.
 option(TONATIUHPP_NUMERICAL_ONLY "Build the Coin-independent numerical library only" OFF)
-if(TONATIUHPP_NUMERICAL_ONLY)
+option(TONATIUHPP_NATIVE_CLI_ONLY "Build the native file-based CLI without Coin or SoQt" OFF)
+if(TONATIUHPP_NUMERICAL_ONLY OR TONATIUHPP_NATIVE_CLI_ONLY)
   find_package(Qt6 REQUIRED COMPONENTS Core Gui)
   add_subdirectory(libraries)
+  if(TONATIUHPP_NATIVE_CLI_ONLY)
+    find_package(Qt6 REQUIRED COMPONENTS Qml)
+    add_executable(tonatiuhpp-cli
+      application/headless/CliMain.cpp
+      application/headless/HeadlessCommandRunner.cpp application/headless/HeadlessCommandRunner.h
+      application/headless/HeadlessScriptHost.cpp application/headless/HeadlessScriptHost.h
+      application/script/ScriptHost.cpp application/script/ScriptHost.h
+      application/script/DataObject.cpp application/script/DataObject.h
+      application/updater/IfwUpdateService.cpp application/updater/IfwUpdateService.h
+      application/core/NativeScientificSession.cpp application/core/NativeScientificSession.h
+      application/core/SurfacePowerFiles.cpp application/core/SurfacePowerFiles.h
+      application/benchmark/BenchmarkRunner.cpp application/benchmark/BenchmarkRunner.h)
+    target_include_directories(tonatiuhpp-cli PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/application"
+      "${CMAKE_CURRENT_SOURCE_DIR}/libraries")
+    target_link_libraries(tonatiuhpp-cli PRIVATE TonatiuhppLibraries Qt6::Core Qt6::Gui Qt6::Qml)
+    target_compile_definitions(tonatiuhpp-cli PRIVATE TPP_NATIVE_CLI_ONLY APP_VERSION="${CMAKE_PROJECT_VERSION}")
+    install(TARGETS tonatiuhpp-cli RUNTIME DESTINATION "${GLOBAL_INSTALL_BIN_DIR}")
+  endif()
   if(BUILD_TESTING)
     add_executable(tonatiuhpp_prepared_aperture_test
       ../tests/scientific/PreparedSunApertureTest.cpp)
