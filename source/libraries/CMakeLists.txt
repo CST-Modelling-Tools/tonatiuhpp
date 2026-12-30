@@ -58,6 +58,8 @@ set(HEADERS
     simulation/ScientificWorld.h
     simulation/PreparedScene.h
     simulation/ScientificRayTracer.h
+    simulation/ScientificTraceExecutor.h
+    simulation/SurfacePowerCounts.h
     simulation/RayEnergyBudget.h
     simulation/RayHistoryTermination.h
     tracking/ArmatureJoint.h
@@ -106,6 +108,7 @@ set(SOURCES
     simulation/ScientificDocument.cpp
     simulation/PreparedScene.cpp
     simulation/ScientificRayTracer.cpp
+    simulation/ScientificTraceExecutor.cpp
     sun/PreparedSunAperture.cpp
     sun/sunpos.cpp
 )

@@ -7,6 +7,8 @@
 #include "libraries/geometry/TriangleMeshGeometry.h"
 #include "libraries/tracking/TrackerSolvers.h"
 #include "libraries/simulation/ScientificRayTracer.h"
+#include "libraries/simulation/ScientificTraceExecutor.h"
+#include <QThreadPool>
 #include "libraries/simulation/ScientificLayout.h"
 #include "libraries/simulation/ScientificDocument.h"
 #include "libraries/random/StandardRandom.h"
@@ -723,6 +725,72 @@ TSceneKit {
     std::cout << "PASS: independent persisted scientific interpretation, shared occurrences, trace and rejection cases; actual field 3944 surfaces\n";
 }
 
+// The native numerical target now runs the same chunk scheduler as the
+// application. Compare real optical outcomes against explicit sequential
+// chunk streams, including a non-full final chunk and different pool sizes.
+void checkParallelScientificExecution(const QString& repository)
+{
+    using Policy = ScientificProjectReader::TrackerPolicy;
+    QString error;
+    auto document = ScientificProjectReader::read(
+        repository+"/examples/benchmarks/benchmark_heliostat_field_v1.tnhpp",
+        &error, Policy::UseStoredPlacements);
+    if (!document) throw std::runtime_error(error.toStdString());
+    constexpr ulong rays = 20137;
+    constexpr std::uint64_t seed = 12345;
+    auto input = document->prepare(200, 200);
+    RayEnergyBudget expected;
+    std::uint64_t firstRay = 0;
+    const auto chunks = ScientificTraceExecutor::chunkSizes(rays);
+    require(chunks.size()==3 && chunks[0]==10000 && chunks[1]==10000 &&
+        chunks[2]==137, "chunk partition changed");
+    for (qsizetype i=0; i<chunks.size(); ++i) {
+        StandardRandom random(StandardRandom::deriveChunkSeed(seed, i));
+        const auto& light = input.illumination;
+        ScientificRayTracer tracer(*input.scene, SunOccurrence, light.aperture,
+            light.launchTransform, light.solar.get(), light.air.get(), &random,
+            {}, {}, nullptr, {}, {}, firstRay);
+        tracer(chunks[i]);
+        const auto budget = tracer.energyBudget();
+        require(budget.matches(chunks[i]), "serial chunk accounting failed");
+        expected.launched += budget.launched;
+        expected.surfaceAbsorbed += budget.surfaceAbsorbed;
+        expected.airAbsorbed += budget.airAbsorbed;
+        expected.escaped += budget.escaped;
+        firstRay += chunks[i];
+    }
+    require(expected.matches(rays) && expected.surfaceAbsorbed>0,
+        "serial reference did not trace the actual field");
+
+    auto* pool = QThreadPool::globalInstance();
+    struct RestorePoolLimit {
+        QThreadPool* pool;
+        int original;
+        ~RestorePoolLimit() { pool->setMaxThreadCount(original); }
+    } restore{pool, pool->maxThreadCount()};
+    ScientificTraceExecutor executor;
+    auto invalid = executor.start(std::move(input), 0, seed);
+    require(!invalid.started && !executor.isRunning(), "zero-ray execution accepted");
+    for (int workers : {1, 4}) {
+        pool->setMaxThreadCount(workers);
+        auto execution = executor.start(document->prepare(200, 200), rays, seed);
+        if (!execution.started) throw std::runtime_error(execution.errorMessage.toStdString());
+        require(executor.isRunning(), "active execution state lost");
+        auto duplicate = executor.start(document->prepare(200, 200), rays, seed);
+        require(!duplicate.started, "overlapping execution was accepted");
+        require(executor.waitForFinished(&execution, &error), "native parallel execution failed");
+        require(!executor.isRunning() && !executor.exportFailed() &&
+            !execution.future.isCanceled() && execution.fullyCompletedRays==rays &&
+            execution.fullyCompletedChunks==3 && execution.energyBudget.matches(rays),
+            "incomplete native parallel execution");
+        require(execution.energyBudget.surfaceAbsorbed==expected.surfaceAbsorbed &&
+            execution.energyBudget.airAbsorbed==expected.airAbsorbed &&
+            execution.energyBudget.escaped==expected.escaped,
+            "parallel scientific outcomes differ from serial chunk streams");
+    }
+    std::cout << "PASS: Coin-independent parallel actual-field execution, stable chunk streams and terminal accounting; 1/4 pool threads\n";
+}
+
 void checkIndependentTracking(const QString& repository)
 {
     using Policy=ScientificProjectReader::TrackerPolicy;
@@ -843,6 +911,7 @@ int main(int argc, char** argv)
         checkProjectPersistence(QString::fromLocal8Bit(argv[1]));
         checkIndependentProjectInterpretation(QString::fromLocal8Bit(argv[1]));
         checkIndependentTracking(QString::fromLocal8Bit(argv[1]));
+        checkParallelScientificExecution(QString::fromLocal8Bit(argv[1]));
         std::cout << "PASS: prepared aperture, atmosphere, solar distributions, optical materials, geometry, tracking and independent simulation\n";
         return 0;
     } catch (const std::exception& error) {

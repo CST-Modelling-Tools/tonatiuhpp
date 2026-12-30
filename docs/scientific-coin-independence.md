@@ -543,3 +543,34 @@ and plugin migration, direct native receiver flux-grid equivalence,
 consolidated performance, cross-platform verification and final release
 gates remain pending.
 No push or merge authorized.
+
+## M4.4.7 — Coin-independent parallel scientific execution (local acceptance closed)
+
+The existing worker scheduling implementation is now owned by the
+numerical library: stable 10,000-ray chunks, per-chunk MT19937-64 seed
+derivation, worker-local surface-power counters, completed-ray terminal
+accounting, cancellation, progress and lifetime management. The legacy
+RayTraceExecutor is an adapter that binds prepared occurrence identities,
+photon buffers and output callbacks; it no longer implements scheduling.
+A separate overload of the same scheduler takes ownership of an immutable
+prepared ScientificDocument and invokes the same ScientificRayTracer
+directly. The native overload supports non-recording simulations; it
+does not yet replace legacy photon and oriented-receiver export workflows.
+This is not a second ray tracer or an alternate worker scheduler.
+No change to the Qt/Eigen dependency policy or file formats.
+
+Windows local automated acceptance passed: the independent numerical
+build/test and DLL import inspection, including the real stored-placement
+field, serial chunk streams, one/four pool threads, partial final chunk,
+zero-ray/overlap rejection and terminal counts. All 237 native CTests
+(190 scientific), including lifecycle and oriented-power checks, and all
+26 exact compatibility-path comparisons passed with exact binary field
+flux-grid equality. The matched 10-million-ray benchmark preserved receiver
+power with +4.45% elapsed time and -4.26% throughput. See PROJECT_STATUS.md
+for evidence and timing limitations; controlled stable-release comparison
+remains required.
+A successful worker wait alone does not accept cancelled or incomplete
+runs. M4.4.8 targets ordinary CLI loading and scientific result handling.
+Native receiver/export parity, authoring/plugin migration, consolidated
+performance and cross-platform/release gates remain open.
+No push or merge authorized.

@@ -12,7 +12,7 @@
 #include <QString>
 #include <qglobal.h>
 
-#include "kernel/run/RayEnergyBudget.h"
+#include "libraries/simulation/ScientificTraceExecutor.h"
 #include "kernel/run/SurfacePowerTally.h"
 
 class InstanceNode;
@@ -24,7 +24,6 @@ class SunShape;
 class RayTraceExecutor;
 class PreparedTraceContext;
 struct RayTracerHit;
-struct RayTraceWorkerState;
 
 struct IntegratedSurfacePower
 {
@@ -64,82 +63,39 @@ struct RayTraceExecutorResult
     double inputPowerWatts() const { return sunApertureArea * irradiance; }
 };
 
-struct RayTraceExecution
+struct RayTraceExecution : ScientificTraceExecution
 {
-private:
-    // Declared before the future so prepared worker inputs are destroyed after
-    // the future state if a handle is released unexpectedly.
-    std::shared_ptr<PreparedTraceContext> preparedContext;
-
-public:
     RayTraceExecution() = default;
-    RayTraceExecution(const RayTraceExecution&) = delete;
-    RayTraceExecution& operator=(const RayTraceExecution&) = delete;
-    RayTraceExecution(RayTraceExecution&& other):
-        preparedContext(std::move(other.preparedContext)),
-        started(other.started),
-        future(std::move(other.future)),
-        errorMessage(std::move(other.errorMessage)),
-        fullyCompletedRays(other.fullyCompletedRays),
-        fullyCompletedChunks(other.fullyCompletedChunks),
-        energyBudget(other.energyBudget),
-        surfacePowerCounts(std::move(other.surfacePowerCounts)),
-        owner(other.owner)
-    {
-        other.started = false;
-        other.owner = nullptr;
-    }
+    RayTraceExecution(ScientificTraceExecution&& execution,
+                      std::shared_ptr<PreparedTraceContext> context):
+        ScientificTraceExecution(std::move(execution)), preparedContext(std::move(context)) {}
+    RayTraceExecution(RayTraceExecution&&) = default;
     RayTraceExecution& operator=(RayTraceExecution&&) = delete;
-
-    bool started = false;
-    QFuture<void> future;
-    QString errorMessage;
-    // Only full chunks count. A failed mid-chunk exporter never inflates these.
-    qulonglong fullyCompletedRays = 0;
-    qulonglong fullyCompletedChunks = 0;
-    RayEnergyBudget energyBudget;
-    std::vector<SurfacePowerCounts> surfacePowerCounts;
     const PreparedTraceContext* context() const { return preparedContext.get(); }
 
 private:
-    const RayTraceExecutor* owner = nullptr;
-    friend class RayTraceExecutor;
+    std::shared_ptr<PreparedTraceContext> preparedContext;
 };
 
 class RayTraceExecutor
 {
 public:
     RayTraceExecutor() = default;
-    ~RayTraceExecutor() noexcept;
     RayTraceExecutor(const RayTraceExecutor&) = delete;
     RayTraceExecutor& operator=(const RayTraceExecutor&) = delete;
-
     using ProgressCallback = std::function<void(const QString&)>;
     using HitCallback = std::function<void(const RayTracerHit&)>;
-
-    // Retained for source compatibility; returns the fixed-size chunks
-    // acquired dynamically by long-lived global-pool workers.
-    static QVector<ulong> guiRaysPerThread(ulong rays);
-    static qulonglong taskCountForRays(ulong rays);
-    static int workerCountForRays(ulong rays);
-
-    // One executor instance supports one active execution at a time. Every
-    // successful launch must be completed through waitForFinished().
+    static QVector<ulong> guiRaysPerThread(ulong rays) { return ScientificTraceExecutor::chunkSizes(rays); }
+    static qulonglong taskCountForRays(ulong rays) { return ScientificTraceExecutor::taskCountForRays(rays); }
+    static int workerCountForRays(ulong rays) { return ScientificTraceExecutor::workerCountForRays(rays); }
     RayTraceExecution start(PreparedTraceContext&& context);
-
-    bool waitForFinished(RayTraceExecution* execution, QString* errorMessage = nullptr) noexcept;
-    bool isRunning() const { return m_active.load(); }
-
-    bool exportFailed() const { return m_exportFailed.load(); }
+    bool waitForFinished(RayTraceExecution* execution, QString* errorMessage = nullptr) noexcept
+    { return m_executor.waitForFinished(execution, errorMessage); }
+    bool isRunning() const { return m_executor.isRunning(); }
+    bool exportFailed() const { return m_executor.exportFailed(); }
 
 private:
-    // If task submission fails after some workers start, cancel and join
-    // the submitted subset before dropping callbacks or buffers.
-    void abortPartialStart(int submittedWorkers, int plannedWorkers) noexcept;
-
+    // The scheduler cancels and joins before the photon mutex is destroyed.
     QMutex m_photonBufferMutex;
-    std::atomic_bool m_active{false};
-    std::atomic_bool m_exportFailed{false};
-    std::shared_ptr<RayTraceWorkerState> m_workerState;
-    std::shared_ptr<PreparedTraceContext> m_activeContext;
+    ScientificTraceExecutor m_executor;
 };

@@ -167,6 +167,19 @@ the actual large field. The compatibility-path timing variation is
 documented in PROJECT_STATUS.md; consolidated performance, remaining
 Coin dependency closure and cross-platform verification remain pending.
 
+M4.4.7 moves the existing parallel chunk executor to TonatiuhppLibraries.
+Both the compatibility session and a prepared native document use the
+same Qt Core worker pool, fixed chunk seeds and terminal accounting.
+The compatibility adapter still maps occurrence identities, photon
+exports and oriented surface selections. The native entry supports
+non-recording execution without Coin; ordinary CLI loading remains
+Coin-backed. Windows local M4.4.7 acceptance passed (independent
+numerical validation, 237 native CTests, 26 exact scientific comparisons
+and exact reduced-ray field flux grid). The measured compatibility-path
+performance variation is documented in PROJECT_STATUS.md. M4.4.8 targets
+ordinary CLI integration; consolidated performance, cross-platform and
+remaining dependency closure gates stay open.
+
 ## Production and assessment boundary (v0.1.8.33 candidate)
 
 The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.
