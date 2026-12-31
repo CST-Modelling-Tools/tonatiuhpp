@@ -59,6 +59,20 @@ TSceneKit {
         require(initial.snapshot.scene.meshes().front().triangles==next.snapshot.scene.meshes().front().triangles,
             "Placement changed presentation topology");
         require(!edited->setTransformField(path,"scale","0 1 1",&error),"Singular placement accepted");
+        const auto root=edited->scientific()->layout().node(0).path;
+        require(edited->appendChild(root,"Extra","TSeparatorKit","{ group Group {} }",&error),qPrintable(error));
+        QByteArray type,body;
+        require(edited->copyNode(path,type,body,&error),qPrintable(error));
+        const auto beforeCopy=edited->project().bytes();
+        require(!edited->appendChild(root,"Mirror",type,body,&error),"Duplicate accepted");
+        require(beforeCopy==edited->project().bytes(),"Rejected edit mutated project");
+        require(edited->appendChild(root,"Copy",type,body,&error),qPrintable(error));
+        require(makeNativePresentation(*edited).snapshot.authoredCount==2,"Copy not published");
+        require(edited->removeNode(root+"/Copy",&error),qPrintable(error));
+        require(makeNativePresentation(*edited).snapshot.authoredCount==1,"Delete not published");
+        require(edited->setWorldCamera("{ position 2 -10 8 rotation 0 -35 perspective TRUE angle 45 orthographicHeight 32 }",&error),qPrintable(error));
+        const auto camera=makeNativePresentation(*edited).snapshot.world.camera;
+        require(camera && camera->angle==45 && camera->position.x==2,"Saved camera not published");
         std::cout<<"Native presentation and transactional edit passed.\n";
         return 0;
     } catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }

@@ -3,7 +3,7 @@
 
 #include <gtest/gtest.h>
 
-#include "kernel/run/RayEnergyBudget.h"
+#include "libraries/simulation/RayEnergyBudget.h"
 
 TEST(RayEnergyBudget, AccountsEachCompletedOutcomeExactlyOnce)
 {

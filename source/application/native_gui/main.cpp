@@ -68,10 +68,16 @@ public:
         auto* edit=menuBar()->addMenu("&Edit");
         edit->addAction("Edit node body...",this,&NativeWindow::editBody);
         edit->addAction("Edit translation...",this,&NativeWindow::translate);
+        edit->addAction("Insert group...",this,&NativeWindow::insertGroup);
+        edit->addAction("Insert planar surface...",this,&NativeWindow::insertSurface);
+        edit->addAction("Copy node",this,&NativeWindow::copyNode);
+        edit->addAction("Paste node...",this,&NativeWindow::pasteNode);
+        edit->addAction("Delete node",this,&NativeWindow::deleteNode);
         edit->addAction("Undo last edit",this,&NativeWindow::undo);
         auto* view=menuBar()->addMenu("&View");
         view->addAction("Fit all",this,&NativeWindow::fit);
         view->addAction("Saved camera",this,&NativeWindow::savedCamera);
+        view->addAction("Store current camera",this,&NativeWindow::storeCamera);
         view->addAction("Retry renderer",this,&NativeWindow::retryRenderer);
         skyAction_=view->addAction("Daylight sky",this,&NativeWindow::atmosphere);
         skyAction_->setCheckable(true); skyAction_->setChecked(true);
@@ -79,6 +85,7 @@ public:
         hazeAction_->setCheckable(true);
         auto* run=menuBar()->addMenu("&Run");
         run->addAction("Trace saved placements...",this,&NativeWindow::trace);
+        run->addAction("Trace and export photons...",this,&NativeWindow::traceWithExport);
         run->addAction("Cancel trace",this,&NativeWindow::cancel);
         connect(tree_,&QTreeWidget::itemSelectionChanged,this,&NativeWindow::selection);
         connect(&timer_,&QTimer::timeout,this,&NativeWindow::tick);
@@ -255,6 +262,58 @@ private:
         if (!candidate->setTransformField(n.path,"translation",value,&error)) { warn(error); return; }
         publish(std::move(candidate),true,false);
     }
+    void insertChild(const QByteArray& type,const QByteArray& body) {
+        if (!editor_ || trace_.isRunning()) return;
+        const auto i=selected().value_or(0);
+        const auto& parent=editor_->scientific()->layout().node(i);
+        if (parent.kind!=ScientificLayout::Kind::Group) { warn("Select a parent group."); return; }
+        bool ok=false;
+        const auto name=QInputDialog::getText(this,"Insert node","Unique child name",QLineEdit::Normal,
+            type=="TSeparatorKit"?"Group":"Shape",&ok);
+        if (!ok) return;
+        auto candidate=editor_->clone();
+        QString error;
+        if (!candidate->appendChild(parent.path,name,type,body,&error)) { warn(error); return; }
+        publish(std::move(candidate),true,false);
+    }
+    void insertGroup() { insertChild("TSeparatorKit","{ group Group {} }"); }
+    void insertSurface() {
+        insertChild("TShapeKit","{ shapeRT ShapePlanar {} profileRT ProfileBox { uSize 1 vSize 1 } materialRT MaterialAbsorber {} }");
+    }
+    void copyNode() {
+        if (!editor_ || trace_.isRunning()) return;
+        const auto i=selected();
+        if (!i || *i==0) return;
+        QString error;
+        QByteArray type,body;
+        if (!editor_->copyNode(editor_->scientific()->layout().node(*i).path,type,body,&error)) { warn(error); return; }
+        copiedType_=std::move(type); copiedBody_=std::move(body);
+    }
+    void pasteNode() {
+        if (copiedType_.isEmpty()) { warn("Copy a node first."); return; }
+        insertChild(copiedType_,copiedBody_);
+    }
+    void deleteNode() {
+        if (!editor_ || trace_.isRunning()) return;
+        const auto i=selected();
+        if (!i || *i==0) return;
+        if (QMessageBox::question(this,"Delete node","Delete the selected occurrence and its children?")!=QMessageBox::Yes) return;
+        auto candidate=editor_->clone();
+        QString error;
+        if (!candidate->removeNode(editor_->scientific()->layout().node(*i).path,&error)) { warn(error); return; }
+        publish(std::move(candidate),true,false);
+    }
+    void storeCamera() {
+        if (!editor_ || trace_.isRunning() || !view_) return;
+        const auto body=QStringLiteral("{ position %1 %2 %3 rotation %4 %5 perspective %6 angle %7 orthographicHeight %8 }")
+            .arg(saved_.position.x,0,'g',17).arg(saved_.position.y,0,'g',17).arg(saved_.position.z,0,'g',17)
+            .arg(saved_.azimuth,0,'g',17).arg(saved_.elevation,0,'g',17)
+            .arg(saved_.perspective?"TRUE":"FALSE").arg(saved_.angle,0,'g',17).arg(saved_.orthographicHeight,0,'g',17);
+        auto candidate=editor_->clone();
+        QString error;
+        if (!candidate->setWorldCamera(body.toUtf8(),&error)) { warn(error); return; }
+        publish(std::move(candidate),true,false);
+    }
     void undo() { if (previous_ && !trace_.isRunning()) publish(previous_->clone(),true,false); }
     Viewport viewport() const {
         return {uint32_t(std::max(1,window_->width())),uint32_t(std::max(1,window_->height()))};
@@ -315,7 +374,9 @@ private:
     }
     void retryRenderer() { release(); failed_=false; }
     void atmosphere() { atmosphereDirty_=true; }
-    void trace() {
+    void trace() { traceImpl(false); }
+    void traceWithExport() { traceImpl(true); }
+    void traceImpl(bool exportPhotons) {
         if (!editor_ || trace_.isRunning()) return;
         bool ok=false;
         SimulationConfig config;
@@ -328,9 +389,14 @@ private:
             config.surfacePowerTargets.emplace_back(path,true);
             config.surfacePowerTargets.emplace_back(path,false);
         }
+        NativePhotonExportOptions photons;
+        if (exportPhotons) {
+            photons.directory=QFileDialog::getExistingDirectory(this,"Select an empty photon export directory");
+            if (photons.directory.isEmpty()) return;
+        }
         QString error;
         auto document=editor_->snapshot(false,&error);
-        if (!document || !trace_.prepare(std::move(document),config,&error) || !trace_.start(&error))
+        if (!document || !trace_.prepare(std::move(document),config,&error,{},photons) || !trace_.start(&error))
             { warn(error); return; }
         statusBar()->showMessage("Scientific ray tracing (saved placements)...");
     }
@@ -378,6 +444,7 @@ private:
             statusBar()->showMessage(QString("Filament unavailable: %1").arg(QString::fromUtf8(e.what())));
         }
     }
+    QByteArray copiedType_,copiedBody_;
     QAction* skyAction_=nullptr;
     QAction* hazeAction_=nullptr;
     bool atmosphereDirty_=true;

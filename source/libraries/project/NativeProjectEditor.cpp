@@ -81,3 +81,29 @@ std::unique_ptr<NativeProjectEditor> NativeProjectEditor::clone() const
     if (m_scientific) result->m_scientific = std::make_unique<ScientificDocument>(*m_scientific);
     return result;
 }
+
+bool NativeProjectEditor::appendChild(const QString& parent,const QString& name,const QByteArray& type,const QByteArray& body,QString* error)
+{
+    auto updated=ScientificProjectReader::appendChild(m_project,parent,name,type,body,error);
+    if (!updated) return false;
+    m_scientific=std::move(updated);
+    return true;
+}
+bool NativeProjectEditor::removeNode(const QString& path,QString* error)
+{
+    auto updated=ScientificProjectReader::removeNode(m_project,path,error);
+    if (!updated) return false;
+    m_scientific=std::move(updated);
+    return true;
+}
+bool NativeProjectEditor::copyNode(const QString& path,QByteArray& type,QByteArray& body,QString* error) const
+{
+    return ScientificProjectReader::copyNode(m_project,path,type,body,error);
+}
+bool NativeProjectEditor::setWorldCamera(const QByteArray& body,QString* error)
+{
+    auto updated=ScientificProjectReader::setWorldCamera(m_project,body,error);
+    if (!updated) return false;
+    m_scientific=std::move(updated);
+    return true;
+}

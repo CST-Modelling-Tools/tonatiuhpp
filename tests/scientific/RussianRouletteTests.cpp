@@ -8,15 +8,11 @@
 
 #include <gtest/gtest.h>
 
-#include "kernel/material/MaterialAbsorber.h"
-#include "kernel/material/MaterialFresnelUnpolarized.h"
-#include "kernel/material/MaterialRough.h"
-#include "kernel/material/MaterialTransparent.h"
-#include "kernel/material/MaterialVirtual.h"
-#include "kernel/random/Random.h"
-#include "kernel/random/StandardRandom.h"
-#include "kernel/random/RussianRoulette.h"
-#include "kernel/shape/DifferentialGeometry.h"
+#include "libraries/optics/OpticalMaterial.h"
+#include "libraries/random/Random.h"
+#include "libraries/random/StandardRandom.h"
+#include "libraries/random/RussianRoulette.h"
+#include "libraries/project/NativeProjectEditor.h"
 #include "libraries/math/3D/Ray.h"
 
 namespace
@@ -47,22 +43,10 @@ private:
     std::size_t m_position = 0;
 };
 
-struct MaterialHandle
+OpticalSurfaceFrame planarHit()
 {
-    explicit MaterialHandle(MaterialRT* material): m_material(material) { m_material->ref(); }
-    ~MaterialHandle() { m_material->unref(); }
-    MaterialRT* m_material;
-};
-
-DifferentialGeometry planarHit()
-{
-    DifferentialGeometry dg;
-    dg.point = vec3d(2., 3., 0.);
-    dg.dpdu = vec3d(1., 0., 0.);
-    dg.dpdv = vec3d(0., 1., 0.);
-    dg.normal = vec3d(0., 0., 1.);
-    dg.isFront = true;
-    return dg;
+    static const vec3d point{2.,3.,0.}, du{1.,0.,0.}, dv{0.,1.,0.}, normal{0.,0.,1.};
+    return {point,du,dv,normal};
 }
 
 Ray normalIncoming()
@@ -144,14 +128,10 @@ TEST(RussianRouletteScience, ThreeWayFrequenciesMatchPrescribedProbabilities)
 
 TEST(RussianRouletteScience, RoughSpecularEventUsesOneSelectionAndCorrectOrigin)
 {
-    auto* rough = new MaterialRough;
-    MaterialHandle hold(rough);
-    rough->diffuse = 0.6;
-    rough->specular = 0.2;
-    rough->roughness = 0.;
+    RoughOpticalMaterial rough(.2,.6,int(RoughScatterDistribution::Beckmann),0.);
     FixedRandom rng(0.1);
     Ray outgoing;
-    EXPECT_EQ(rough->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_EQ(rough.interact(normalIncoming(), planarHit(), rng, outgoing),
               MaterialInteraction::SpecularReflection);
     EXPECT_EQ(rng.draws, 1);
     EXPECT_EQ(outgoing.origin, planarHit().point);
@@ -160,14 +140,10 @@ TEST(RussianRouletteScience, RoughSpecularEventUsesOneSelectionAndCorrectOrigin)
 
 TEST(RussianRouletteScience, RoughDiffuseEventHasCorrectOriginAndHemisphere)
 {
-    auto* rough = new MaterialRough;
-    MaterialHandle hold(rough);
-    rough->diffuse = 0.6;
-    rough->specular = 0.2;
-    rough->roughness = 0.;
+    RoughOpticalMaterial rough(.2,.6,int(RoughScatterDistribution::Beckmann),0.);
     FixedRandom rng(0.5);
     Ray outgoing;
-    EXPECT_EQ(rough->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_EQ(rough.interact(normalIncoming(), planarHit(), rng, outgoing),
               MaterialInteraction::DiffuseReflection);
     EXPECT_EQ(rng.draws, 3);
     EXPECT_EQ(outgoing.origin, planarHit().point);
@@ -176,30 +152,22 @@ TEST(RussianRouletteScience, RoughDiffuseEventHasCorrectOriginAndHemisphere)
 
 TEST(RussianRouletteScience, RoughAbsorptionIsAnExplicitEvent)
 {
-    auto* rough = new MaterialRough;
-    MaterialHandle hold(rough);
-    rough->diffuse = 0.6;
-    rough->specular = 0.2;
+    RoughOpticalMaterial rough(.2,.6,int(RoughScatterDistribution::Beckmann),0.);
     FixedRandom rng(0.95);
     Ray outgoing;
-    EXPECT_EQ(rough->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_EQ(rough.interact(normalIncoming(), planarHit(), rng, outgoing),
               MaterialInteraction::Absorbed);
     EXPECT_EQ(rng.draws, 1);
 }
 
 TEST(RussianRouletteScience, RoughGeometricRejectionResamplesWithoutExtraRoulette)
 {
-    auto* rough = new MaterialRough;
-    MaterialHandle hold(rough);
-    rough->diffuse = 0.;
-    rough->specular = 1.;
-    rough->roughness = 0.2;
-    rough->distribution = MaterialRough::Trowbridge;
+    RoughOpticalMaterial rough(1.,0.,int(RoughScatterDistribution::Trowbridge),.2);
     // Categorical draw, then an inadmissible and an admissible Trowbridge
     // microfacet. The optical event remains specular throughout.
     SequenceRandom rng({0.5, 0., 0.99, 0., 0.1});
     Ray outgoing;
-    EXPECT_EQ(rough->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_EQ(rough.interact(normalIncoming(), planarHit(), rng, outgoing),
               MaterialInteraction::SpecularReflection);
     EXPECT_GT(dot(outgoing.direction(), planarHit().normal), 0.);
     EXPECT_EQ(outgoing.origin, planarHit().point);
@@ -208,34 +176,25 @@ TEST(RussianRouletteScience, RoughGeometricRejectionResamplesWithoutExtraRoulett
 
 TEST(RussianRouletteScience, InvalidRoughParametersRejectBeforeRngUse)
 {
-    auto* rough = new MaterialRough;
-    MaterialHandle hold(rough);
+    RoughOpticalMaterial badProbability(.3,.8,int(RoughScatterDistribution::Beckmann),0.);
+    RoughOpticalMaterial badRoughness(.5,.5,int(RoughScatterDistribution::Beckmann),-.1);
     FixedRandom rng(0.5);
     Ray outgoing;
-    rough->diffuse = 0.8;
-    rough->specular = 0.3;
-    EXPECT_THROW(rough->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_THROW(badProbability.interact(normalIncoming(), planarHit(), rng, outgoing),
                  std::domain_error);
-    rough->diffuse = 0.5;
-    rough->specular = 0.5;
-    rough->roughness = -0.1;
-    EXPECT_THROW(rough->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_THROW(badRoughness.interact(normalIncoming(), planarHit(), rng, outgoing),
                  std::domain_error);
     EXPECT_EQ(rng.draws, 0);
 }
 
 TEST(RussianRouletteScience, FresnelNormalIncidenceFourPercentAndTransmit)
 {
-    auto* f = new MaterialFresnelUnpolarized;
-    MaterialHandle hold(f);
-    f->nFront = 1.;
-    f->nBack = 1.5;
-    f->slope = 0.;
+    FresnelOpticalMaterial f(1.,1.5,int(SlopeDistribution::Gaussian),0.);
     FixedRandom reflect(0.03), transmit(0.05);
     Ray reflected, transmitted;
-    EXPECT_EQ(f->interact(normalIncoming(), planarHit(), reflect, reflected),
+    EXPECT_EQ(f.interact(normalIncoming(), planarHit(), reflect, reflected),
               MaterialInteraction::SpecularReflection);
-    EXPECT_EQ(f->interact(normalIncoming(), planarHit(), transmit, transmitted),
+    EXPECT_EQ(f.interact(normalIncoming(), planarHit(), transmit, transmitted),
               MaterialInteraction::Transmission);
     EXPECT_EQ(reflect.draws, 1);
     EXPECT_EQ(transmit.draws, 1);
@@ -245,15 +204,11 @@ TEST(RussianRouletteScience, FresnelNormalIncidenceFourPercentAndTransmit)
 
 TEST(RussianRouletteScience, FresnelTotalInternalReflectionIsCertain)
 {
-    auto* f = new MaterialFresnelUnpolarized;
-    MaterialHandle hold(f);
-    f->nFront = 1.5;
-    f->nBack = 1.;
-    f->slope = 0.;
+    FresnelOpticalMaterial f(1.5,1.,int(SlopeDistribution::Gaussian),0.);
     FixedRandom rng(0.99);
     Ray outgoing;
     const Ray incoming(vec3d(2., 3., 1.), vec3d(0.8, 0., -0.6));
-    EXPECT_EQ(f->interact(incoming, planarHit(), rng, outgoing),
+    EXPECT_EQ(f.interact(incoming, planarHit(), rng, outgoing),
               MaterialInteraction::SpecularReflection);
     EXPECT_NEAR(outgoing.direction().x, 0.8, 1e-12);
     EXPECT_NEAR(outgoing.direction().z, 0.6, 1e-12);
@@ -261,61 +216,58 @@ TEST(RussianRouletteScience, FresnelTotalInternalReflectionIsCertain)
 
 TEST(RussianRouletteScience, IndexMatchedFresnelHasZeroReflection)
 {
-    auto* f = new MaterialFresnelUnpolarized;
-    MaterialHandle hold(f);
-    f->nFront = 1.;
-    f->nBack = 1.;
-    f->slope = 0.;
+    FresnelOpticalMaterial f(1.,1.,int(SlopeDistribution::Gaussian),0.);
     FixedRandom rng(0.);
     Ray outgoing;
-    EXPECT_EQ(f->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_EQ(f.interact(normalIncoming(), planarHit(), rng, outgoing),
               MaterialInteraction::Transmission);
 }
 
 TEST(RussianRouletteScience, InvalidFresnelIndexRejectsBeforeSelection)
 {
-    auto* f = new MaterialFresnelUnpolarized;
-    MaterialHandle hold(f);
-    f->nBack = 0.;
+    FresnelOpticalMaterial f(1.,0.,int(SlopeDistribution::Gaussian),0.);
     FixedRandom rng(0.5);
     Ray outgoing;
-    EXPECT_THROW(f->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_THROW(f.interact(normalIncoming(), planarHit(), rng, outgoing),
                  std::domain_error);
     EXPECT_EQ(rng.draws, 0);
 }
 
 TEST(RussianRouletteScience, AbsorberIsAlwaysPhysicallyAbsorbed)
 {
-    auto* absorber = new MaterialAbsorber;
-    MaterialHandle hold(absorber);
+    AbsorbingMaterial absorber;
     FixedRandom rng(0.5);
     Ray outgoing;
-    EXPECT_EQ(absorber->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_EQ(absorber.interact(normalIncoming(), planarHit(), rng, outgoing),
               MaterialInteraction::Absorbed);
     EXPECT_EQ(rng.draws, 1);
 }
 
 TEST(RussianRouletteScience, VirtualMaterialExplicitlyTransmits)
 {
-    auto* material = new MaterialVirtual;
-    MaterialHandle hold(material);
+    PassThroughMaterial material;
     FixedRandom rng(0.5);
     Ray outgoing;
-    EXPECT_EQ(material->interact(normalIncoming(), planarHit(), rng, outgoing),
+    EXPECT_EQ(material.interact(normalIncoming(), planarHit(), rng, outgoing),
               MaterialInteraction::Transmission);
     EXPECT_EQ(outgoing.origin, planarHit().point);
     EXPECT_EQ(outgoing.direction(), normalIncoming().direction());
 }
 
-TEST(RussianRouletteScience, TransparentMaterialExplicitlyTransmitsWhenCalled)
+TEST(RussianRouletteScience, TransparentAuthoredSurfaceIsExcludedFromScientificIntersections)
 {
-    auto* material = new MaterialTransparent;
-    MaterialHandle hold(material);
-    FixedRandom rng(0.5);
-    Ray outgoing;
-    EXPECT_EQ(material->interact(normalIncoming(), planarHit(), rng, outgoing),
-              MaterialInteraction::Transmission);
-    EXPECT_EQ(outgoing.origin, planarHit().point);
-    EXPECT_EQ(outgoing.direction(), normalIncoming().direction());
-    // Production geometry intentionally ignores transparent surfaces.
+    NativeProjectEditor editor;
+    QString error;
+    ASSERT_TRUE(editor.loadBytes(
+        "#Inventor V2.1 ascii\nTSceneKit { version \"2020\" group DEF Node TSeparatorKit { group Group { DEF Shape TShapeKit { materialRT MaterialTransparent {} } } } }",
+        &error)) << error.toStdString();
+    const auto& layout=editor.scientific()->layout();
+    ASSERT_EQ(layout.size(),2u);
+    EXPECT_FALSE(layout.node(1).material);
+    auto doc=editor.snapshot(false,&error);
+    ASSERT_TRUE(doc);
+    doc->layout().resolvePlacements(Transform::Identity);
+    auto scene=doc->prepareResolvedScene();
+    PreparedIntersection hit;
+    EXPECT_FALSE(scene->findNearestHit(Ray(vec3d(0.,0.,1.),vec3d(0.,0.,-1.)),hit));
 }

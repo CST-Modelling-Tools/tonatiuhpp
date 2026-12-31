@@ -17,6 +17,10 @@ public:
     bool setTransformField(const QString& occurrence, const QString& field,
                            const QString& value, QString* error);
     bool replaceNodeBody(const QString& occurrence, const QByteArray& body, QString* error);
+    bool appendChild(const QString& parent,const QString& name,const QByteArray& type,const QByteArray& body,QString* error);
+    bool removeNode(const QString& path,QString* error);
+    bool copyNode(const QString& path,QByteArray& type,QByteArray& body,QString* error) const;
+    bool setWorldCamera(const QByteArray& body,QString* error);
     std::unique_ptr<ScientificDocument> snapshot(bool updateTrackers, QString* error) const;
     bool isValid() const { return bool(m_scientific); }
     const QString& sourcePath() const { return m_sourcePath; }

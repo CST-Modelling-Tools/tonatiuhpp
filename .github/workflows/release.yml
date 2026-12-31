@@ -17,7 +17,15 @@ permissions:
   id-token: write
 
 jobs:
+  native-release-gate:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Block premature release during native cutover
+        run: |
+          echo "Native GUI feature parity, scientific regression migration and three-platform installation acceptance are pending."
+          exit 1
   build-and-package:
+    needs: native-release-gate
     strategy:
       fail-fast: false
       matrix:
@@ -516,6 +524,7 @@ jobs:
             ifw-assets/*
 
   build-windows-installer:
+    needs: native-release-gate
     runs-on: windows-2022
 
     steps:

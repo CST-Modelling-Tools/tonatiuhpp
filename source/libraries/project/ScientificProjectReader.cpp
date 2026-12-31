@@ -32,6 +32,7 @@ struct Node {
     QByteArray type;
     QByteArray name;
     std::vector<Item> items;
+    qsizetype begin = -1;
     qsizetype bodyBegin = -1;
     qsizetype bodyEnd = -1;
 };
@@ -142,6 +143,7 @@ private:
             return m_definitions.value(name);
         }
         auto n = std::make_shared<Node>();
+        n->begin = first.begin;
         if (first.value == "DEF") {
             n->name = word();
             n->type = word();
@@ -1026,5 +1028,122 @@ bool ScientificProjectReader::presentation(const ProjectDocument& project, Nativ
     } catch (const std::exception& e) {
         if (error) *error=QString::fromUtf8(e.what());
         return false;
+    }
+}
+
+std::unique_ptr<ScientificDocument> ScientificProjectReader::appendChild(
+    ProjectDocument& project,const QString& parent,const QString& name,
+    const QByteArray& type,const QByteArray& body,QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated authored document.");
+        if (!QRegularExpression("^[A-Za-z_][A-Za-z0-9_]*$").match(name).hasMatch())
+            reject("Use a nonempty identifier for the node name.");
+        if (type!="TSeparatorKit" && type!="TShapeKit" && type!="TrackerKit")
+            reject("Unsupported authored child type.");
+        const QByteArray source="DEF "+name.toUtf8()+" "+type+" "+body;
+        // Parse the proposed complete node in isolation so an extra sibling
+        // or a reference to a foreign definition cannot enter through body text.
+        ProjectDocument fragment;
+        if (!fragment.parse("#Inventor V2.1 ascii\n"+source,error)) return {};
+        const auto fragmentNode=Parser(fragment).parse();
+        expectType(fragmentNode,type);
+        const auto root=Parser(project).parse();
+        const auto parentNode=editableNode(root,parent);
+        expectType(parentNode,"TSeparatorKit");
+        Fields f(parentNode,{{"transform",-1},{"group",-1}});
+        QByteArray bytes=project.bytes();
+        if (const auto group=f.child("group")) {
+            int budget=4000000;
+            if (occurrencesOf(root,group.get(),budget)!=1) reject("Shared child list cannot be edited.");
+            for (const auto& item:group->items) {
+                if (!item.node) continue;
+                const auto existing=item.node->name.isEmpty() && item.node->type=="TShapeKit" ?
+                    QByteArray("Shape") : item.node->name;
+                if (existing==name.toUtf8()) reject("A child with this name already exists.");
+            }
+            bytes.insert(group->bodyEnd-1,"\n"+source+"\n");
+        } else bytes.insert(parentNode->bodyEnd-1,"\n group Group {\n"+source+"\n }\n");
+        return commitEdit(project,std::move(bytes),error);
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return {};
+    }
+}
+std::unique_ptr<ScientificDocument> ScientificProjectReader::removeNode(
+    ProjectDocument& project,const QString& path,QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated authored document.");
+        const auto root=Parser(project).parse();
+        const auto target=editableNode(root,path);
+        Fields scene(root,{{"version",1},{"world",-1},{"group",-1}});
+        if (target==scene.child("group")) reject("The layout root cannot be removed.");
+        QHash<const Node*,int> counts;
+        int budget=4000000;
+        countReferences(root,counts,budget);
+        checkUniqueSubtree(target,counts);
+        QByteArray bytes=project.bytes();
+        bytes.remove(target->begin,target->bodyEnd-target->begin);
+        return commitEdit(project,std::move(bytes),error);
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return {};
+    }
+}
+bool ScientificProjectReader::copyNode(const ProjectDocument& project,const QString& path,
+    QByteArray& type,QByteArray& body,QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated authored document.");
+        const auto root=Parser(project).parse();
+        const auto target=editableNode(root,path);
+        QHash<const Node*,int> counts;
+        int budget=4000000;
+        countReferences(root,counts,budget);
+        checkUniqueSubtree(target,counts);
+        type=target->type;
+        body=project.bytes().mid(target->bodyBegin,target->bodyEnd-target->bodyBegin);
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return false;
+    }
+}
+std::unique_ptr<ScientificDocument> ScientificProjectReader::setWorldCamera(
+    ProjectDocument& project,const QByteArray& body,QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated authored document.");
+        ProjectDocument fragment;
+        if (!fragment.parse("#Inventor V2.1 ascii\nTCameraKit "+body,error)) return {};
+        const auto candidate=Parser(fragment).parse();
+        expectType(candidate,"TCameraKit");
+        Fields camera(candidate,{{"position",3},{"rotation",2},{"angle",1},{"perspective",1},{"orthographicHeight",1}});
+        camera.vector("position",{0,0,10});
+        camera.floatNumber("rotation",0,0);
+        camera.floatNumber("rotation",0,1);
+        choice(camera.atom("perspective","TRUE"),{"FALSE","TRUE"});
+        const double angle=camera.floatNumber("angle",30);
+        const double height=camera.floatNumber("orthographicHeight",1000);
+        if (angle<=0 || angle>=180 || height<0.001 || height>1e9) reject("Invalid saved camera dimensions.");
+        const auto root=Parser(project).parse();
+        Fields scene(root,{{"version",1},{"world",-1},{"group",-1}});
+        QByteArray bytes=project.bytes();
+        if (auto world=scene.child("world")) {
+            int worldBudget=4000000;
+            if (occurrencesOf(root,world.get(),worldBudget)!=1) reject("Shared world cannot be edited.");
+            Fields fields(world,{{"sun",-1},{"air",-1},{"location",-1},{"terrain",-1},{"camera",-1}});
+            if (auto previous=fields.child("camera")) {
+                int budget=4000000;
+                if (occurrencesOf(root,previous.get(),budget)!=1) reject("Shared camera cannot be edited.");
+                bytes.replace(previous->bodyBegin,previous->bodyEnd-previous->bodyBegin,body);
+            } else bytes.insert(world->bodyEnd-1,"\n camera TCameraKit "+body+"\n");
+        } else bytes.insert(root->bodyEnd-1,"\n world WorldKit { camera TCameraKit "+body+" }\n");
+        return commitEdit(project,std::move(bytes),error);
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return {};
     }
 }

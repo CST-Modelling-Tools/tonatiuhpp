@@ -54,6 +54,11 @@ public:
     static std::unique_ptr<ScientificDocument> setTransformField(
         ProjectDocument& project, const QString& path, const QString& field,
         const QString& value, QString* error = nullptr);
+    static std::unique_ptr<ScientificDocument> appendChild(ProjectDocument&,const QString& parent,
+        const QString& name,const QByteArray& type,const QByteArray& body,QString* error);
+    static std::unique_ptr<ScientificDocument> removeNode(ProjectDocument&,const QString& path,QString* error);
+    static bool copyNode(const ProjectDocument&,const QString& path,QByteArray& type,QByteArray& body,QString* error);
+    static std::unique_ptr<ScientificDocument> setWorldCamera(ProjectDocument&,const QByteArray& body,QString* error);
     static std::unique_ptr<ScientificDocument> read(
         const QString& fileName, QString* error = nullptr,
         TrackerPolicy trackers = TrackerPolicy::Reject);

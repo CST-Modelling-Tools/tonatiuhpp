@@ -667,3 +667,7 @@ integration. Unsupported presentation types reject the project or edit instead
 of dropping optical surfaces. Rendering and optical accuracy must be validated
 separately. Final dependency retirement and cross-platform acceptance remain
 open; the production compatibility build is unchanged.
+
+### Native-only build cutover candidate
+
+The ordinary CMake target graph is now native-only: Qt/Eigen numerical library, shared native application services, native CLI and Qt/Filament presentation. The separately built C ABI Filament module is staged beside the GUI. No Coin3D/SoQt packages or legacy kernel targets are discovered from this graph. Historical source and tests remain in the repository as migration references, not active build targets. This does **not** establish full functional replacement: file-backed assets, active tracker visualization, complete desktop authoring, scripting, analysis and ray overlays, all historical regression contracts, and portable installation still require acceptance. Do not release or delete the remaining implementations before their replacement is verified. Windows target import inspection and the historical native field hash are the first validation gates; Linux and macOS must independently build and run the native suite.
