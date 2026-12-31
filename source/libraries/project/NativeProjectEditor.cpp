@@ -1,5 +1,6 @@
 #include "NativeProjectEditor.h"
 #include <QFileInfo>
+#include <QDir>
 #include <utility>
 
 namespace {
@@ -28,7 +29,11 @@ bool NativeProjectEditor::save(const QString& path, QString* error)
     // Match existing script save semantics: atomically replace an intentional
     // output path. Never overwrite an unrelated file through a symlink.
     if (QFileInfo(path).isSymLink()) return fail(error, "Refusing symbolic-link project destination.");
+    const auto destination=QFileInfo(path).absolutePath();
+    if (destination!=m_project.assetDirectory() && ScientificProjectReader::usesRelativeAssets(m_project))
+        return fail(error, "Save relative-asset projects in their original directory, or use absolute asset paths.");
     if (!m_project.write(path, true, error)) return false;
+    m_project.setAssetDirectory(destination);
     m_sourcePath = QFileInfo(path).absoluteFilePath();
     return true;
 }
@@ -73,6 +78,18 @@ bool NativeProjectEditor::loadBytes(const QByteArray& bytes, QString* error)
     m_sourcePath.clear();
     return true;
 }
+bool NativeProjectEditor::restoreRevision(const QByteArray& bytes,QString* error)
+{
+    ProjectDocument candidate;
+    if (!candidate.parse(bytes,error)) return false;
+    candidate.setAssetDirectory(m_project.assetDirectory());
+    auto revision=ScientificProjectReader::interpret(candidate,error,
+        ScientificProjectReader::TrackerPolicy::UseStoredPlacements);
+    if (!revision) return false;
+    m_project=std::move(candidate);
+    m_scientific=std::move(revision);
+    return true;
+}
 std::unique_ptr<NativeProjectEditor> NativeProjectEditor::clone() const
 {
     auto result = std::make_unique<NativeProjectEditor>();
@@ -103,6 +120,18 @@ bool NativeProjectEditor::copyNode(const QString& path,QByteArray& type,QByteArr
 bool NativeProjectEditor::setWorldCamera(const QByteArray& body,QString* error)
 {
     auto updated=ScientificProjectReader::setWorldCamera(m_project,body,error);
+    if (!updated) return false;
+    m_scientific=std::move(updated);
+    return true;
+}
+
+bool NativeProjectEditor::componentText(const QString& path,const QByteArray& part,QByteArray& text,QString* error) const
+{
+    return ScientificProjectReader::componentText(m_project,path,part,text,error);
+}
+bool NativeProjectEditor::replaceComponent(const QString& path,const QByteArray& part,const QByteArray& text,QString* error)
+{
+    auto updated=ScientificProjectReader::replaceComponent(m_project,path,part,text,error);
     if (!updated) return false;
     m_scientific=std::move(updated);
     return true;

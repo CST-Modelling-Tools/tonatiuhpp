@@ -1,0 +1,29 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="images/about/Tonatiuh.ico">../images/about/Tonatiuh.ico</file>
+        <file alias="images/edit/cut.png">../images/edit/cut.png</file>
+        <file alias="images/edit/copy.png">../images/edit/copy.png</file>
+        <file alias="images/edit/delete.png">../images/edit/delete.png</file>
+        <file alias="images/edit/paste.png">../images/edit/paste.png</file>
+        <file alias="images/edit/undo.png">../images/edit/undo.png</file>
+        <file alias="images/file/new.png">../images/file/new.png</file>
+        <file alias="images/file/open.png">../images/file/open.png</file>
+        <file alias="images/file/save.png">../images/file/save.png</file>
+        <file alias="images/run/runRayTracing.png">../images/run/runRayTracing.png</file>
+        <file alias="images/run/runScript.png">../images/run/runScript.png</file>
+        <file alias="images/scene/nodeGroup.png">../images/scene/nodeGroup.png</file>
+        <file alias="images/scene/nodeShape.png">../images/scene/nodeShape.png</file>
+        <file alias="images/scene/nodeSun.png">../images/scene/nodeSun.png</file>
+        <file alias="images/scene/nodeTracker.png">../images/scene/nodeTracker.png</file>
+        <file alias="images/view/viewTop.png">../images/view/viewTop.png</file>
+        <file alias="images/about/SplashScreen.png">../images/about/SplashScreen.png</file>
+        <file alias="images/about/docs.png">../images/about/docs.png</file>
+        <file alias="images/about/info.png">../images/about/info.png</file>
+        <file alias="images/about/update.png">../images/about/update.png</file>
+        <file alias="images/edit/redo.png">../images/edit/redo.png</file>
+        <file alias="images/scene/nodeLocation.png">../images/scene/nodeLocation.png</file>
+        <file alias="images/scene/nodeAir.png">../images/scene/nodeAir.png</file>
+        <file alias="images/scene/nodeTerrain.png">../images/scene/nodeTerrain.png</file>
+        <file alias="images/scene/nodeCamera.png">../images/scene/nodeCamera.png</file>
+    </qresource>
+</RCC>

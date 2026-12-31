@@ -2,6 +2,7 @@
 #include "native/SnapshotSerialization.h"
 #include "NativeBatchPlan.h"
 #include "libraries/geometry/SurfaceGeometry.h"
+#include "libraries/geometry/TriangleMeshGeometry.h"
 #include "libraries/DistMesh/PolygonMesh.h"
 #include <QHash>
 #include <numbers>
@@ -63,6 +64,16 @@ Mesh mesh(const ScientificLayout::Node& n,bool reverse,PolygonCache& cache,const
     const auto& s=*n.shape;
     const auto& p=*n.profile;
     Mesh m;
+    if (const auto* triangles=dynamic_cast<const TriangleMeshGeometry*>(&s)) {
+        for (const auto& t:triangles->triangles()) {
+            const uint32_t base=uint32_t(m.positions.size());
+            m.positions.insert(m.positions.end(),{vec(t.pA()),vec(t.pB()),vec(t.pC())});
+            for (const auto& normal:{t.nA(),t.nB(),t.nC()})
+                m.normals.push_back(normalized(vec(normal))*(reverse?-1.:1.));
+            triangle(m,base,base+1,base+2);
+        }
+        return m;
+    }
     const bool rectangular=dynamic_cast<const RectangularProfileGeometry*>(&p) || dynamic_cast<const BoxProfileGeometry*>(&p);
     if (dynamic_cast<const CubeSurfaceGeometry*>(&s)) {
         const auto bounds=s.getBox(&p);
@@ -83,7 +94,7 @@ Mesh mesh(const ScientificLayout::Node& n,bool reverse,PolygonCache& cache,const
     }
     const auto* cylinder=dynamic_cast<const CylinderSurfaceGeometry*>(&s);
     const bool angular=cylinder || dynamic_cast<const ConeSurfaceGeometry*>(&s) || dynamic_cast<const SphereSurfaceGeometry*>(&s);
-    const bool planar=typeid(s)==typeid(SurfaceGeometry);
+    const bool planar=typeid(s)==typeid(SurfaceGeometry) || dynamic_cast<const MapNSurfaceGeometry*>(&s);
     const bool supported=planar || angular || dynamic_cast<const ParabolicSurfaceGeometry*>(&s) ||
         dynamic_cast<const EllipticSurfaceGeometry*>(&s) || dynamic_cast<const HyperbolicSurfaceGeometry*>(&s);
     if (!supported) throw std::runtime_error("Surface presentation not implemented; use the compatibility GUI.");
@@ -133,7 +144,7 @@ Mesh mesh(const ScientificLayout::Node& n,bool reverse,PolygonCache& cache,const
                 const uint32_t i=r*(angularSteps+1)+a,j=i+angularSteps+1;
                 triangle(m,i,i+1,j+1); triangle(m,i,j+1,j);
             }
-    } else throw std::runtime_error("Profile presentation not implemented; use the compatibility GUI.");
+    } else throw std::runtime_error("This profile is not yet supported by the native viewport.");
     return m;
 }
 struct Builder {
@@ -152,7 +163,7 @@ struct Builder {
         const auto& m=metadata.occurrences.at(i);
         if (n.kind==ScientificLayout::Kind::Surface) {
             if (!meshCache.contains(m.meshKey))
-                meshCache.insert(m.meshKey,internDisplayResource(meshes,meshKeys,mesh(n,m.reverseNormals,polygonCache,m.profileKey),meshHash,sameMesh));
+                meshCache.insert(m.meshKey,internDisplayResource(meshes,meshKeys,mesh(n,m.reverseNormals && m.shapeType!="ShapeFunctionXYZ" && m.shapeType!="ShapeFunctionZ",polygonCache,m.profileKey),meshHash,sameMesh));
             const Appearance a{{float(m.diffuse.x),float(m.diffuse.y),float(m.diffuse.z),float(1-m.transparency)},
                 LegacyDisplayMaterial{rgb(m.ambient),rgb(m.specular),rgb(m.emissive),float(m.shininess)},
                 m.mirror?DisplayFinish::Mirror:DisplayFinish::Matte};
@@ -168,13 +179,13 @@ struct Builder {
     }
 };
 }
-NativePresentation makeNativePresentation(const NativeProjectEditor& editor)
+NativePresentation makeNativePresentation(const NativeProjectEditor& editor,bool updateTrackers)
 {
     using namespace visualization;
     QString error;
     NativePresentationInfo metadata;
     if (!ScientificProjectReader::presentation(editor.project(),metadata,&error)) throw std::runtime_error(error.toStdString());
-    auto document=editor.snapshot(false,&error);
+    auto document=editor.snapshot(updateTrackers,&error);
     if (!document) throw std::runtime_error(error.toStdString());
     document->layout().resolvePlacements(Transform::Identity);
     if (metadata.occurrences.size()!=document->layout().size()) throw std::runtime_error("Native presentation occurrence mismatch.");
@@ -188,7 +199,8 @@ NativePresentation makeNativePresentation(const NativeProjectEditor& editor)
     if (metadata.hasCamera) world.camera=SavedCamera{vec(metadata.position),metadata.cameraAzimuth,metadata.cameraElevation,
         metadata.perspective,metadata.angle,metadata.orthographicHeight};
     native_extraction::Extraction extraction{SceneSnapshot(std::move(b.meshes),std::move(b.appearances),std::move(b.instances)),std::move(b.occurrences),std::move(b.trackers)};
-    auto bytes=native_extraction::serialization::report(extraction,world,"Native scientific surface tessellation, not optical intersections").toJson(QJsonDocument::Compact);
+    auto bytes=native_extraction::serialization::report(extraction,world,"Native scientific surface tessellation, not optical intersections",
+        updateTrackers?"native_updated_transforms":"saved_transforms_no_solve").toJson(QJsonDocument::Compact);
     auto snapshot=parseSnapshot(bytes,true);
-    return {std::move(bytes),std::move(metadata),std::move(snapshot)};
+    return {std::move(bytes),std::move(metadata),std::move(snapshot),std::move(document)};
 }

@@ -173,11 +173,10 @@ endif()
 option(TONATIUHPP_NATIVE_GUI "Build the native scientific GUI" ${_native_gui_default})
 set(TONATIUHPP_FILAMENT_RUNTIME_DIR "" CACHE PATH "Release Filament bridge and SDK-matched materials")
 set(TONATIUHPP_FILAMENT_NOTICES_DIR "" CACHE PATH "Reviewed Filament redistribution notices")
-find_package(Qt6 REQUIRED COMPONENTS Core Gui)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml)
 add_subdirectory(libraries)
 
 if(NOT TONATIUHPP_NUMERICAL_ONLY)
-  find_package(Qt6 REQUIRED COMPONENTS Qml)
   add_library(TonatiuhNativeApplication STATIC
     application/core/NativeScientificSession.cpp
     application/core/SurfacePowerFiles.cpp
@@ -191,7 +190,7 @@ if(NOT TONATIUHPP_NUMERICAL_ONLY)
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/application"
     "${CMAKE_CURRENT_SOURCE_DIR}/libraries")
   # The shared native branch is now the sole active implementation.
-  target_compile_definitions(TonatiuhNativeApplication PUBLIC TPP_NATIVE_CLI_ONLY APP_VERSION="${CMAKE_PROJECT_VERSION}")
+  target_compile_definitions(TonatiuhNativeApplication PUBLIC APP_VERSION="${CMAKE_PROJECT_VERSION}")
   target_link_libraries(TonatiuhNativeApplication PUBLIC TonatiuhppLibraries Qt6::Core Qt6::Gui Qt6::Qml)
   add_executable(tonatiuhpp-cli application/headless/CliMain.cpp application/headless/HeadlessCommandRunner.cpp)
   target_link_libraries(tonatiuhpp-cli PRIVATE TonatiuhNativeApplication)
@@ -206,13 +205,37 @@ if(NOT TONATIUHPP_NUMERICAL_ONLY)
       "${CMAKE_CURRENT_SOURCE_DIR}/../experiments/renderer"
       "${CMAKE_CURRENT_SOURCE_DIR}/../experiments/filament")
     target_link_libraries(TonatiuhNativePresentation PUBLIC TonatiuhNativeApplication)
-    add_executable(tonatiuhpp-gui WIN32 MACOSX_BUNDLE application/native_gui/main.cpp)
+    add_executable(tonatiuhpp-gui WIN32 MACOSX_BUNDLE
+      application/native_gui/main.cpp application/native_gui/resources.qrc
+      application/native_gui/ComponentDialog.cpp application/native_gui/ComponentDialog.h
+      application/native_gui/FluxDialog.cpp application/native_gui/FluxDialog.h
+      application/native_gui/ScriptEditorDialog.cpp application/native_gui/ScriptEditorDialog.h
+      application/script/CodeEditor.cpp application/script/CodeEditor.h
+      application/script/LineNumbers.cpp application/script/LineNumbers.h
+      application/script/SyntaxHighlighter.cpp application/script/SyntaxHighlighter.h
+      application/widgets/AboutDialog.cpp application/widgets/AboutDialog.h application/widgets/AboutDialog.ui
+      application/updater/UpdateDialog.cpp application/updater/UpdateDialog.h application/updater/UpdateDialog.ui)
     target_link_libraries(tonatiuhpp-gui PRIVATE TonatiuhNativePresentation Qt6::Widgets)
     set_target_properties(tonatiuhpp-gui PROPERTIES
       MACOSX_BUNDLE_GUI_IDENTIFIER "org.cst-modelling-tools.tonatiuhpp"
       MACOSX_BUNDLE_BUNDLE_NAME "TonatiuhPP"
       MACOSX_BUNDLE_SHORT_VERSION_STRING "${CMAKE_PROJECT_VERSION}"
       MACOSX_BUNDLE_BUNDLE_VERSION "${CMAKE_PROJECT_VERSION}")
+    if(WIN32)
+      enable_language(RC)
+      set(TONATIUHPP_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/application/images/about/Tonatiuh.ico")
+      configure_file(application/tonatiuhpp.rc.in "${CMAKE_CURRENT_BINARY_DIR}/tonatiuhpp.rc" @ONLY)
+      target_sources(tonatiuhpp-gui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/tonatiuhpp.rc")
+    elseif(APPLE)
+      target_sources(tonatiuhpp-gui PRIVATE application/desktop/Tonatiuh.icns)
+      set_source_files_properties(application/desktop/Tonatiuh.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+      set_target_properties(tonatiuhpp-gui PROPERTIES MACOSX_BUNDLE_ICON_FILE "Tonatiuh.icns")
+    elseif(UNIX)
+      install(FILES application/desktop/Tonatiuh.png application/desktop/tonatiuhpp-mime.xml
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/tonatiuhpp/desktop")
+      install(PROGRAMS application/desktop/register-linux-desktop.sh
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/tonatiuhpp/desktop")
+    endif()
     if(APPLE)
       # The numerical shared library is installed to bin/, outside the app
       # bundle. Reference it by a relocatable bundle-relative directory.

@@ -28,6 +28,8 @@ public:
     bool replaceBlock(std::size_t index, const QByteArray& replacement, QString* error = nullptr);
 
 
+    const QString& assetDirectory() const { return m_assetDirectory; }
+    void setAssetDirectory(const QString& path) { m_assetDirectory=path; }
     bool isValid() const { return m_valid; }
     const QByteArray& bytes() const { return m_bytes; }
     const std::vector<Block>& blocks() const { return m_blocks; }
@@ -35,6 +37,7 @@ public:
 
 private:
     QByteArray m_bytes;
+    QString m_assetDirectory;
     std::vector<Block> m_blocks;
     std::vector<std::size_t> m_roots;
     bool m_valid = false;

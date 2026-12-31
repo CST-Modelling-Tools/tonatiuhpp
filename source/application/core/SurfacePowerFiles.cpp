@@ -12,10 +12,6 @@
 #include <QStringList>
 
 #include "core/TraceResult.h"
-#ifndef TPP_NATIVE_CLI_ONLY
-#include "kernel/run/InstanceNode.h"
-#include "kernel/scene/TShapeKit.h"
-#endif
 
 namespace SurfacePowerFiles
 {
@@ -27,18 +23,6 @@ bool failParse(QString* errorMessage, const QString& message)
     return false;
 }
 
-#ifndef TPP_NATIVE_CLI_ONLY
-void collectSurfaceUrls(const InstanceNode* node, QMap<QString, int>& urls)
-{
-    if (!node || !node->getNode())
-        return;
-    if (node->getNode()->getTypeId() == TShapeKit::getClassTypeId())
-        ++urls[node->getURL()];
-    for (const InstanceNode* child : node->children())
-        collectSurfaceUrls(child, urls);
-}
-
-#endif
 
 bool readJobObject(const QString& path, QJsonObject* job, QString* error)
 {
@@ -132,15 +116,6 @@ QJsonObject surfacePowerJson(const RayTraceExecutorResult& result,
 
 }
 
-#ifndef TPP_NATIVE_CLI_ONLY
-QMap<QString, int> catalog(const InstanceNode* layoutRoot)
-{
-    QMap<QString, int> urls;
-    collectSurfaceUrls(layoutRoot, urls);
-    return urls;
-}
-
-#endif
 
 bool parseAnalysisParameters(const QJsonObject& document, SimulationConfig* configuration,
                              bool* updateTrackers, QString* error)

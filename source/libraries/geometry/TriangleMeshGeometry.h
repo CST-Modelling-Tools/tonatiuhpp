@@ -15,6 +15,7 @@ public:
     ~TriangleMeshGeometry() override;
     TriangleMeshGeometry(const TriangleMeshGeometry&) = delete;
     TriangleMeshGeometry& operator=(const TriangleMeshGeometry&) = delete;
+    const std::vector<MeshTriangle>& triangles() const { return m_triangles; }
     Box3D getBox(const ProfileGeometry* profile) const override;
     bool intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg,
                    const ProfileGeometry* profile) const override;

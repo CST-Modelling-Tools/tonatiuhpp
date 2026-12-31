@@ -135,7 +135,11 @@ int main() {
                 auto pan=panAnchor(s,*anchor,size,size.width*0.6,size.height*0.4);
                 const auto pRay=cameraPickRay(pan.camera(size,1,0.001,10000),size,size.width*0.6,size.height*0.4);
                 check(near(normalized(*anchor-pRay.origin),pRay.direction),"pan preserves grabbed point");
+                const auto glide=glideAnchor(s,*anchor,size,size.width*0.6,size.height*0.4);
                 if (perspective) {
+                    check(std::abs(glide.position.z-s.position.z)<1e-10,"glide preserves camera altitude");
+                    const auto glideRay=cameraPickRay(glide.camera(size,1,0.001,10000),size,size.width*0.6,size.height*0.4);
+                    check(near(normalized(*anchor-glideRay.origin),glideRay.direction),"glide preserves grabbed point");
                     const auto fixed=cameraPickRay(c,size,size.width*0.5,size.height*0.5).direction;
                     const auto aligned=alignRay(s,localRay(s,size,size.width*0.57,size.height*0.44),fixed);
                     check(aligned.has_value(),"anchored rotation solvable");
@@ -149,7 +153,7 @@ int main() {
                     const auto after=cameraPickRay(orbit->camera(size,1,0.001,10000),size,size.width*0.55,size.height*0.48);
                     check(near(normalized(point-after.origin),after.direction),"anchored orbit preserves reference point");
                     check(std::abs(std::sqrt(dot(orbit->position-*anchor,orbit->position-*anchor))-radius)<1e-8,"orbit radius fixed");
-                }
+                } else check(near(glide.position,pan.position),"orthographic glide uses plane pan");
             }
         }
         auto orient=orientCamera(original,180,90,Vec3{0,0,0});

@@ -17,120 +17,15 @@
 
 #include "benchmark/BenchmarkRunner.h"
 #include "script/ScriptHost.h"
-#ifdef TPP_NATIVE_CLI_ONLY
 #include "core/NativeScientificSession.h"
 #include "libraries/project/NativeProjectEditor.h"
 #include "core/SurfacePowerFiles.h"
 #include <QJsonObject>
 #include <QJSValueIterator>
 #include <QVariantMap>
-#else
-#include "core/CorePluginRegistry.h"
-#include "core/RayTraceExecutor.h"
-#include "core/SimulationSession.h"
-#include "core/SceneLoader.h"
-#include "core/TracePreparation.h"
-#include "core/TonatiuhCore.h"
-#include "script/ScriptHost.h"
-#include "script/ScriptSceneDocument.h"
-#include "script/ScriptSceneServices.h"
-#include "script/ScriptRunExecutionService.h"
-#include "headless/HeadlessScriptFluxBackend.h"
-#endif
 
 namespace
 {
-#ifndef TPP_NATIVE_CLI_ONLY
-struct HeadlessSceneCallbacks
-{
-    std::shared_ptr<CorePluginRegistry> factories;
-    std::shared_ptr<bool> factoriesLoaded;
-    std::shared_ptr<ScriptSceneDocument> document;
-    std::shared_ptr<ScriptRunExecutionService> scriptedRunBackend;
-    ScriptHost& host;
-
-    HeadlessSceneCallbacks(const std::shared_ptr<CorePluginRegistry>& registry,
-                           const std::shared_ptr<bool>& loaded,
-                           const std::shared_ptr<ScriptSceneDocument>& sceneDocument,
-                           const std::shared_ptr<ScriptRunExecutionService>& runBackend,
-                           ScriptHost& scriptHost)
-        : factories(registry), factoriesLoaded(loaded),
-          document(sceneDocument), scriptedRunBackend(runBackend), host(scriptHost)
-    {
-    }
-
-    SoNode* nodeCreator(
-        ScriptSceneServices::FactoryKind kind, const QString& name) const
-    {
-        if (!*factoriesLoaded) {
-            factories->loadScenePlugins(
-                TonatiuhCore::pluginSearchPaths(QCoreApplication::applicationDirPath()));
-            *factoriesLoaded = true;
-        }
-        switch (kind) {
-        case ScriptSceneServices::FactoryKind::Shape:
-            return factories->createSceneNode("shape", name);
-        case ScriptSceneServices::FactoryKind::Profile:
-            return factories->createSceneNode("profile", name);
-        case ScriptSceneServices::FactoryKind::Material:
-            return factories->createSceneNode("material", name);
-        case ScriptSceneServices::FactoryKind::Tracker:
-            return factories->createSceneNode("tracker", name);
-        case ScriptSceneServices::FactoryKind::Sun:
-            return factories->createSceneNode("sun", name);
-        case ScriptSceneServices::FactoryKind::Air:
-            return factories->createSceneNode("air", name);
-        }
-        return nullptr;
-    }
-
-    TSceneKit* sceneProvider() const
-    { return document->scene();
-    }
-
-    bool clearDocument(QString* error) const
-    {
-        return document->clear(error);
-    }
-
-    bool insertNode(SoNode* node, QString* error) const
-    {
-        return document->insert(node, error);
-    }
-
-    bool saveDocument(const QString& path, QString* error) const
-    {
-        return document->save(path, error);
-    }
-
-    bool loadDocument(
-                                   const QString& path, QString* error) const
-    {
-        if (!*factoriesLoaded) {
-            factories->loadScenePlugins(
-                TonatiuhCore::pluginSearchPaths(QCoreApplication::applicationDirPath()));
-            *factoriesLoaded = true;
-        }
-        return document->load(path, error);
-    }
-
-    bool runExecutor(const ScriptRunRequest& request,
-                                                      QString* error) const
-    {
-        return scriptedRunBackend->run(request, error);
-    }
-
-    bool fluxAnalysisExecutor(
-        const ScriptFluxAnalysisRequest& request, QString* error) const
-    {
-        ScriptFluxAnalysisRequest effective = request;
-        effective.fileName = host.resolvePath(request.fileName);
-        return HeadlessScriptFluxBackend::run(document->scene(), effective, error);
-    }
-
-};
-
-#endif
 
 QString absoluteFilePath(const QString& fileName)
 {
@@ -291,7 +186,6 @@ bool HeadlessScriptApi::validateScene(const QString& fileName)
         return false;
     }
 
-#ifdef TPP_NATIVE_CLI_ONLY
     QString errorMessage;
     auto* host = qobject_cast<ScriptHost*>(m_engine->globalObject().property("__tonatiuhppScriptHost").toQObject());
     if (!ScientificProjectReader::read(host ? host->resolvePath(fileName) : fileName, &errorMessage,
@@ -299,29 +193,14 @@ bool HeadlessScriptApi::validateScene(const QString& fileName)
         recordError(QString("tn.validateScene failed for %1: %2").arg(absoluteFilePath(fileName), errorMessage));
         return false;
     }
-#else
-    TonatiuhCore::initializeCoin();
-    CorePluginRegistry plugins;
-    initializeSceneServices(fileName, &plugins);
-
-    LoadedScene scene;
-    QString errorMessage;
-    if (!SceneLoader::readFile(fileName, &scene, &errorMessage)) {
-        recordError(QString("tn.validateScene failed for %1: %2").arg(absoluteFilePath(fileName), errorMessage));
-        return false;
-    }
-
-#endif
     return true;
 }
 
 int HeadlessScriptApi::runBenchmark(const QString& requestedConfigFileName)
 {
     QString configFileName = requestedConfigFileName;
-#ifdef TPP_NATIVE_CLI_ONLY
     auto* host = qobject_cast<ScriptHost*>(m_engine->globalObject().property("__tonatiuhppScriptHost").toQObject());
     if (host && !configFileName.trimmed().isEmpty()) configFileName = host->resolvePath(configFileName);
-#endif
     if (configFileName.trimmed().isEmpty()) {
         recordError("tn.runBenchmark failed: benchmark config path must not be empty.");
         return 1;
@@ -335,28 +214,13 @@ int HeadlessScriptApi::runBenchmark(const QString& requestedConfigFileName)
         return 1;
     }
 
-#ifdef TPP_NATIVE_CLI_ONLY
-    const int result = benchmarkRunner.run(configFileName, nullptr, &errorMessage);
-#else
-    TonatiuhCore::initializeCoin();
-    CorePluginRegistry plugins;
-    initializeSceneServices(sceneFileName, &plugins);
-
-    LoadedScene scene;
-    if (!SceneLoader::readFile(sceneFileName, &scene, &errorMessage)) {
-        recordError(QString("tn.runBenchmark failed while loading %1: %2").arg(absoluteFilePath(sceneFileName), errorMessage));
-        return 1;
-    }
-
-    const int result = benchmarkRunner.run(configFileName, scene.get(), &errorMessage);
-#endif
+    const int result = benchmarkRunner.run(configFileName, &errorMessage);
     if (result != 0)
         recordError(QString("tn.runBenchmark failed for %1: %2").arg(absoluteFilePath(configFileName), errorMessage));
 
     return result;
 }
 
-#ifdef TPP_NATIVE_CLI_ONLY
 QString HeadlessScriptApi::nativePath(const QString& path) const
 {
     auto* host = qobject_cast<ScriptHost*>(m_engine->globalObject().property("__tonatiuhppScriptHost").toQObject());
@@ -547,7 +411,6 @@ QJSValue HeadlessScriptApi::runSurfacePowerAnalysis(const QJSValue& options)
     }
     return m_engine->toScriptValue(SurfacePowerFiles::integratedSurfacePowerJson(session.result()).toVariantMap());
 }
-#endif
 
 QJSValue HeadlessScriptApi::traceScene(const QJSValue& optionsValue)
 {
@@ -565,13 +428,6 @@ QJSValue HeadlessScriptApi::traceScene(const QJSValue& optionsValue)
     }
 
     const QJSValue sceneValue = optionsValue.property("scene");
-#ifndef TPP_NATIVE_CLI_ONLY
-    if (!sceneValue.isString() || sceneValue.toString().trimmed().isEmpty()) {
-        recordError("tn.traceScene failed: options.scene must be a non-empty scene path.");
-        return QJSValue();
-    }
-
-#endif
     ulong rays = 0;
     QString errorMessage;
     const QJSValue raysValue = optionsValue.property("rays");
@@ -587,41 +443,12 @@ QJSValue HeadlessScriptApi::traceScene(const QJSValue& optionsValue)
         return QJSValue();
     }
 
-#ifndef TPP_NATIVE_CLI_ONLY
-    const QJSValue noExportValue = optionsValue.property("noExport");
-    if (!noExportValue.isBool() || !noExportValue.toBool()) {
-        recordError("tn.traceScene failed: options.noExport must be true; photon export is not supported in headless scripts.");
-        return QJSValue();
-    }
-
-#endif
     QString sceneFileName = sceneValue.toString();
-#ifdef TPP_NATIVE_CLI_ONLY
     NativeScientificSession session;
     SimulationConfig config;
     config.rays = rays;
     config.masterSeed = seed;
     if (!prepareNative(session, optionsValue, config, true, &sceneFileName, &errorMessage)
-#else
-    TonatiuhCore::initializeCoin();
-    auto plugins = std::make_shared<CorePluginRegistry>();
-    initializeSceneServices(sceneFileName, plugins.get());
-
-    auto scene = std::make_shared<LoadedScene>();
-    if (!SceneLoader::readFile(sceneFileName, scene.get(), &errorMessage)) {
-        recordError(QString("tn.traceScene failed while loading %1: %2").arg(absoluteFilePath(sceneFileName), errorMessage));
-        return QJSValue();
-    }
-
-    SimulationSession session;
-    session.retainResource(plugins);
-    session.retainResource(scene);
-    HeadlessTracePreparationInput preparationInput;
-    preparationInput.scene = scene->get();
-    preparationInput.configuration.rays = rays;
-    preparationInput.configuration.masterSeed = seed;
-    if (!session.prepareHeadless(preparationInput, &errorMessage)
-#endif
         || !session.start(&errorMessage)
         || !session.waitForFinished(&errorMessage)) {
         recordError(QString("tn.traceScene failed for %1: %2").arg(absoluteFilePath(sceneFileName), errorMessage));
@@ -641,11 +468,6 @@ QJSValue HeadlessScriptApi::startTrace(const QJSValue& options)
         return failStartTrace(m_engine, "options must be an object.");
 
     const QJSValue sceneValue = options.property("scene");
-#ifndef TPP_NATIVE_CLI_ONLY
-    if (!sceneValue.isString() || sceneValue.toString().trimmed().isEmpty())
-        return failStartTrace(m_engine, "options.scene must be a non-empty scene path.");
-
-#endif
     ulong rays = 0;
     QString error;
     const QJSValue raysValue = options.property("rays");
@@ -658,19 +480,6 @@ QJSValue HeadlessScriptApi::startTrace(const QJSValue& options)
     if (!seedValue.isUndefined()
         && !readIntegerOption(seedValue, "options.seed", true, &seed, &error))
         return failStartTrace(m_engine, error);
-#ifndef TPP_NATIVE_CLI_ONLY
-    const QJSValue noExport = options.property("noExport");
-    if (!noExport.isBool() || !noExport.toBool())
-        return failStartTrace(m_engine, "options.noExport must be true; photon export is not supported.");
-
-    // Resolve the same script-local path as DataObject and tn.loadScene.
-    // Do not assume the process working directory is the script directory.
-    auto* host = qobject_cast<ScriptHost*>(m_engine->globalObject()
-        .property("__tonatiuhppScriptHost").toQObject());
-    const QString path = host ? host->resolvePath(sceneValue.toString())
-                              : absoluteFilePath(sceneValue.toString());
-#endif
-#ifdef TPP_NATIVE_CLI_ONLY
     QString path;
     auto session = std::make_unique<HeadlessTraceSession>();
     SimulationConfig config;
@@ -678,25 +487,6 @@ QJSValue HeadlessScriptApi::startTrace(const QJSValue& options)
     config.masterSeed = seed;
     if (!prepareNative(*session, options, config, false, &path, &error) || !session->start(&error))
         return failStartTrace(m_engine, QString("cannot start %1: %2").arg(path, error));
-#else
-    TonatiuhCore::initializeCoin();
-    auto plugins = std::make_shared<CorePluginRegistry>();
-    initializeSceneServices(path, plugins.get());
-    auto scene = std::make_shared<LoadedScene>();
-    if (!SceneLoader::readFile(path, scene.get(), &error))
-        return failStartTrace(m_engine, QString("cannot load %1: %2").arg(path, error));
-
-    auto session = std::make_unique<SimulationSession>();
-    session->retainResource(plugins);
-    session->retainResource(scene);
-    HeadlessTracePreparationInput input;
-    input.scene = scene->get();
-    input.configuration.rays = rays;
-    input.configuration.masterSeed = seed;
-    if (!session->prepareHeadless(input, &error) || !session->start(&error))
-        return failStartTrace(m_engine, QString("cannot start %1: %2").arg(path, error));
-
-#endif
     m_pendingTrace = std::move(session);
     m_pendingSceneFile = path.isEmpty() ? QString() : absoluteFilePath(path);
     m_pendingRays = rays;
@@ -778,15 +568,6 @@ bool HeadlessScriptApi::abandonTrace()
     return true;
 }
 
-#ifndef TPP_NATIVE_CLI_ONLY
-void HeadlessScriptApi::initializeSceneServices(const QString& fileName, CorePluginRegistry* plugins) const
-{
-    if (plugins)
-        plugins->loadScenePlugins(TonatiuhCore::pluginSearchPaths(QCoreApplication::applicationDirPath()));
-    TonatiuhCore::setProjectSearchPaths(fileName);
-}
-
-#endif
 
 void HeadlessScriptApi::recordError(const QString& message)
 {
@@ -881,29 +662,6 @@ int HeadlessScriptHost::runScript(const QString& fileName) const
     // depends on widgets, a MainWindow, or a process-global scene pointer.
     ScriptHost host;
     QJSEngine& engine = *host.engine();
-#ifndef TPP_NATIVE_CLI_ONLY
-    TonatiuhCore::initializeCoin();
-    auto* nodeServices = new ScriptSceneServices(&host);
-    auto factories = std::make_shared<CorePluginRegistry>();
-    auto document = std::make_shared<ScriptSceneDocument>();
-    auto factoriesLoaded = std::make_shared<bool>(false);
-    auto scriptedRunBackend = std::make_shared<ScriptRunExecutionService>();
-    const auto callbacks = std::make_shared<HeadlessSceneCallbacks>(
-        factories, factoriesLoaded, document, scriptedRunBackend, host);
-    nodeServices->setNodeCreator(std::bind_front(&HeadlessSceneCallbacks::nodeCreator, callbacks));
-    nodeServices->setSceneProvider(std::bind_front(&HeadlessSceneCallbacks::sceneProvider, callbacks));
-    nodeServices->setClearDocument(std::bind_front(&HeadlessSceneCallbacks::clearDocument, callbacks));
-    nodeServices->setInsertNode(std::bind_front(&HeadlessSceneCallbacks::insertNode, callbacks));
-    nodeServices->setSaveDocument(std::bind_front(&HeadlessSceneCallbacks::saveDocument, callbacks));
-    nodeServices->setLoadDocument(std::bind_front(&HeadlessSceneCallbacks::loadDocument, callbacks));
-    // Exactly the same per-host run/export service as GUI scripts. CLI
-    // retains its historic default seed 0 and explicit rays requirement.
-    nodeServices->setRunExecutor(std::bind_front(&HeadlessSceneCallbacks::runExecutor, callbacks));
-    // M3: identical nonvisual Flux Analysis execution for 7/8-argument
-    // scripts. The host resolves relative paths; no GUI object is constructed.
-    nodeServices->setFluxAnalysisExecutor(std::bind_front(&HeadlessSceneCallbacks::fluxAnalysisExecutor, callbacks));
-    registerScriptSceneServices(&engine, nodeServices);
-#endif
     HeadlessScriptApi api(&engine);
     QJSEngine::setObjectOwnership(&api, QJSEngine::CppOwnership);
     engine.globalObject().setProperty("__tonatiuhppHeadlessApi", engine.newQObject(&api));

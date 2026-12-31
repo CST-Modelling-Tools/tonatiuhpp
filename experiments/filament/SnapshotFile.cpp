@@ -44,7 +44,10 @@ SnapshotFile parseSnapshot(const QByteArray& bytes,bool allowEmpty)
             top.value("coordinate_system").toString()=="right-handed XYZ metres, Z up" &&
             (top.value("geometry_source").toString()=="Coin display triangles, not optical geometry" ||
              (version4 && top.value("geometry_source").toString()=="Native scientific surface tessellation, not optical intersections")) &&
-            top.value("tracker_policy").toString()=="saved_transforms_no_solve","Unsupported snapshot contract: re-export using the M3.3.3.2 extractor");
+            (top.value("tracker_policy").toString()=="saved_transforms_no_solve" ||
+             (version4 && top.value("geometry_source").toString()=="Native scientific surface tessellation, not optical intersections" &&
+              top.value("tracker_policy").toString()=="native_updated_transforms")),
+            "Unsupported snapshot contract");
     const auto w=object(top.value("world"));
     const auto sun=object(w.value("sun")),grid=object(w.value("terrain"));
     WorldPresentation world;

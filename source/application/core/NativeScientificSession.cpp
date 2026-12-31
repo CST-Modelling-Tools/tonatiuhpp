@@ -65,7 +65,7 @@ QMap<QString, int> NativeScientificSession::catalog(const ScientificLayout& layo
 
 bool NativeScientificSession::prepare(const QString& path, const SimulationConfig& config,
     bool updateTrackers, QString* error, ScientificRayTracer::HitCallback hit,
-    const NativePhotonExportOptions& photons)
+    const NativePhotonExportOptions& photons, ScientificRayTracer::HistoryCallback history)
 {
     if (isRunning()) {
         if (error) *error = "Cannot prepare a simulation while another run is active.";
@@ -76,12 +76,12 @@ bool NativeScientificSession::prepare(const QString& path, const SimulationConfi
     auto document = ScientificProjectReader::read(path, &message,
         updateTrackers ? Policy::UpdateTrackers : Policy::UseStoredPlacements);
     if (!document) return fail(message, error);
-    return prepare(std::move(document), config, error, std::move(hit), photons);
+    return prepare(std::move(document), config, error, std::move(hit), photons,std::move(history));
 }
 
 bool NativeScientificSession::prepare(std::unique_ptr<ScientificDocument> document,
     const SimulationConfig& config, QString* error, ScientificRayTracer::HitCallback hit,
-    const NativePhotonExportOptions& photons)
+    const NativePhotonExportOptions& photons, ScientificRayTracer::HistoryCallback history)
 {
     if (isRunning()) {
         if (error) *error = "Cannot prepare a simulation while another run is active.";
@@ -97,6 +97,7 @@ bool NativeScientificSession::prepare(std::unique_ptr<ScientificDocument> docume
     m_result.scientificBackend = "native";
     m_config = config;
     m_hit = std::move(hit);
+    m_history = std::move(history);
     QString message;
     if (!config.validate(&message)) return fail(message, error);
     if (!document) return fail("No scientific document.", error);
@@ -168,7 +169,7 @@ bool NativeScientificSession::start(QString* error)
     }
     m_execution.emplace(m_executor.start(std::move(*m_input), m_config.rays,
         m_config.masterSeed, std::move(m_targets), std::move(m_hit), std::move(sink),
-        std::move(m_exportSurfaces)));
+        std::move(m_exportSurfaces),std::move(m_history)));
     m_input.reset();
     if (!m_execution->started) return fail(m_execution->errorMessage, error);
     m_state = State::Running;

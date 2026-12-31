@@ -457,6 +457,7 @@ private:
             realMaterials_.push_back(mat);
             applyDisplayMaterial(mat,visualization::displayMaterial(a,reflectiveMirrors_));
         }
+        applySurfaceDepthBias(snapshot,visualization::DrawMode::Material);
         nativeBatches_.reserve(plan.size());
         for (auto& batch:plan) {
             const auto& i=snapshot.instances()[batch.members.front()];
@@ -494,6 +495,22 @@ private:
                 << "draw batches:" << qulonglong(nativeBatches_.size())
                 << "shared meshes:" << qulonglong(realMeshes_.size())
                 << "shared appearances:" << qulonglong(snapshot.appearances().size());
+    }
+
+    // The parser appends the World terrain as its own display-only instance
+    // and appearance. It must lose depth ties against authored surfaces
+    // (including coplanar receivers), without translating either mesh.
+    // The same positive polygon offset convention is used for wire overlays.
+    void applySurfaceDepthBias(const visualization::SceneSnapshot& snapshot,visualization::DrawMode mode)
+    {
+        const float bias=mode==visualization::DrawMode::Both ? 1.f : 0.f;
+        for (std::size_t k=0;k<snapshot.appearances().size();++k)
+            realMaterials_[k]->setPolygonOffset(bias,bias);
+        if (terrain_ && terrain_->fill && !snapshot.instances().empty()) {
+            const auto& ground=snapshot.instances().back();
+            if (!ground.selectable && !ground.castsShadows && ground.receivesShadows)
+                realMaterials_[ground.appearance]->setPolygonOffset(2.f,8.f);
+        }
     }
 
     Material* loadMaterial(const char* name)
@@ -1062,11 +1079,8 @@ public:
                 else scene_->addEntity(draw.wire);
             }
         }
-        // Depth bias for filled faces in the combined mode, analogous to
-        // Coin's filled polygon offset. The independent lines stay unshifted.
-        const float bias=mode==DrawMode::Both ? 1.f : 0.f;
-        for (std::size_t k=0;k<snapshot_->appearances().size();++k)
-            realMaterials_[k]->setPolygonOffset(bias,bias);
+        // Preserve the terrain's depth priority when switching draw modes.
+        applySurfaceDepthBias(*snapshot_,mode);
         drawMode_=mode;
     }
     void setAtmosphere(bool sky,bool haze) override

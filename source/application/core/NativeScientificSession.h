@@ -26,12 +26,14 @@ public:
     enum class State { Idle, Prepared, Running, Completed, Cancelled, Failed };
     bool prepare(const QString& path, const SimulationConfig& config, bool updateTrackers,
                  QString* error, ScientificRayTracer::HitCallback hit = {},
-                 const NativePhotonExportOptions& photons = {});
+                 const NativePhotonExportOptions& photons = {},
+                 ScientificRayTracer::HistoryCallback history = {});
     // A script can trace an immutable copy of its in-memory authored revision
     // without saving or reloading a project.
     bool prepare(std::unique_ptr<ScientificDocument> document, const SimulationConfig& config,
                  QString* error, ScientificRayTracer::HitCallback hit = {},
-                 const NativePhotonExportOptions& photons = {});
+                 const NativePhotonExportOptions& photons = {},
+                 ScientificRayTracer::HistoryCallback history = {});
     bool start(QString* error);
     bool waitForFinished(QString* error);
     void cancel();
@@ -52,6 +54,7 @@ private:
     std::optional<PreparedScientificDocument> m_input;
     std::vector<std::pair<OccurrenceId, bool>> m_targets;
     ScientificRayTracer::HitCallback m_hit;
+    ScientificRayTracer::HistoryCallback m_history;
     QString m_photonExportDirectory;
     std::shared_ptr<NativePhotonExport> m_photons;
     QVector<OccurrenceId> m_exportSurfaces;

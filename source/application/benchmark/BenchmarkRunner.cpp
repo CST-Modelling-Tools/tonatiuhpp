@@ -26,14 +26,7 @@
 #include <QtEndian>
 
 #include "core/TraceResult.h"
-#ifdef TPP_NATIVE_CLI_ONLY
 #include "core/NativeScientificSession.h"
-#else
-#include "core/RayTraceExecutor.h"
-#include "core/SimulationSession.h"
-#include "core/TracePreparation.h"
-#include "kernel/run/RayTracer.h"
-#endif
 #include "libraries/simulation/ScientificTraceExecutor.h"
 #include "libraries/math/gcf.h"
 
@@ -764,7 +757,7 @@ FluxGridComparison compareFluxGrids(const std::vector<double>& actual, const std
 }
 }
 
-int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QString* errorMessage) const
+int BenchmarkRunner::run(const QString& configFileName, QString* errorMessage) const
 {
     QTextStream out(stdout);
 
@@ -775,12 +768,6 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
         fail(errorMessage, QString("Unsupported benchmark: %1.").arg(config.benchmark));
         return 1;
     }
-#ifndef TPP_NATIVE_CLI_ONLY
-    if (!scene) {
-        fail(errorMessage, "Scene is not loaded.");
-        return 1;
-    }
-#endif
 
     const QDir configDir = QFileInfo(configFileName).absoluteDir();
     const QString sceneFileName = resolveRelativePath(configDir, config.sceneFile);
@@ -830,7 +817,6 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
     for (qulonglong index = 0; index < accumulatorCount; ++index)
         threadAccumulators.emplace_back(config);
 
-#ifdef TPP_NATIVE_CLI_ONLY
     NativeScientificSession session;
     QString traceError;
     SimulationConfig nativeConfig;
@@ -842,28 +828,6 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
         || !session.start(&traceError) || !session.waitForFinished(&traceError))
         return fail(errorMessage, QString("Benchmark trace failed: %1").arg(traceError)), 1;
     const auto& traceResult = session.result();
-#else
-    SimulationSession session;
-    QString traceError;
-    const std::shared_ptr<BenchmarkHitState> hitState = std::make_shared<BenchmarkHitState>(&threadAccumulators);
-    const BenchmarkHitCallback hitCallback(hitState);
-    const RayTraceExecutor::HitCallback traceHitCallback(hitCallback);
-    TextProgressReporter progress(&out);
-    HeadlessTracePreparationInput preparationInput;
-    preparationInput.scene = scene;
-    preparationInput.configuration.rays = config.rays;
-    preparationInput.configuration.masterSeed = config.seed;
-    preparationInput.hitCallback = traceHitCallback;
-    preparationInput.progress = progress;
-    if (!session.prepareHeadless(preparationInput, &traceError)) {
-        return fail(errorMessage, QString("Benchmark trace failed: %1").arg(traceError)), 1;
-    }
-    progress("Starting ray loop.");
-    if (!session.start(&traceError) || !session.waitForFinished(&traceError)) {
-        return fail(errorMessage, QString("Benchmark trace failed: %1").arg(traceError)), 1;
-    }
-    const RayTraceExecutorResult& traceResult = session.result();
-#endif
     if (!std::isfinite(traceResult.powerPerRay) || traceResult.powerPerRay < 0.)
         return fail(errorMessage, "Benchmark trace produced invalid power-per-ray."), 1;
 

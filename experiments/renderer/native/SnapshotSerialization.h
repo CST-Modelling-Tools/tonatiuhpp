@@ -1,5 +1,5 @@
 #pragma once
-#include "SceneExtraction.h"
+#include "SnapshotMetadata.h"
 #include "../WorldPresentation.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -43,7 +43,8 @@ inline QJsonObject worldJson(const WorldPresentation& world)
     top.insert("camera",cameraJson(world.camera));
     return top;
 }
-inline QJsonDocument report(const native_extraction::Extraction& scene,const WorldPresentation& world,const QString& geometrySource)
+inline QJsonDocument report(const native_extraction::Extraction& scene,const WorldPresentation& world,const QString& geometrySource,
+    const QString& trackerPolicy=QStringLiteral("saved_transforms_no_solve"))
 {
     QJsonArray meshes,appearances,instances,displayMaterials;
     for (const auto& m : scene.snapshot.meshes()) {
@@ -114,7 +115,7 @@ inline QJsonDocument report(const native_extraction::Extraction& scene,const Wor
     top.insert("display_materials",displayMaterials);
     top.insert("world",worldJson(world));
     top.insert("instances",instances);
-    top.insert("tracker_policy","saved_transforms_no_solve");
+    top.insert("tracker_policy",trackerPolicy);
     top.insert("tracker_controls",trackerControls);
     return QJsonDocument(top);
 }

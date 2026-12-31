@@ -671,3 +671,44 @@ open; the production compatibility build is unchanged.
 ### Native-only build cutover candidate
 
 The ordinary CMake target graph is now native-only: Qt/Eigen numerical library, shared native application services, native CLI and Qt/Filament presentation. The separately built C ABI Filament module is staged beside the GUI. No Coin3D/SoQt packages or legacy kernel targets are discovered from this graph. Historical source and tests remain in the repository as migration references, not active build targets. This does **not** establish full functional replacement: file-backed assets, active tracker visualization, complete desktop authoring, scripting, analysis and ray overlays, all historical regression contracts, and portable installation still require acceptance. Do not release or delete the remaining implementations before their replacement is verified. Windows target import inspection and the historical native field hash are the first validation gates; Linux and macOS must independently build and run the native suite.
+
+
+### Native GUI functionality migration (candidate)
+
+The current ordinary build uses Qt, Eigen and Filament without Coin3D or SoQt.
+The native GUI now edits individual authored components transactionally. When
+tracker updates are enabled, the displayed resolved scientific document is
+also the input to tracing. Display ray and photon samples are obtained from
+the existing scientific tracer; they are not simulated separately. The GUI
+can launch the existing command-line script host and save integrated surface
+power results. Script files run separately, not against unsaved GUI edits.
+
+The reader adds OBJ, normal-map and expression surface support using the
+existing mesh intersections, normal-map interpolation and Qt expression
+engine. Scientific equivalence for these additional shape types is pending.
+Relative OBJ paths are bound to their project directory. No change to the
+established field benchmark or scientific reference is intended.
+
+The unbuilt historical implementation remains a reference, not a fallback.
+External terrain and tracker display assets, typed property editing, advanced
+flux/analysis and full GUI scripting parity are still outstanding. Do not
+claim final legacy source retirement or release readiness until these gaps,
+large-field responsiveness and platform validation are addressed.
+
+### Graphical authoring and incident flux (candidate)
+
+The World, Resources and Scene panel and parameter/value inspector now operate
+on the validated native document. Component fields are parsed by the existing
+project reader, and direct component edits retain the unrelated authored data.
+Double-click a parameter to open its component form; the Resources tab is a
+read-only geometry inventory. Undo and redo retain bounded authored revisions.
+The solar position calculator uses the existing solar algorithm and UTC input.
+
+The incident flux dialog consumes real hits from the same ScientificRayTracer
+execution, not a second trace or rendered shadows. The shared UV accumulator
+uses the existing faceted cell areas; its hit count must equal the corresponding
+oriented incident tally. The initial dialog accepts analytical planar,
+parabolic, elliptic and hyperbolic surfaces with rectangular profiles only.
+The TSV contains the unsmoothed computed matrix. Full legacy analysis,
+file-backed terrain, tracker display assets and shared-definition editing
+remain outstanding. Windows and cross-platform acceptance are pending.

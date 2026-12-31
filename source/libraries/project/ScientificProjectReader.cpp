@@ -2,9 +2,19 @@
 #include "ProjectDocument.h"
 
 #include <QHash>
+#include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <sstream>
+#include <QJSEngine>
+#include "libraries/DistMesh/PolygonMesh.h"
+#include "libraries/geometry/TriangleMeshGeometry.h"
+#include "libraries/auxiliary/tiny_obj_loader.h"
 #include <QSet>
 #include <QList>
 #include <QRegularExpression>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <optional>
@@ -318,6 +328,212 @@ Transform placement(const NodePtr& node, vec3d* authoredScale = nullptr)
     return result;
 }
 
+// Use the existing OBJ parser and numerical mesh; no graphical scene
+// participates in scientific intersections. Qt file IO handles Unicode paths.
+std::shared_ptr<const SurfaceGeometry> objShape(const NodePtr& node,const QString& assetDirectory)
+{
+    Fields f(node,{{"file",1},{"group",1}});
+    const auto name=QString::fromUtf8(f.atom("file",{},Kind::String));
+    const auto group=f.atom("group",{},Kind::String);
+    if (name.isEmpty() || (QDir::isRelativePath(name) && assetDirectory.isEmpty()))
+        reject("OBJ geometry needs an existing project-relative or absolute file.");
+    const auto path=QDir(assetDirectory).absoluteFilePath(name);
+    QFile file(path);
+    if (QFileInfo(path).suffix().compare("obj",Qt::CaseInsensitive)!=0 ||
+        !file.open(QIODevice::ReadOnly) || file.size()>512LL*1024*1024)
+        reject("Cannot read OBJ geometry: "+path);
+    const auto data=file.readAll();
+    if (file.error()!=QFileDevice::NoError) reject("Cannot read OBJ data: "+path);
+    std::istringstream input(std::string(data.constData(),std::size_t(data.size())));
+    tinyobj::attrib_t attrib;
+    std::vector<tinyobj::shape_t> shapes;
+    std::vector<tinyobj::material_t> materials;
+    std::string warning,error;
+    if (!tinyobj::LoadObj(&attrib,&shapes,&materials,&warning,&error,&input,nullptr,true))
+        reject("Invalid OBJ geometry: "+QString::fromStdString(error));
+    std::vector<MeshTriangle> triangles;
+    for (const auto& shape:shapes) {
+        if (!group.isEmpty() && group!=QByteArray::fromStdString(shape.name)) continue;
+        std::size_t offset=0;
+        for (auto count:shape.mesh.num_face_vertices) {
+            if (count!=3 || offset+3>shape.mesh.indices.size()) reject("OBJ triangulation failed.");
+            vec3d points[3],normals[3];
+            for (int j=0;j<3;++j) {
+                const auto index=shape.mesh.indices[offset+j];
+                if (index.vertex_index<0 || index.normal_index<0 ||
+                    (std::size_t(index.vertex_index)+1)*3>attrib.vertices.size() ||
+                    (std::size_t(index.normal_index)+1)*3>attrib.normals.size())
+                    reject("OBJ requires valid per-vertex normals and vertex indices.");
+                points[j]=vec3d(&attrib.vertices[3*index.vertex_index]);
+                normals[j]=vec3d(&attrib.normals[3*index.normal_index]);
+                if (!std::isfinite(points[j].x)||!std::isfinite(points[j].y)||!std::isfinite(points[j].z)||
+                    !std::isfinite(normals[j].x)||!std::isfinite(normals[j].y)||!std::isfinite(normals[j].z)||
+                    normals[j].norm()==0.) reject("OBJ contains invalid positions or normals.");
+            }
+            if (cross(points[1]-points[0],points[2]-points[0]).norm()==0.)
+                reject("Degenerate OBJ triangle.");
+            triangles.emplace_back(points[0],points[1],points[2],normals[0],normals[1],normals[2]);
+            offset+=3;
+        }
+    }
+    if (triangles.empty()) reject("OBJ group has no triangles.");
+    return std::make_shared<TriangleMeshGeometry>(std::move(triangles));
+}
+std::shared_ptr<const SurfaceGeometry> normalMapShape(const NodePtr& node)
+{
+    Fields f(node,{{"normals",-2},{"dims",2},{"xLimits",2},{"yLimits",2}});
+    const auto nx=f.number("dims",2,false,0),ny=f.number("dims",2,false,1);
+    if (nx<2 || ny<2 || nx*ny>10000000 || std::floor(nx)!=nx || std::floor(ny)!=ny)
+        reject("Invalid normal map dimensions.");
+    const auto x0=f.floatNumber("xLimits",-.5,0),x1=f.floatNumber("xLimits",.5,1);
+    const auto y0=f.floatNumber("yLimits",-.5,0),y1=f.floatNumber("yLimits",.5,1);
+    if (!(x0<x1 && y0<y1)) reject("Invalid normal map limits.");
+    Matrix2D<vec3d> normals{int(nx),int(ny)};
+    if (f.has("normals")) {
+        const auto values=QString::fromUtf8(f.list("normals")).split(QRegularExpression("[,\\s]+"),Qt::SkipEmptyParts);
+        if (values.size()!=3*qsizetype(nx*ny)) reject("Normal map size does not match dimensions.");
+        for (qsizetype i=0;i<normals.data().size();++i) {
+            bool ok[3];
+            vec3d n{values[3*i].toFloat(&ok[0]),values[3*i+1].toFloat(&ok[1]),values[3*i+2].toFloat(&ok[2])};
+            if (!ok[0] || !ok[1] || !ok[2] || !std::isfinite(n.x)||!std::isfinite(n.y)||!std::isfinite(n.z)||n.norm()==0.)
+                reject("Invalid normal map vector.");
+            normals.data()[i]=n;
+        }
+    } else {
+        if (nx!=2 || ny!=2) reject("Missing normal map values.");
+        normals.fill({0,0,1});
+    }
+    return std::make_shared<MapNSurfaceGeometry>(normals,Grid(Interval(x0,x1),int(nx)-1),Grid(Interval(y0,y1),int(ny)-1));
+}
+// The previous expression shapes sampled their authored profile in float
+// storage, built finite-difference normals and traced the resulting triangles.
+// Retain that numerical contract with the existing Qt expression engine and
+// existing mesh/BVH, rather than inventing a new intersection algorithm.
+vec3d authoredFloat(vec3d v) {
+    const vec3d result{float(v.x),float(v.y),float(v.z)};
+    if (!std::isfinite(result.x)||!std::isfinite(result.y)||!std::isfinite(result.z))
+        reject("Nonfinite evaluated surface geometry.");
+    return result;
+}
+struct FunctionSurfaceEvaluator {
+    QJSValue x,y,z;
+    bool xyz=false;
+    static double evaluate(QJSValue& function,double u,double v) {
+        const auto value=function.call({QJSValue(u),QJSValue(v)});
+        if (value.isError() || !value.isNumber() || !std::isfinite(value.toNumber()))
+            reject("Invalid evaluated surface function.");
+        return value.toNumber();
+    }
+    vec3d point(double u,double v) {
+        return {xyz?evaluate(x,u,v):u,xyz?evaluate(y,u,v):v,evaluate(z,u,v)};
+    }
+};
+std::shared_ptr<const SurfaceGeometry> functionShape(const NodePtr& node,const ProfileGeometry& profile,const NodePtr& visual)
+{
+    const bool xyz=node->type=="ShapeFunctionXYZ";
+    Fields f(node,xyz?Fields::Schema{{"functionX",1},{"functionY",1},{"functionZ",1},{"dims",2}}:
+        Fields::Schema{{"functionZ",1},{"dims",2}});
+    const auto nx=f.number("dims",10,false,0),ny=f.number("dims",10,false,1);
+    if (nx<2 || ny<2 || nx*ny>1000000 || std::floor(nx)!=nx || std::floor(ny)!=ny)
+        reject("Invalid function surface mesh dimensions.");
+    int ni=int(nx),nj=int(ny);
+    const auto bounds=profile.getBox();
+    const auto extent=bounds.size();
+    const double ru=extent.x/(nx-1),rv=extent.y/(ny-1);
+    double resolution=std::min(ru,rv);
+    if (!(ru>0 && rv>0)) reject("Invalid function profile extent.");
+    std::vector<vec2d> uv;
+    std::vector<std::array<std::size_t,3>> faces;
+    if (const auto* polygon=dynamic_cast<const PolygonProfileGeometry*>(&profile)) {
+        const auto& p=polygon->polygon();
+        for (qsizetype i=0;i<p.size();++i) {
+            const auto edge=p[i]-p[(i+1)%p.size()];
+            resolution=std::min(resolution,0.3*std::hypot(edge.x(),edge.y()));
+        }
+        if (!(resolution>0) || extent.x*extent.y/(resolution*resolution)>1000000)
+            reject("Function polygon mesh exceeds supported resolution.");
+        PolygonMesh mesh(p);
+        if (!mesh.makeMesh(resolution)) reject("Function polygon meshing failed.");
+        for (const auto& v:mesh.getPoints()) uv.push_back(v);
+        for (const auto& t:mesh.getTriangles()) faces.push_back({std::size_t(t.a),std::size_t(t.b),std::size_t(t.c)});
+    } else {
+        const auto* circle=dynamic_cast<const CircularProfileGeometry*>(&profile);
+        const auto* regular=dynamic_cast<const RegularProfileGeometry*>(&profile);
+        const auto* triangleProfile=dynamic_cast<const TriangleProfileGeometry*>(&profile);
+        if (circle) { nj=ni; ni=1+int(std::ceil(48*(circle->endAngle()-circle->startAngle())/gcf::TwoPi)); }
+        else if (regular) { nj=ni; ni=regular->sides()+1; }
+        if (ni<2 || nj<2 || std::size_t(ni)*nj>1000000) reject("Function profile mesh exceeds supported resolution.");
+        for (int i=0;i<ni;++i) for (int j=0;j<nj;++j) {
+            const double u=double(i)/(ni-1),v=double(j)/(nj-1);
+            vec2d p;
+            if (circle) {
+                const double angle=gcf::lerp(circle->startAngle(),circle->endAngle(),u);
+                const double r=gcf::lerp(circle->innerRadius(),circle->outerRadius(),v);
+                p={r*std::cos(angle),r*std::sin(angle)};
+            } else if (regular) {
+                const double step=gcf::TwoPi/regular->sides();
+                const double angle=i*step-(step/2+90*gcf::degree);
+                const double r=j*regular->radius()/(nj-1);
+                p={r*std::cos(angle),r*std::sin(angle)};
+            } else if (triangleProfile) {
+                const auto c=triangleProfile->vertexC();
+                p=c+u*(triangleProfile->vertexA()-c)+v*(1-u)*(triangleProfile->vertexB()-c);
+            } else if (dynamic_cast<const BoxProfileGeometry*>(&profile)) p={(u-.5)*extent.x,(v-.5)*extent.y};
+            else p={gcf::lerp(bounds.min().x,bounds.max().x,u),gcf::lerp(bounds.min().y,bounds.max().y,v)};
+            uv.push_back(p);
+        }
+        for (int i=0;i<ni-1;++i) for (int j=0;j<nj-1;++j) {
+            const std::size_t a=std::size_t(i)*nj+j,b=a+nj;
+            faces.push_back({a,b,b+1}); faces.push_back({a,b+1,a+1});
+        }
+    }
+    bool reverse=false;
+    if (visual) {
+        Fields style(visual,{{"ambientColor",3},{"diffuseColor",3},{"specularColor",3},{"emissiveColor",3},
+            {"shininess",1},{"transparency",1},{"reverseNormals",1}});
+        reverse=choice(style.atom("reverseNormals","FALSE"),{"FALSE","TRUE"})!=0;
+    }
+    QJSEngine engine;
+    FunctionSurfaceEvaluator evaluator;
+    evaluator.xyz=xyz;
+    if (xyz) {
+        evaluator.x=engine.evaluate("(function(u,v){return "+QString::fromUtf8(f.atom("functionX","u",Kind::String))+";})");
+        evaluator.y=engine.evaluate("(function(u,v){return "+QString::fromUtf8(f.atom("functionY","v",Kind::String))+";})");
+    }
+    evaluator.z=engine.evaluate(QString("(function(%1){return %2;})")
+        .arg(QString::fromLatin1(xyz?"u,v":"x,y")).arg(QString::fromUtf8(f.atom("functionZ",xyz?"(u*u+v*v)/4":"(x*x+y*y)/4",Kind::String))));
+    if (!evaluator.z.isCallable() || (xyz && (!evaluator.x.isCallable() || !evaluator.y.isCallable())))
+        reject("Invalid authored surface function.");
+    std::vector<vec3d> points,normals;
+    points.reserve(uv.size()); normals.reserve(uv.size());
+    const double hu=xyz?ru/100:resolution/100,hv=xyz?rv/100:resolution/100;
+    for (const auto& p:uv) {
+        const double u=float(p.x),v=float(p.y);
+        points.push_back(authoredFloat(evaluator.point(u,v)));
+        vec3d normal;
+        if (xyz) {
+            const auto du=(evaluator.point(u+hu,v)-evaluator.point(u-hu,v))/(2*hu);
+            const auto dv=(evaluator.point(u,v+hv)-evaluator.point(u,v-hv))/(2*hv);
+            normal=cross(du,dv);
+        } else {
+            const double dx=(FunctionSurfaceEvaluator::evaluate(evaluator.z,u+hu,v)-FunctionSurfaceEvaluator::evaluate(evaluator.z,u-hu,v))/(2*hu);
+            const double dy=(FunctionSurfaceEvaluator::evaluate(evaluator.z,u,v+hv)-FunctionSurfaceEvaluator::evaluate(evaluator.z,u,v-hv))/(2*hv);
+            normal={-dx,-dy,1};
+        }
+        if (!(normal.norm()>0)) reject("Degenerate surface function normal.");
+        normal.normalize();
+        normals.push_back(authoredFloat(reverse?-normal:normal));
+    }
+    std::vector<MeshTriangle> triangles;
+    for (const auto& t:faces) {
+        const auto a=t[0],b=t[1],c=t[2];
+        if (a>=points.size() || b>=points.size() || c>=points.size()) reject("Invalid function mesh topology.");
+        if (cross(points[b]-points[a],points[c]-points[a]).norm()==0) continue;
+        triangles.emplace_back(points[a],points[b],points[c],normals[a],normals[b],normals[c]);
+    }
+    if (triangles.empty()) reject("Function mesh contains no nondegenerate triangles.");
+    return std::make_shared<TriangleMeshGeometry>(std::move(triangles));
+}
 std::shared_ptr<const SurfaceGeometry> shape(const NodePtr& n)
 {
     if (!n) return std::make_shared<SurfaceGeometry>();
@@ -618,8 +834,8 @@ ScientificTrackerInput trackerInput(const Fields& f, std::size_t occurrence)
 class LayoutImporter
 {
 public:
-    explicit LayoutImporter(ScientificProjectReader::TrackerPolicy trackers, QString target = {}):
-        m_trackers(trackers), m_target(std::move(target)) {}
+    explicit LayoutImporter(ScientificProjectReader::TrackerPolicy trackers, QString target = {},QString assetDirectory = {}):
+        m_trackers(trackers), m_target(std::move(target)),m_assetDirectory(std::move(assetDirectory)) {}
     const std::vector<NodePtr>& matches() const { return m_matches; }
     std::vector<ScientificLayout::Node> build(const NodePtr& root)
     {
@@ -685,8 +901,15 @@ private:
             Fields f(n, {{"shapeRT",-1},{"profileRT",-1},{"materialRT",-1},{"material",-1}});
             if (auto visual=f.child("material")) expectType(visual,"MaterialGL");
             item.kind=ScientificLayout::Kind::Surface;
-            item.shape=resource(f.child("shapeRT"), m_shapes, shape);
             item.profile=resource(f.child("profileRT"),m_profiles,profile);
+            const auto shapeNode=f.child("shapeRT");
+            if (shapeNode && (shapeNode->type=="ShapeMesh" || shapeNode->type=="ShapeMapN")) {
+                if (!m_shapes.contains(shapeNode.get()))
+                    m_shapes.insert(shapeNode.get(),shapeNode->type=="ShapeMesh"?objShape(shapeNode,m_assetDirectory):normalMapShape(shapeNode));
+                item.shape=m_shapes.value(shapeNode.get());
+            } else if (shapeNode && (shapeNode->type=="ShapeFunctionXYZ" || shapeNode->type=="ShapeFunctionZ"))
+                item.shape=functionShape(shapeNode,*item.profile,f.child("material"));
+            else item.shape=resource(shapeNode,m_shapes,shape);
             item.material=resource(f.child("materialRT"),m_materials,material);
             item.localBox=item.shape->getBox(item.profile.get());
             if (!isFinitePreparedBox(item.localBox)) reject("Invalid analytical bounds.");
@@ -760,7 +983,7 @@ private:
     }
 
     ScientificProjectReader::TrackerPolicy m_trackers;
-    QString m_target;
+    QString m_target,m_assetDirectory;
     std::vector<NodePtr> m_matches;
     bool m_storedTrackers=false;
     QSet<const Node*> m_seenMutable;
@@ -800,10 +1023,10 @@ void checkUniqueSubtree(const NodePtr& node, const QHash<const Node*,int>& count
     for (const auto& item : node->items)
         if (item.node) checkUniqueSubtree(item.node, counts);
 }
-NodePtr editableNode(const NodePtr& root, const QString& path)
+NodePtr editableNode(const NodePtr& root, const QString& path,const QString& assetDirectory)
 {
     Fields scene(root, {{"version",1},{"world",-1},{"group",-1}});
-    LayoutImporter importer(ScientificProjectReader::TrackerPolicy::UseStoredPlacements, path);
+    LayoutImporter importer(ScientificProjectReader::TrackerPolicy::UseStoredPlacements, path,assetDirectory);
     importer.build(scene.child("group"));
     if (importer.matches().size() != 1)
         reject("Expected one unambiguous authored occurrence: " + path);
@@ -816,7 +1039,7 @@ NodePtr editableNode(const NodePtr& root, const QString& path)
 std::unique_ptr<ScientificDocument> commitEdit(ProjectDocument& project,
     QByteArray bytes, QString* error)
 {
-    ProjectDocument candidate;
+    ProjectDocument candidate=project;
     if (!candidate.parse(bytes, error)) return {};
     auto document = ScientificProjectReader::interpret(candidate, error,
         ScientificProjectReader::TrackerPolicy::UseStoredPlacements);
@@ -838,7 +1061,7 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::interpret(
         if (!root->name.isEmpty()) reject("Named top-level scene roots require legacy loading.");
         Fields f(root, {{"version",1},{"world",-1},{"group",-1}});
         if (f.atom("version","2020",Kind::String)!="2020") reject("Unsupported project version.");
-        LayoutImporter importer(trackers);
+        LayoutImporter importer(trackers,{},project.assetDirectory());
         auto document=std::make_unique<ScientificDocument>(importer.build(f.child("group")));
         document->setWorld(world(f.child("world")));
         document->setTrackerInputs(importer.takeTrackerInputs());
@@ -866,7 +1089,7 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::replaceNodeBody(
     try {
         if (!project.isValid()) reject("No validated authored document.");
         const auto root = Parser(project).parse();
-        const auto target = editableNode(root, path);
+        const auto target = editableNode(root, path,project.assetDirectory());
         QHash<const Node*,int> counts;
         int budget = 4000000;
         countReferences(root, counts, budget);
@@ -902,7 +1125,7 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::setTransformField(
             if (!ok || !std::isfinite(n)) reject("Expected finite numeric transform components.");
         }
         const auto root = Parser(project).parse();
-        const auto node = editableNode(root, path);
+        const auto node = editableNode(root, path,project.assetDirectory());
         expectType(node, "TSeparatorKit");
         Fields group(node, {{"transform",-1},{"group",-1}});
         const QByteArray numeric = parts.join(' ').toUtf8();
@@ -931,6 +1154,11 @@ QByteArray presentationKey(const ProjectDocument& project,const NodePtr& node)
     if (!node) return {};
     return node->type + project.bytes().mid(node->bodyBegin,node->bodyEnd-node->bodyBegin);
 }
+NativePresentationInfo::ComponentSpan componentSpan(const NodePtr& node)
+{
+    if (!node) return {};
+    return {node->type,node->bodyBegin,node->bodyEnd};
+}
 void presentationNodes(const ProjectDocument& project,const NodePtr& node,NativePresentationInfo& result)
 {
     NativePresentationInfo::Occurrence entry;
@@ -940,6 +1168,7 @@ void presentationNodes(const ProjectDocument& project,const NodePtr& node,Native
         Fields f(node,{{"shapeRT",-1},{"profileRT",-1},{"materialRT",-1},{"material",-1}});
         const auto shape=f.child("shapeRT"), profile=f.child("profileRT"), material=f.child("materialRT");
         entry.shapeType=shape ? QString::fromUtf8(shape->type) : QStringLiteral("ShapePlanar");
+        entry.components={componentSpan(shape),componentSpan(profile),componentSpan(material),componentSpan(f.child("material"))};
         entry.profileKey=presentationKey(project,profile);
         entry.meshKey=presentationKey(project,shape)+'\0'+entry.profileKey;
         if (auto visual=f.child("material")) {
@@ -957,8 +1186,13 @@ void presentationNodes(const ProjectDocument& project,const NodePtr& node,Native
         entry.meshKey.append(entry.reverseNormals?'R':'F');
     } else if (node->type=="TrackerKit") {
         Fields f(node,{{"armature",-1},{"target",-1},{"enabled",1},{"shape",1}});
-        if (!f.atom("shape",{},Kind::String).isEmpty()) reject("Tracker display mesh requires compatibility GUI.");
+        if (!f.atom("shape",{},Kind::String).isEmpty()) reject("External tracker display mesh is not yet supported by the native viewport.");
         entry.trackerEnabled=choice(f.atom("enabled","TRUE"),{"FALSE","TRUE"})!=0;
+        entry.components[0]=componentSpan(f.child("armature"));
+        entry.components[1]=componentSpan(f.child("target"));
+    } else if (node->type=="TSeparatorKit") {
+        Fields f(node,{{"transform",-1},{"group",-1}});
+        entry.components[0]=componentSpan(f.child("transform"));
     }
     result.occurrences.push_back(std::move(entry));
     if (node->type=="TSeparatorKit") {
@@ -983,6 +1217,8 @@ bool ScientificProjectReader::presentation(const ProjectDocument& project, Nativ
         Fields f(root,{{"version",1},{"world",-1},{"group",-1}});
         if (auto n=f.child("world")) {
             Fields w(n,{{"sun",-1},{"air",-1},{"location",-1},{"terrain",-1},{"camera",-1}});
+            for (const QByteArray& part: {QByteArray("location"),QByteArray("sun"),QByteArray("air"),QByteArray("terrain"),QByteArray("camera")})
+                candidate.worldComponents.insert(part,componentSpan(w.child(part)));
             if (auto sun=w.child("sun")) {
                 Fields sf(sun,{{"position",-1},{"shape",-1},{"aperture",-1}});
                 if (auto pos=sf.child("position")) {
@@ -995,7 +1231,7 @@ bool ScientificProjectReader::presentation(const ProjectDocument& project, Nativ
                 Fields t(terrain,{{"grid",-1}});
                 if (auto node=t.child("grid")) {
                     Fields g(node,{{"min",3},{"max",3},{"steps",3},{"divisions",3},{"file",1},{"fill",1},{"grid",1}});
-                    if (!g.atom("file",{},Kind::String).isEmpty()) reject("File-backed terrain requires compatibility GUI.");
+                    if (!g.atom("file",{},Kind::String).isEmpty()) reject("File-backed terrain is not yet supported by the native viewport.");
                     candidate.min=doubleVector(g,"min",candidate.min);
                     candidate.max=doubleVector(g,"max",candidate.max);
                     candidate.steps=doubleVector(g,"steps",candidate.steps);
@@ -1049,7 +1285,7 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::appendChild(
         const auto fragmentNode=Parser(fragment).parse();
         expectType(fragmentNode,type);
         const auto root=Parser(project).parse();
-        const auto parentNode=editableNode(root,parent);
+        const auto parentNode=editableNode(root,parent,project.assetDirectory());
         expectType(parentNode,"TSeparatorKit");
         Fields f(parentNode,{{"transform",-1},{"group",-1}});
         QByteArray bytes=project.bytes();
@@ -1076,7 +1312,7 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::removeNode(
     try {
         if (!project.isValid()) reject("No validated authored document.");
         const auto root=Parser(project).parse();
-        const auto target=editableNode(root,path);
+        const auto target=editableNode(root,path,project.assetDirectory());
         Fields scene(root,{{"version",1},{"world",-1},{"group",-1}});
         if (target==scene.child("group")) reject("The layout root cannot be removed.");
         QHash<const Node*,int> counts;
@@ -1097,7 +1333,7 @@ bool ScientificProjectReader::copyNode(const ProjectDocument& project,const QStr
     try {
         if (!project.isValid()) reject("No validated authored document.");
         const auto root=Parser(project).parse();
-        const auto target=editableNode(root,path);
+        const auto target=editableNode(root,path,project.assetDirectory());
         QHash<const Node*,int> counts;
         int budget=4000000;
         countReferences(root,counts,budget);
@@ -1145,5 +1381,189 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::setWorldCamera(
     } catch (const std::exception& e) {
         if (error) *error=QString::fromUtf8(e.what());
         return {};
+    }
+}
+
+namespace {
+struct EditableComponent {
+    NodePtr owner;
+    NodePtr existing;
+};
+EditableComponent component(const NodePtr& root,const QString& occurrence,const QByteArray& part,const QString& assetDirectory)
+{
+    NodePtr owner;
+    Fields::Schema schema;
+    if (occurrence.isEmpty()) {
+        Fields scene(root,{{"version",1},{"world",-1},{"group",-1}});
+        owner=scene.child("world");
+        schema={{"sun",-1},{"air",-1},{"location",-1},{"terrain",-1},{"camera",-1}};
+    } else {
+        owner=editableNode(root,occurrence,assetDirectory);
+        if (owner->type=="TShapeKit") schema={{"shapeRT",-1},{"profileRT",-1},{"materialRT",-1},{"material",-1}};
+        else if (owner->type=="TSeparatorKit") schema={{"transform",-1}};
+        else if (owner->type=="TrackerKit") schema={{"armature",-1},{"target",-1}};
+        else reject("Unsupported component owner.");
+    }
+    if (!schema.contains(part)) reject("Unknown editable component.");
+    if (!owner) return {};
+    int budget=4000000;
+    if (occurrencesOf(root,owner.get(),budget)!=1) reject("Shared component owner cannot be edited.");
+    // Include the other authored fields when parsing the owner, but not in
+    // the set of writable components above.
+    if (owner->type=="TSeparatorKit") schema.insert("group",-1);
+    if (owner->type=="TrackerKit") { schema.insert("enabled",1); schema.insert("shape",1); }
+    Fields fields(owner,schema);
+    return {owner,fields.child(part)};
+}
+}
+namespace {
+Fields::Schema formSchema(const QMap<QByteArray,int>& schema)
+{
+    Fields::Schema result;
+    for (auto it=schema.cbegin();it!=schema.cend();++it) result.insert(it.key(),it.value());
+    return result;
+}
+struct ComponentChange {
+    qsizetype begin,end;
+    QByteArray value;
+};
+bool laterField(const ComponentChange& a,const ComponentChange& b) { return a.begin>b.begin; }
+}
+bool ScientificProjectReader::componentFields(const QByteArray& text,const QMap<QByteArray,int>& schema,
+    QMap<QByteArray,QByteArray>& values,QString* error)
+{
+    try {
+        ProjectDocument fragment;
+        if (!fragment.parse("#Inventor V2.1 ascii\n"+text,error)) return false;
+        const auto node=Parser(fragment).parse();
+        Fields fields(node,formSchema(schema));
+        QMap<QByteArray,QByteArray> result;
+        for (auto it=schema.cbegin();it!=schema.cend();++it) {
+            if (!fields.has(it.key())) continue;
+            if (it.value()==-1) {
+                const auto child=fields.child(it.key());
+                result.insert(it.key(),child->type+" "+fragment.bytes().mid(
+                    child->bodyBegin,child->bodyEnd-child->bodyBegin));
+            } else {
+                const auto [begin,end]=fields.scalarRange(it.key());
+                result.insert(it.key(),fragment.bytes().mid(begin,end-begin));
+            }
+        }
+        values=std::move(result);
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& e) { if (error) *error=QString::fromUtf8(e.what()); return false; }
+}
+bool ScientificProjectReader::changeComponentFields(QByteArray& text,const QMap<QByteArray,int>& schema,
+    const QMap<QByteArray,QByteArray>& changes,QString* error)
+{
+    try {
+        const QByteArray prefix="#Inventor V2.1 ascii\n";
+        ProjectDocument fragment;
+        if (!fragment.parse(prefix+text,error)) return false;
+        const auto node=Parser(fragment).parse();
+        Fields fields(node,formSchema(schema));
+        std::vector<ComponentChange> edits;
+        QByteArray additions;
+        for (auto it=changes.cbegin();it!=changes.cend();++it) {
+            if (!schema.contains(it.key()) || it.value().trimmed().isEmpty()) reject("Invalid empty or unknown field change.");
+            ProjectDocument single;
+            if (!single.parse(prefix+node->type+" { "+it.key()+" "+it.value()+" }",error)) return false;
+            Fields checkSingle(Parser(single).parse(),{{it.key(),schema.value(it.key())}});
+            if (!checkSingle.has(it.key()) || checkSingle.has("fields")) reject("Invalid single field value.");
+            if (!fields.has(it.key())) {
+                additions+="\n "+it.key()+" "+it.value()+" ";
+                continue;
+            }
+            if (schema.value(it.key())==-1) {
+                const auto child=fields.child(it.key());
+                QHash<const Node*,int> counts;
+                int budget=4000000;
+                countReferences(node,counts,budget);
+                checkUniqueSubtree(child,counts);
+                if (!child->name.isEmpty()) reject("Named nested component cannot be replaced implicitly.");
+                edits.push_back({child->begin,child->bodyEnd,it.value()});
+            } else {
+                const auto [begin,end]=fields.scalarRange(it.key());
+                edits.push_back({begin,end,it.value()});
+            }
+        }
+        if (!additions.isEmpty()) edits.push_back({node->bodyEnd-1,node->bodyEnd-1,additions+"\n"});
+        std::sort(edits.begin(),edits.end(),laterField);
+        QByteArray result=fragment.bytes();
+        for (const auto& edit:edits) result.replace(edit.begin,edit.end-edit.begin,edit.value);
+        ProjectDocument updated;
+        if (!updated.parse(result,error)) return false;
+        const auto next=Parser(updated).parse();
+        if (next->type!=node->type || next->name!=node->name) reject("Field edit changed component identity.");
+        Fields checked(next,formSchema(schema));
+        // Validation of the complete scientific document follows in
+        // NativeProjectEditor::replaceComponent.
+        text=result.mid(prefix.size());
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& e) { if (error) *error=QString::fromUtf8(e.what()); return false; }
+}
+
+bool ScientificProjectReader::componentText(const ProjectDocument& project,const QString& occurrence,
+    const QByteArray& part,QByteArray& text,QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated document.");
+        const auto root=Parser(project).parse();
+        const auto selected=component(root,occurrence,part,project.assetDirectory());
+        text=selected.existing ? selected.existing->type+" "+project.bytes().mid(
+            selected.existing->bodyBegin,selected.existing->bodyEnd-selected.existing->bodyBegin) : QByteArray{};
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& e) { if (error) *error=QString::fromUtf8(e.what()); return false; }
+}
+std::unique_ptr<ScientificDocument> ScientificProjectReader::replaceComponent(ProjectDocument& project,
+    const QString& occurrence,const QByteArray& part,const QByteArray& text,QString* error)
+{
+    try {
+        if (!project.isValid()) reject("No validated document.");
+        ProjectDocument fragment;
+        if (!fragment.parse("#Inventor V2.1 ascii\n"+text,error)) return {};
+        const auto value=Parser(fragment).parse();
+        if (!value->name.isEmpty()) reject("Component replacement must not introduce a named definition.");
+        const auto root=Parser(project).parse();
+        const auto selected=component(root,occurrence,part,project.assetDirectory());
+        QByteArray bytes=project.bytes();
+        if (selected.existing) {
+            QHash<const Node*,int> counts;
+            int budget=4000000;
+            countReferences(root,counts,budget);
+            checkUniqueSubtree(selected.existing,counts);
+            if (!selected.existing->name.isEmpty()) reject("A named component must be made independent before replacement.");
+            bytes.replace(selected.existing->begin,selected.existing->bodyEnd-selected.existing->begin,text);
+        } else if (selected.owner) bytes.insert(selected.owner->bodyEnd-1,"\n "+part+" "+text+"\n");
+        else bytes.insert(root->bodyEnd-1,"\n world WorldKit { "+part+" "+text+" }\n");
+        return commitEdit(project,std::move(bytes),error);
+    } catch (const std::exception& e) { if (error) *error=QString::fromUtf8(e.what()); return {}; }
+}
+
+namespace {
+bool relativeAssets(const NodePtr& node,QSet<const Node*>& visited)
+{
+    if (!node || visited.contains(node.get())) return false;
+    visited.insert(node.get());
+    if (node->type=="ShapeMesh") {
+        Fields fields(node,{{"file",1},{"group",1}});
+        const auto name=QString::fromUtf8(fields.atom("file",{},Kind::String));
+        if (!name.isEmpty() && QDir::isRelativePath(name)) return true;
+    }
+    for (const auto& item:node->items)
+        if (item.node && relativeAssets(item.node,visited)) return true;
+    return false;
+}
+}
+bool ScientificProjectReader::usesRelativeAssets(const ProjectDocument& project)
+{
+    try {
+        QSet<const Node*> visited;
+        return relativeAssets(Parser(project).parse(),visited);
+    } catch (const std::exception&) {
+        return true; // do not silently change the meaning of an unresolved path
     }
 }

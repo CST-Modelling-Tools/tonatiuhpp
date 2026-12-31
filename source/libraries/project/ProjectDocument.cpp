@@ -95,7 +95,9 @@ bool ProjectDocument::read(const QString& path, QString* error)
     const QByteArray bytes = file.readAll();
     if (file.error() != QFileDevice::NoError)
         return fail(error, file.errorString());
-    return parse(bytes, error);
+    if (!parse(bytes,error)) return false;
+    m_assetDirectory=QFileInfo(path).absolutePath();
+    return true;
 }
 
 bool ProjectDocument::replaceBlock(std::size_t index, const QByteArray& replacement, QString* error)

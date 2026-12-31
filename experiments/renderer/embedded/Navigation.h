@@ -234,6 +234,22 @@ inline visualization::SavedCamera panAnchor(visualization::SavedCamera s,
     s.position=s.position+anchor-(ray.origin+ray.direction*t);
     s.validate(); return s;
 }
+// Preserve camera altitude when dragging a grabbed point in perspective.
+// Orthographic projection has no depth-dependent scale, so use plane pan.
+inline visualization::SavedCamera glideAnchor(visualization::SavedCamera s,
+    visualization::Vec3 anchor,visualization::Viewport viewport,double x,double y)
+{
+    using namespace visualization;
+    if (!s.perspective) return panAnchor(s,anchor,viewport,x,y);
+    const auto ray=cameraPickRay(s.camera(viewport,1,0.001,2),viewport,x,y);
+    if (std::abs(ray.direction.z)<1e-12) return s;
+    const double distance=(anchor.z-s.position.z)/ray.direction.z;
+    if (!std::isfinite(distance) || distance<=0) return s;
+    const auto altitude=s.position.z;
+    s.position=anchor-ray.direction*distance;
+    s.position.z=altitude;
+    s.validate(); return s;
+}
 inline std::optional<visualization::SavedCamera> orbitAnchor(
     visualization::SavedCamera s,visualization::Vec3 center,visualization::Vec3 point,
     visualization::Viewport size,double x,double y)

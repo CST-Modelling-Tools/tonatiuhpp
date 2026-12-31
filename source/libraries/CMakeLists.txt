@@ -135,6 +135,7 @@ target_link_libraries(${ProjectName}
     PRIVATE
         Qt6::Core
         Qt6::Gui
+        Qt6::Qml
         Eigen3::Eigen
 )
 

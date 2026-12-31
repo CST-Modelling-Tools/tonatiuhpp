@@ -4,6 +4,7 @@
 #include <array>
 #include <QString>
 #include <QByteArray>
+#include <QMap>
 #include "libraries/TonatiuhLibraries.h"
 #include "libraries/simulation/ScientificDocument.h"
 
@@ -12,15 +13,26 @@ class ProjectDocument;
 // Authored presentation metadata; not part of scientific execution.
 struct NativePresentationInfo
 {
+    struct ComponentSpan {
+        QByteArray type;
+        qsizetype begin=0,end=0;
+        QByteArray text(const QByteArray& bytes) const {
+            return type.isEmpty()?QByteArray{}:type+" "+bytes.mid(begin,end-begin);
+        }
+    };
     struct Occurrence {
         qsizetype begin = 0, end = 0;
         QString shapeType;
+        // Slots correspond to shape/profile/optical/display, or group
+        // transform, or tracker armature/target. No copied component bodies.
+        std::array<ComponentSpan,4> components;
         QByteArray meshKey, profileKey;
         vec3d ambient{.3,.4,.5}, diffuse{.3,.3,.3}, specular{.1,.1,.1}, emissive{0,0,0};
         double shininess=.1, transparency=0;
         bool reverseNormals=false, mirror=false, trackerEnabled=false;
     };
     std::vector<Occurrence> occurrences;
+    QMap<QByteArray,ComponentSpan> worldComponents;
     double azimuth=0, elevation=90;
     bool fill=true, grid=true;
     vec3d min{-10,-10,0}, max{10,10,0}, steps{1,1,1};
@@ -43,6 +55,15 @@ public:
     // callers may subsequently update the world and call updateTrackers().
     enum class TrackerPolicy { Reject, UseStoredPlacements, UpdateTrackers };
 
+    static bool usesRelativeAssets(const ProjectDocument&);
+    // Inspect and edit a detached component using the existing project parser.
+    // Field arities: positive scalar count, -1 nested component, -2 list.
+    // A changed field is replaced in place; untouched authored text survives.
+    static bool componentFields(const QByteArray& text,const QMap<QByteArray,int>& schema,
+                                QMap<QByteArray,QByteArray>& values,QString* error);
+    static bool changeComponentFields(QByteArray& text,const QMap<QByteArray,int>& schema,
+                                      const QMap<QByteArray,QByteArray>& changes,QString* error);
+
     static bool presentation(const ProjectDocument& project, NativePresentationInfo& result, QString* error);
     static std::unique_ptr<ScientificDocument> interpret(
         const ProjectDocument& project, QString* error = nullptr,
@@ -58,6 +79,11 @@ public:
         const QString& name,const QByteArray& type,const QByteArray& body,QString* error);
     static std::unique_ptr<ScientificDocument> removeNode(ProjectDocument&,const QString& path,QString* error);
     static bool copyNode(const ProjectDocument&,const QString& path,QByteArray& type,QByteArray& body,QString* error);
+    // A component is a complete named node part; empty occurrence means the world.
+    static bool componentText(const ProjectDocument&,const QString& occurrence,const QByteArray& part,
+                              QByteArray& text,QString* error);
+    static std::unique_ptr<ScientificDocument> replaceComponent(ProjectDocument&,const QString& occurrence,
+        const QByteArray& part,const QByteArray& text,QString* error);
     static std::unique_ptr<ScientificDocument> setWorldCamera(ProjectDocument&,const QByteArray& body,QString* error);
     static std::unique_ptr<ScientificDocument> read(
         const QString& fileName, QString* error = nullptr,
