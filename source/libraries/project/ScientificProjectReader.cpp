@@ -37,12 +37,14 @@ using NodePtr = std::shared_ptr<const Node>;
 struct Item {
     Token token;
     NodePtr node;
+    qsizetype referenceBegin=-1, referenceEnd=-1;
 };
 struct Node {
     QByteArray type;
     QByteArray name;
     std::vector<Item> items;
     qsizetype begin = -1;
+    qsizetype nameBegin = -1, nameEnd = -1;
     qsizetype bodyBegin = -1;
     qsizetype bodyEnd = -1;
 };
@@ -155,7 +157,10 @@ private:
         auto n = std::make_shared<Node>();
         n->begin = first.begin;
         if (first.value == "DEF") {
-            n->name = word();
+            const auto name=take();
+            if (name.kind!=Kind::Word) reject("Expected DEF name.");
+            n->name=name.value;
+            n->nameBegin=name.begin; n->nameEnd=name.end;
             n->type = word();
         } else n->type = first.value;
         const Token opening = take();
@@ -168,7 +173,9 @@ private:
                 reject("Malformed body for " + QString::fromUtf8(n->type));
             if (t.kind == Kind::Word &&
                 (t.value == "DEF" || t.value == "USE" || peek().kind == Kind::Open)) {
-                n->items.push_back({{}, nodeFrom(std::move(t), depth + 1)});
+                const auto referenceBegin=t.value=="USE"?t.begin:qsizetype(-1);
+                const auto child=nodeFrom(std::move(t), depth + 1);
+                n->items.push_back({{},child,referenceBegin,referenceBegin>=0?m_pos:qsizetype(-1)});
             } else n->items.push_back({std::move(t), {}});
         }
         n->bodyEnd = take().end;
@@ -193,13 +200,76 @@ void expectType(const NodePtr& node, const QByteArray& type)
         reject("Expected " + QString::fromUtf8(type));
 }
 
+// Canonical authored defaults for supported native components. The project
+// interpreter and property editor read the same values; absent fields remain
+// absent in saved documents. Values use the existing ASCII field syntax.
+using DefaultFields = QMap<QByteArray,QByteArray>;
+const DefaultFields& componentDefaults(const QByteArray& type)
+{
+    static const DefaultFields primary={{"primaryShift","0 0 1"},{"primaryAxis","0 0 -1"},{"primaryAngles","-90 90"},
+        {"facetShift","0 0 0"},{"facetNormal","0 0 1"},{"secondaryShift","0 0 0"},{"secondaryAxis","1 0 0"},
+        {"secondaryAngles","-90 90"},{"anglesDefault","0 0"}};
+    static const QHash<QByteArray,DefaultFields> defaults={
+        {"TSeparatorKit",{{"transform","TTransform {}"}}},
+        {"TShapeKit",{{"shapeRT","ShapePlanar {}"},{"profileRT","ProfileBox {}"},{"materialRT","MaterialAbsorber {}"},{"material","MaterialGL {}"}}},
+        {"TrackerKit",{{"enabled","TRUE"},{"shape","\"\""},{"armature","TrackerArmature2A {}"},{"target","TrackerTarget {}"}}},
+        {"WorldKit",{{"sun","SunKit {}"},{"air","AirKit {}"},{"location","LocationNode {}"},{"terrain","TerrainKit {}"},{"camera","TCameraKit {}"}}},
+        {"TTransform",{{"translation","0 0 0"},{"rotation","0 0 1 0"},{"scale","1 1 1"}}},
+        {"ShapeCylinder",{{"caps","none"}}},
+        {"ShapeCone",{{"dr","-1"}}},
+        {"ShapeParabolic",{{"fX","1"},{"fY","1"}}},
+        {"ShapeElliptic",{{"aX","1"},{"aY","1"},{"aZ","1"}}},
+        {"ShapeHyperbolic",{{"aX","1"},{"aY","1"},{"aZ","1"}}},
+        {"ShapeMesh",{{"file","\"\""},{"group","\"\""}}},
+        {"ShapeFunctionXYZ",{{"functionX","\"u\""},{"functionY","\"v\""},{"functionZ","\"(u*u+v*v)/4\""},{"dims","10 10"}}},
+        {"ShapeFunctionZ",{{"functionZ","\"(x*x+y*y)/4\""},{"dims","10 10"}}},
+        {"ShapeMapN",{{"dims","2 2"},{"xLimits","-0.5 0.5"},{"yLimits","-0.5 0.5"},{"normals","[ 0 0 1, 0 0 1, 0 0 1, 0 0 1 ]"}}},
+        {"ProfileBox",{{"uSize","1"},{"vSize","1"}}},
+        {"ProfileRectangular",{{"uMin","-0.5"},{"uMax","0.5"},{"vMin","-0.5"},{"vMax","0.5"}}},
+        {"ProfileCircular",{{"rMin","0"},{"rMax","1"},{"phiMin","-180d"},{"phiMax","180d"}}},
+        {"ProfileRegular",{{"r","1"},{"n","6"}}},
+        {"ProfileTriangle",{{"a","0.5 -0.5"},{"b","-0.5 0.5"},{"c","-0.5 -0.5"}}},
+        {"ProfilePolygon",{{"points","[ 0 0, 0.5 0, 0.5 0.5, -0.5 0.5, -0.5 -0.5, 0 -0.5 ]"}}},
+        {"MaterialSpecular",{{"reflectivity","0.95"},{"distribution","Gaussian"},{"slope","0.002"}}},
+        {"MaterialFresnelUnpolarized",{{"nFront","1"},{"nBack","1.5"},{"distribution","Gaussian"},{"slope","0.002"}}},
+        {"MaterialRough",{{"specular","0"},{"diffuse","1"},{"distribution","Beckmann"},{"roughness","0"}}},
+        {"MaterialGL",{{"ambientColor","0.3 0.4 0.5"},{"diffuseColor","0.3 0.3 0.3"},{"specularColor","0.1 0.1 0.1"},
+            {"emissiveColor","0 0 0"},{"shininess","0.1"},{"transparency","0"},{"reverseNormals","FALSE"}}},
+        {"TrackerTarget",{{"aimingType","global"},{"aimingPoint","0 0 100"},{"angles","0 0"}}},
+        {"TrackerArmature1A",{{"primaryShift","0 0 1"},{"primaryAxis","0 1 0"},{"primaryAngles","-90 90"},
+            {"facetShift","0 0 0"},{"facetNormal","0 0 1"},{"angleDefault","0"}}},
+        {"TrackerArmature2A",primary},
+        {"TrackerArmature2AwD",{{"primaryShift","0 0 1"},{"primaryAxis","0 0 -1"},{"primaryAngles","-90 90"},
+            {"facetShift","0 0 0"},{"facetNormal","0 0 1"},{"secondaryShift","0 0 0"},{"secondaryAxis","1 0 0"},
+            {"secondaryAngles","-90 90"},{"anglesDefault","0 0"},{"drivePrimaryR","0 0 1"},{"drivePrimaryP","0 0.1 1"},
+            {"driveSecondaryP","0 0.2 1"},{"driveSecondaryS","0 0.3 1"}}},
+        {"SunKit",{{"position","SunPosition {}"},{"shape","SunShapePillbox {}"},{"aperture","SunAperture {}"}}},
+        {"SunPosition",{{"azimuth","0"},{"elevation","90"},{"irradiance","1000"},{"trackable","TRUE"}}},
+        {"SunAperture",{{"disabledNodes","\"\""}}},
+        {"SunShapePillbox",{{"thetaMax","0.00465"}}},
+        {"SunGaussian",{{"sigma","0.00251"}}},
+        {"SunBuie",{{"csr","0.02"}}},
+        {"AirKit",{{"transmission","AirVacuum {}"}}},
+        {"AirExponential",{{"constant","0.001"}}},
+        {"AirPolynomial",{{"coefficients","Custom"},{"a0","1"},{"a1","0"},{"a2","0"},{"a3","0"}}},
+        {"LocationNode",{{"name","\"\""},{"longitude","0"},{"latitude","0"}}},
+        {"TerrainKit",{{"grid","GridNode {}"}}},
+        {"GridNode",{{"min","-10 -10 0"},{"max","10 10 0"},{"steps","1 1 1"},{"divisions","5 5 5"},
+            {"file","\"\""},{"fill","TRUE"},{"grid","TRUE"}}},
+        {"TCameraKit",{{"position","0 0 10"},{"rotation","0 0"},{"perspective","TRUE"},{"angle","30"},{"orthographicHeight","1000"}}}
+    };
+    static const DefaultFields empty;
+    const auto it=defaults.constFind(type);
+    return it==defaults.cend()?empty:it.value();
+}
+
 // Known fields and their exact arities. -1 denotes a node, -2 a metadata
 // list. An extra field is never silently discarded from a scientific node.
 class Fields
 {
 public:
     using Schema = QHash<QByteArray, int>;
-    Fields(const NodePtr& node, Schema schema)
+    Fields(const NodePtr& node, Schema schema): m_type(node->type)
     {
         schema.insert("fields", -2);
         for (std::size_t i = 0; i < node->items.size();) {
@@ -246,24 +316,14 @@ public:
         if (v.kind != kind) reject("Invalid scalar type for " + QString::fromUtf8(key));
         return v.value;
     }
-    double number(const QByteArray& key, double fallback, bool units = false, std::size_t index = 0) const
+    static double parseNumber(QByteArray value,bool units,const QByteArray& key)
     {
-        if (!has(key)) return fallback;
-        const auto v = m_values.value(key).at(index).token;
-        if (v.kind != Kind::Word) reject("Expected numeric field " + QString::fromUtf8(key));
-        QByteArray value = v.value;
         double scale = 1.;
         if (units && value.endsWith('d')) { scale = gcf::degree; value.chop(1); }
         bool ok = false;
         const double result = value.toDouble(&ok)*scale;
         if (!ok || !std::isfinite(result)) reject("Invalid numeric field " + QString::fromUtf8(key));
         return result;
-    }
-    double floatNumber(const QByteArray& key, double fallback, std::size_t index = 0) const
-    {
-        const float value=static_cast<float>(number(key,fallback,false,index));
-        if (!std::isfinite(value)) reject("Invalid float-authored field "+QString::fromUtf8(key));
-        return value;
     }
     QByteArray list(const QByteArray& key) const
     {
@@ -272,12 +332,53 @@ public:
         if (v.kind!=Kind::List) reject("Expected bracketed list for "+QString::fromUtf8(key));
         return v.value;
     }
-    vec3d vector(const QByteArray& key, vec3d fallback) const
+    QByteArray parameterDefault(const QByteArray& key) const
     {
-        return {floatNumber(key, fallback.x, 0), floatNumber(key, fallback.y, 1),
-                floatNumber(key, fallback.z, 2)};
+        const auto value=componentDefaults(m_type).value(key);
+        if (value.isEmpty()) reject("Missing native component default: "+QString::fromUtf8(m_type+"."+key));
+        return value;
+    }
+    double parameterNumber(const QByteArray& key,bool units=false,std::size_t index=0) const
+    {
+        if (has(key)) {
+            const auto v=m_values.value(key).at(index).token;
+            if (v.kind!=Kind::Word) reject("Expected numeric field "+QString::fromUtf8(key));
+            return parseNumber(v.value,units,key);
+        }
+        const auto values=parameterDefault(key).split(' ');
+        if (index>=std::size_t(values.size())) reject("Invalid native default arity.");
+        return parseNumber(values.at(qsizetype(index)),units,key);
+    }
+    double parameterFloat(const QByteArray& key,std::size_t index=0) const
+    {
+        const float value=static_cast<float>(parameterNumber(key,false,index));
+        if (!std::isfinite(value)) reject("Invalid float-authored field "+QString::fromUtf8(key));
+        return value;
+    }
+    vec3d parameterVector(const QByteArray& key) const
+    {
+        return {parameterFloat(key,0),parameterFloat(key,1),parameterFloat(key,2)};
+    }
+    QByteArray parameterAtom(const QByteArray& key,Kind kind=Kind::Word) const
+    {
+        if (has(key)) return atom(key,{},kind);
+        const auto value=parameterDefault(key);
+        if (kind==Kind::String) {
+            if (value.size()<2 || !value.startsWith('"') || !value.endsWith('"'))
+                reject("Invalid string default.");
+            return value.mid(1,value.size()-2);
+        }
+        return value;
+    }
+    QByteArray parameterList(const QByteArray& key) const
+    {
+        if (has(key)) return list(key);
+        const auto value=parameterDefault(key);
+        if (!value.startsWith('[') || !value.endsWith(']')) reject("Invalid list default.");
+        return value.mid(1,value.size()-2);
     }
 private:
+    QByteArray m_type;
     QHash<QByteArray, std::vector<Item>> m_values;
 };
 
@@ -310,12 +411,12 @@ Transform placement(const NodePtr& node, vec3d* authoredScale = nullptr)
     if (!node) return Transform::Identity;
     expectType(node, "TTransform");
     Fields f(node, transformSchema());
-    const auto t = f.vector("translation", {0.,0.,0.});
-    const auto s = f.vector("scale", {1.,1.,1.});
+    const auto t = f.parameterVector("translation");
+    const auto s = f.parameterVector("scale");
     if (authoredScale) *authoredScale=s;
     if (s.x == 0. || s.y == 0. || s.z == 0.) reject("Singular authored scale.");
-    const auto axis = f.vector("rotation", {0.,0.,1.});
-    const auto angle = f.floatNumber("rotation", 0., 3)*gcf::degree;
+    const auto axis = f.parameterVector("rotation");
+    const auto angle = f.parameterFloat("rotation",3)*gcf::degree;
     if (angle != 0. && (!(axis.norm2() > 0.) || !std::isfinite(axis.norm2())))
         reject("Invalid authored rotation axis.");
     const auto r = angle == 0. ? Transform::Identity : Transform::rotate(angle, axis);
@@ -333,8 +434,8 @@ Transform placement(const NodePtr& node, vec3d* authoredScale = nullptr)
 std::shared_ptr<const SurfaceGeometry> objShape(const NodePtr& node,const QString& assetDirectory)
 {
     Fields f(node,{{"file",1},{"group",1}});
-    const auto name=QString::fromUtf8(f.atom("file",{},Kind::String));
-    const auto group=f.atom("group",{},Kind::String);
+    const auto name=QString::fromUtf8(f.parameterAtom("file",Kind::String));
+    const auto group=f.parameterAtom("group",Kind::String);
     if (name.isEmpty() || (QDir::isRelativePath(name) && assetDirectory.isEmpty()))
         reject("OBJ geometry needs an existing project-relative or absolute file.");
     const auto path=QDir(assetDirectory).absoluteFilePath(name);
@@ -382,15 +483,16 @@ std::shared_ptr<const SurfaceGeometry> objShape(const NodePtr& node,const QStrin
 std::shared_ptr<const SurfaceGeometry> normalMapShape(const NodePtr& node)
 {
     Fields f(node,{{"normals",-2},{"dims",2},{"xLimits",2},{"yLimits",2}});
-    const auto nx=f.number("dims",2,false,0),ny=f.number("dims",2,false,1);
+    const auto nx=f.parameterNumber("dims",false,0),ny=f.parameterNumber("dims",false,1);
     if (nx<2 || ny<2 || nx*ny>10000000 || std::floor(nx)!=nx || std::floor(ny)!=ny)
         reject("Invalid normal map dimensions.");
-    const auto x0=f.floatNumber("xLimits",-.5,0),x1=f.floatNumber("xLimits",.5,1);
-    const auto y0=f.floatNumber("yLimits",-.5,0),y1=f.floatNumber("yLimits",.5,1);
+    const auto x0=f.parameterFloat("xLimits",0),x1=f.parameterFloat("xLimits",1);
+    const auto y0=f.parameterFloat("yLimits",0),y1=f.parameterFloat("yLimits",1);
     if (!(x0<x1 && y0<y1)) reject("Invalid normal map limits.");
     Matrix2D<vec3d> normals{int(nx),int(ny)};
-    if (f.has("normals")) {
-        const auto values=QString::fromUtf8(f.list("normals")).split(QRegularExpression("[,\\s]+"),Qt::SkipEmptyParts);
+    if (!f.has("normals") && (nx!=2 || ny!=2)) reject("Missing normal map values.");
+    {
+        const auto values=QString::fromUtf8(f.parameterList("normals")).split(QRegularExpression("[,\\s]+"),Qt::SkipEmptyParts);
         if (values.size()!=3*qsizetype(nx*ny)) reject("Normal map size does not match dimensions.");
         for (qsizetype i=0;i<normals.data().size();++i) {
             bool ok[3];
@@ -399,9 +501,6 @@ std::shared_ptr<const SurfaceGeometry> normalMapShape(const NodePtr& node)
                 reject("Invalid normal map vector.");
             normals.data()[i]=n;
         }
-    } else {
-        if (nx!=2 || ny!=2) reject("Missing normal map values.");
-        normals.fill({0,0,1});
     }
     return std::make_shared<MapNSurfaceGeometry>(normals,Grid(Interval(x0,x1),int(nx)-1),Grid(Interval(y0,y1),int(ny)-1));
 }
@@ -433,7 +532,7 @@ std::shared_ptr<const SurfaceGeometry> functionShape(const NodePtr& node,const P
     const bool xyz=node->type=="ShapeFunctionXYZ";
     Fields f(node,xyz?Fields::Schema{{"functionX",1},{"functionY",1},{"functionZ",1},{"dims",2}}:
         Fields::Schema{{"functionZ",1},{"dims",2}});
-    const auto nx=f.number("dims",10,false,0),ny=f.number("dims",10,false,1);
+    const auto nx=f.parameterNumber("dims",false,0),ny=f.parameterNumber("dims",false,1);
     if (nx<2 || ny<2 || nx*ny>1000000 || std::floor(nx)!=nx || std::floor(ny)!=ny)
         reject("Invalid function surface mesh dimensions.");
     int ni=int(nx),nj=int(ny);
@@ -491,17 +590,17 @@ std::shared_ptr<const SurfaceGeometry> functionShape(const NodePtr& node,const P
     if (visual) {
         Fields style(visual,{{"ambientColor",3},{"diffuseColor",3},{"specularColor",3},{"emissiveColor",3},
             {"shininess",1},{"transparency",1},{"reverseNormals",1}});
-        reverse=choice(style.atom("reverseNormals","FALSE"),{"FALSE","TRUE"})!=0;
+        reverse=choice(style.parameterAtom("reverseNormals"),{"FALSE","TRUE"})!=0;
     }
     QJSEngine engine;
     FunctionSurfaceEvaluator evaluator;
     evaluator.xyz=xyz;
     if (xyz) {
-        evaluator.x=engine.evaluate("(function(u,v){return "+QString::fromUtf8(f.atom("functionX","u",Kind::String))+";})");
-        evaluator.y=engine.evaluate("(function(u,v){return "+QString::fromUtf8(f.atom("functionY","v",Kind::String))+";})");
+        evaluator.x=engine.evaluate("(function(u,v){return "+QString::fromUtf8(f.parameterAtom("functionX",Kind::String))+";})");
+        evaluator.y=engine.evaluate("(function(u,v){return "+QString::fromUtf8(f.parameterAtom("functionY",Kind::String))+";})");
     }
     evaluator.z=engine.evaluate(QString("(function(%1){return %2;})")
-        .arg(QString::fromLatin1(xyz?"u,v":"x,y")).arg(QString::fromUtf8(f.atom("functionZ",xyz?"(u*u+v*v)/4":"(x*x+y*y)/4",Kind::String))));
+        .arg(QString::fromLatin1(xyz?"u,v":"x,y")).arg(QString::fromUtf8(f.parameterAtom("functionZ",Kind::String))));
     if (!evaluator.z.isCallable() || (xyz && (!evaluator.x.isCallable() || !evaluator.y.isCallable())))
         reject("Invalid authored surface function.");
     std::vector<vec3d> points,normals;
@@ -542,21 +641,21 @@ std::shared_ptr<const SurfaceGeometry> shape(const NodePtr& n)
     if (n->type == "ShapeCube") { Fields f(n, {}); return std::make_shared<CubeSurfaceGeometry>(); }
     if (n->type == "ShapeCylinder") {
         Fields f(n, {{"caps",1}});
-        return std::make_shared<CylinderSurfaceGeometry>(choice(f.atom("caps","none"), {"none","bottom","top","both"}));
+        return std::make_shared<CylinderSurfaceGeometry>(choice(f.parameterAtom("caps"), {"none","bottom","top","both"}));
     }
     if (n->type == "ShapeCone") {
         Fields f(n, {{"dr",1}});
-        return std::make_shared<ConeSurfaceGeometry>(f.number("dr",-1.));
+        return std::make_shared<ConeSurfaceGeometry>(f.parameterNumber("dr"));
     }
     if (n->type == "ShapeParabolic") {
         Fields f(n, {{"fX",1},{"fY",1}});
-        const double x = f.number("fX",1.), y = f.number("fY",1.);
+        const double x = f.parameterNumber("fX"), y = f.parameterNumber("fY");
         if (x == 0. || y == 0.) reject("Zero parabolic focal length.");
         return std::make_shared<ParabolicSurfaceGeometry>(x,y);
     }
     if (n->type == "ShapeElliptic" || n->type == "ShapeHyperbolic") {
         Fields f(n, {{"aX",1},{"aY",1},{"aZ",1}});
-        const double x = positive(f.number("aX",1.)), y = positive(f.number("aY",1.)), z = positive(f.number("aZ",1.));
+        const double x = positive(f.parameterNumber("aX")), y = positive(f.parameterNumber("aY")), z = positive(f.parameterNumber("aZ"));
         if (n->type == "ShapeElliptic") return std::make_shared<EllipticSurfaceGeometry>(x,y,z);
         return std::make_shared<HyperbolicSurfaceGeometry>(x,y,z);
     }
@@ -568,33 +667,33 @@ std::shared_ptr<const ProfileGeometry> profile(const NodePtr& n)
     if (!n) return std::make_shared<BoxProfileGeometry>(1.,1.);
     if (n->type == "ProfileBox") {
         Fields f(n, {{"uSize",1},{"vSize",1}});
-        return std::make_shared<BoxProfileGeometry>(positive(f.number("uSize",1.,true)),positive(f.number("vSize",1.,true)));
+        return std::make_shared<BoxProfileGeometry>(positive(f.parameterNumber("uSize",true)),positive(f.parameterNumber("vSize",true)));
     }
     if (n->type == "ProfileRectangular") {
         Fields f(n, {{"uMin",1},{"uMax",1},{"vMin",1},{"vMax",1}});
-        double u0=f.number("uMin",-.5,true), u1=f.number("uMax",.5,true);
-        double v0=f.number("vMin",-.5,true), v1=f.number("vMax",.5,true);
+        double u0=f.parameterNumber("uMin",true), u1=f.parameterNumber("uMax",true);
+        double v0=f.parameterNumber("vMin",true), v1=f.parameterNumber("vMax",true);
         if (!(u0 < u1 && v0 < v1)) reject("Invalid rectangular profile limits.");
         return std::make_shared<RectangularProfileGeometry>(u0,u1,v0,v1);
     }
     if (n->type == "ProfileCircular") {
         Fields f(n, {{"rMin",1},{"rMax",1},{"phiMin",1},{"phiMax",1}});
-        double r0=nonnegative(f.number("rMin",0.)), r1=positive(f.number("rMax",1.));
-        double p0=f.number("phiMin",-180.*gcf::degree,true), p1=f.number("phiMax",180.*gcf::degree,true);
+        double r0=nonnegative(f.parameterNumber("rMin")), r1=positive(f.parameterNumber("rMax"));
+        double p0=f.parameterNumber("phiMin",true), p1=f.parameterNumber("phiMax",true);
         if (!(r0 < r1 && p0 < p1)) reject("Invalid circular profile limits.");
         return std::make_shared<CircularProfileGeometry>(r0,r1,p0,p1);
     }
     if (n->type == "ProfileRegular") {
         Fields f(n, {{"r",1},{"n",1}});
-        double count = f.number("n",6.);
+        double count = f.parameterNumber("n");
         if (count < 3. || count > 100000. || std::floor(count) != count) reject("Invalid polygon side count.");
-        return std::make_shared<RegularProfileGeometry>(positive(f.number("r",1.)),static_cast<int>(count));
+        return std::make_shared<RegularProfileGeometry>(positive(f.parameterNumber("r")),static_cast<int>(count));
     }
     if (n->type == "ProfileTriangle") {
         Fields f(n, {{"a",2},{"b",2},{"c",2}});
-        const vec2d a(f.floatNumber("a",.5,0),f.floatNumber("a",-.5,1));
-        const vec2d b(f.floatNumber("b",-.5,0),f.floatNumber("b",.5,1));
-        const vec2d c(f.floatNumber("c",-.5,0),f.floatNumber("c",-.5,1));
+        const vec2d a(f.parameterFloat("a",0),f.parameterFloat("a",1));
+        const vec2d b(f.parameterFloat("b",0),f.parameterFloat("b",1));
+        const vec2d c(f.parameterFloat("c",0),f.parameterFloat("c",1));
         const vec2d ac=a-c, bc=b-c;
         const double determinant=cross(ac,bc);
         if (!std::isfinite(determinant) || determinant==0.) reject("Degenerate triangle profile.");
@@ -605,9 +704,9 @@ std::shared_ptr<const ProfileGeometry> profile(const NodePtr& n)
     if (n->type == "ProfilePolygon") {
         Fields f(n, {{"points",-2}});
         QPolygonF polygon;
-        if (f.has("points")) {
+        {
             // MFVec2f is a float-authored field. Preserve its storage precision.
-            const auto values=QString::fromUtf8(f.list("points")).split(
+            const auto values=QString::fromUtf8(f.parameterList("points")).split(
                 QRegularExpression("[,\\s]+"),Qt::SkipEmptyParts);
             if (values.size()<6 || values.size()%2!=0 || values.size()>200000)
                 reject("Invalid polygon point list.");
@@ -618,9 +717,6 @@ std::shared_ptr<const ProfileGeometry> profile(const NodePtr& n)
                     reject("Unsupported or invalid polygon point value.");
                 polygon.append(QPointF(x,y));
             }
-        } else {
-            polygon << QPointF(0.,0.) << QPointF(.5,0.) << QPointF(.5,.5)
-                    << QPointF(-.5,.5) << QPointF(-.5,-.5) << QPointF(0.,-.5);
         }
         Box2D box;
         for (const auto& point : polygon) box.expand(vec2d(point.x(),point.y()));
@@ -638,21 +734,21 @@ std::shared_ptr<const OpticalMaterial> material(const NodePtr& n)
     if (n->type == "MaterialVirtual") { Fields f(n, {}); return std::make_shared<PassThroughMaterial>(); }
     if (n->type == "MaterialSpecular") {
         Fields f(n, {{"reflectivity",1},{"distribution",1},{"slope",1}});
-        const double reflectivity = nonnegative(f.number("reflectivity",.95));
+        const double reflectivity = nonnegative(f.parameterNumber("reflectivity"));
         if (reflectivity > 1.) reject("Invalid specular reflectivity.");
         return std::make_shared<SpecularOpticalMaterial>(reflectivity,
-            choice(f.atom("distribution","Gaussian"), {"pillbox","Gaussian"}),nonnegative(f.number("slope",.002)));
+            choice(f.parameterAtom("distribution"), {"pillbox","Gaussian"}),nonnegative(f.parameterNumber("slope")));
     }
     if (n->type == "MaterialFresnelUnpolarized") {
         Fields f(n, {{"nFront",1},{"nBack",1},{"distribution",1},{"slope",1}});
-        return std::make_shared<FresnelOpticalMaterial>(positive(f.number("nFront",1.)),positive(f.number("nBack",1.5)),
-            choice(f.atom("distribution","Gaussian"), {"pillbox","Gaussian"}),nonnegative(f.number("slope",.002)));
+        return std::make_shared<FresnelOpticalMaterial>(positive(f.parameterNumber("nFront")),positive(f.parameterNumber("nBack")),
+            choice(f.parameterAtom("distribution"), {"pillbox","Gaussian"}),nonnegative(f.parameterNumber("slope")));
     }
     if (n->type == "MaterialRough") {
         Fields f(n, {{"specular",1},{"diffuse",1},{"distribution",1},{"roughness",1}});
-        double s=nonnegative(f.number("specular",0.)), d=nonnegative(f.number("diffuse",1.));
+        double s=nonnegative(f.parameterNumber("specular")), d=nonnegative(f.parameterNumber("diffuse"));
         if (s+d > 1.) reject("Invalid rough material probabilities.");
-        return std::make_shared<RoughOpticalMaterial>(s,d,choice(f.atom("distribution","Beckmann"),{"Beckmann","Trowbridge"}),nonnegative(f.number("roughness",0.)));
+        return std::make_shared<RoughOpticalMaterial>(s,d,choice(f.parameterAtom("distribution"),{"Beckmann","Trowbridge"}),nonnegative(f.parameterNumber("roughness")));
     }
     reject("Unsupported optical material: " + QString::fromUtf8(n->type));
 }
@@ -661,19 +757,19 @@ std::shared_ptr<const SolarDistribution> solar(const NodePtr& n)
 {
     if (!n || n->type == "SunShapePillbox") {
         double theta=4.65e-3;
-        if (n) { Fields f(n, {{"thetaMax",1}}); theta=nonnegative(f.number("thetaMax",theta)); }
+        if (n) { Fields f(n, {{"thetaMax",1}}); theta=nonnegative(f.parameterNumber("thetaMax")); }
         if (theta > gcf::pi/2.) reject("Invalid sun angular radius.");
         return std::make_shared<PillboxDistribution>(theta,std::sin(theta));
     }
     if (n->type == "SunGaussian") {
         Fields f(n, {{"sigma",1}});
-        double sigma=positive(f.number("sigma",2.51e-3));
+        double sigma=positive(f.parameterNumber("sigma"));
         if (sigma>gcf::pi/20.) reject("Gaussian solar extent exceeds a hemisphere.");
         return std::make_shared<GaussianDistribution>(sigma);
     }
     if (n->type == "SunBuie") {
         Fields f(n, {{"csr",1}});
-        const double csr=positive(f.number("csr",.02));
+        const double csr=positive(f.parameterNumber("csr"));
         if (csr < .000001 || csr > .849) reject("Circumsolar ratio outside the legacy Buie range.");
         return std::make_shared<BuieDistribution>(csr);
     }
@@ -686,14 +782,14 @@ std::shared_ptr<const AtmosphericTransmission> air(const NodePtr& n)
     if (n->type == "AirVacuum") { Fields f(n, {}); return {}; }
     if (n->type == "AirExponential") {
         Fields f(n, {{"constant",1}});
-        return std::make_shared<ExponentialTransmission>(nonnegative(f.number("constant",.001)));
+        return std::make_shared<ExponentialTransmission>(nonnegative(f.parameterNumber("constant")));
     }
     if (n->type == "AirMirval") { Fields f(n, {}); return std::make_shared<MirvalTransmission>(); }
     if (n->type == "AirPolynomial") {
         Fields f(n, {{"coefficients",1},{"a0",1},{"a1",1},{"a2",1},{"a3",1}});
-        if (f.atom("coefficients","Custom") != "Custom")
+        if (f.parameterAtom("coefficients") != "Custom")
             reject("Polynomial preset evaluation is not supported by the independent reader.");
-        return std::make_shared<PolynomialTransmission>(f.number("a0",1.),f.number("a1",0.),f.number("a2",0.),f.number("a3",0.));
+        return std::make_shared<PolynomialTransmission>(f.parameterNumber("a0"),f.parameterNumber("a1"),f.parameterNumber("a2"),f.parameterNumber("a3"));
     }
     reject("Unsupported atmospheric transmission: " + QString::fromUtf8(n->type));
 }
@@ -724,15 +820,15 @@ ScientificWorld world(const NodePtr& n)
         if (auto p=f.child("position")) {
             expectType(p,"SunPosition");
             Fields pf(p, {{"azimuth",1},{"elevation",1},{"irradiance",1},{"trackable",1}});
-            azimuth=pf.number("azimuth",0.);
-            elevation=pf.number("elevation",90.);
-            result.irradiance=nonnegative(pf.number("irradiance",1000.));
-            result.trackable=choice(pf.atom("trackable","TRUE"), {"FALSE","TRUE"})!=0;
+            azimuth=pf.parameterNumber("azimuth");
+            elevation=pf.parameterNumber("elevation");
+            result.irradiance=nonnegative(pf.parameterNumber("irradiance"));
+            result.trackable=choice(pf.parameterAtom("trackable"), {"FALSE","TRUE"})!=0;
         }
         if (auto a=f.child("aperture")) {
             expectType(a,"SunAperture");
             Fields af(a, {{"disabledNodes",1}});
-            result.disabledPaths=QString::fromUtf8(af.atom("disabledNodes",{},Kind::String)).split(';',Qt::SkipEmptyParts);
+            result.disabledPaths=QString::fromUtf8(af.parameterAtom("disabledNodes",Kind::String)).split(';',Qt::SkipEmptyParts);
         }
     }
     if (elevation < -90. || elevation > 90.) reject("Invalid solar elevation.");
@@ -744,9 +840,9 @@ ScientificWorld world(const NodePtr& n)
     return result;
 }
 
-vec2d pair(const Fields& f, const QByteArray& key, const vec2d& fallback)
+vec2d pair(const Fields& f, const QByteArray& key)
 {
-    return {f.floatNumber(key,fallback.x,0), f.floatNumber(key,fallback.y,1)};
+    return {f.parameterFloat(key,0), f.parameterFloat(key,1)};
 }
 
 vec3d validDirection(const vec3d& direction)
@@ -756,12 +852,11 @@ vec3d validDirection(const vec3d& direction)
     return direction;
 }
 
-ArmatureJoint joint(const Fields& f, const QByteArray& prefix,
-                    const vec3d& shiftDefault, const vec3d& axisDefault)
+ArmatureJoint joint(const Fields& f, const QByteArray& prefix)
 {
-    const vec2d limits=pair(f,prefix+"Angles",{-90.,90.})*gcf::degree;
-    return ArmatureJoint(f.vector(prefix+"Shift",shiftDefault),
-        validDirection(f.vector(prefix+"Axis",axisDefault)),
+    const vec2d limits=pair(f,prefix+"Angles")*gcf::degree;
+    return ArmatureJoint(f.parameterVector(prefix+"Shift"),
+        validDirection(f.parameterVector(prefix+"Axis")),
         IntervalPeriodic(limits.x,limits.y));
 }
 
@@ -798,35 +893,35 @@ ScientificTrackerInput trackerInput(const Fields& f, std::size_t occurrence)
             schema.insert("driveSecondaryS",3);
         }
         Fields a(armature,std::move(schema));
-        input.primary=joint(a,"primary",{0.,0.,1.},oneAxis?vec3d::UnitY:-vec3d::UnitZ);
-        input.facet=ArmatureVertex(a.vector("facetShift",vec3d::Zero),
-            validDirection(a.vector("facetNormal",vec3d::UnitZ)));
+        input.primary=joint(a,"primary");
+        input.facet=ArmatureVertex(a.parameterVector("facetShift"),
+            validDirection(a.parameterVector("facetNormal")));
         if (oneAxis) {
             input.secondaryGroup.reset();
-            input.defaults={a.floatNumber("angleDefault",0.),0.};
+            input.defaults={a.parameterFloat("angleDefault"),0.};
             if (!(cross(input.primary.axis,input.facet.normal).norm2()>1e-20))
                 reject("Degenerate one-axis facet normal.");
         } else {
-            input.secondary=joint(a,"secondary",vec3d::Zero,vec3d::UnitX);
-            input.defaults=pair(a,"anglesDefault",{0.,0.});
+            input.secondary=joint(a,"secondary");
+            input.defaults=pair(a,"anglesDefault");
         }
         // Drive endpoints affect only the hidden presentation mesh in the
         // legacy implementation. Validate their scalar data, but do not
         // insert the presentation mesh into the ray-tracing hierarchy.
         if (drives) {
-            a.vector("drivePrimaryR",{0.,0.,1.});
-            a.vector("drivePrimaryP",{0.,.1,1.});
-            a.vector("driveSecondaryP",{0.,.2,1.});
-            a.vector("driveSecondaryS",{0.,.3,1.});
+            a.parameterVector("drivePrimaryR");
+            a.parameterVector("drivePrimaryP");
+            a.parameterVector("driveSecondaryP");
+            a.parameterVector("driveSecondaryS");
         }
     }
     if (auto t=f.child("target")) {
         expectType(t,"TrackerTarget");
         Fields target(t,{{"aimingType",1},{"aimingPoint",3},{"angles",2}});
-        input.aim=choice(target.atom("aimingType","global"),{"local","global"})==0?
+        input.aim=choice(target.parameterAtom("aimingType"),{"local","global"})==0?
             TrackerAim::Local:TrackerAim::Global;
-        input.aimingPoint=target.vector("aimingPoint",{0.,0.,100.});
-        pair(target,"angles",{0.,0.}); // validate persisted result, not a solver seed
+        input.aimingPoint=target.parameterVector("aimingPoint");
+        pair(target,"angles"); // validate persisted result, not a solver seed
     }
     return input;
 }
@@ -834,9 +929,9 @@ ScientificTrackerInput trackerInput(const Fields& f, std::size_t occurrence)
 class LayoutImporter
 {
 public:
-    explicit LayoutImporter(ScientificProjectReader::TrackerPolicy trackers, QString target = {},QString assetDirectory = {}):
-        m_trackers(trackers), m_target(std::move(target)),m_assetDirectory(std::move(assetDirectory)) {}
-    const std::vector<NodePtr>& matches() const { return m_matches; }
+    explicit LayoutImporter(ScientificProjectReader::TrackerPolicy trackers, QStringList targets = {},QString assetDirectory = {}):
+        m_trackers(trackers), m_targets(std::move(targets)),m_assetDirectory(std::move(assetDirectory)) {}
+    std::vector<NodePtr> matches(const QString& path) const { return m_matches.value(path); }
     std::vector<ScientificLayout::Node> build(const NodePtr& root)
     {
         expectType(root,"TSeparatorKit");
@@ -865,9 +960,12 @@ private:
             const auto found=m_trackerIndices.constFind(child);
             if (found==m_trackerIndices.cend()) continue;
             auto& tracker=m_inputs[found.value()];
-            if (tracker.enabled && enabled)
+            // Disabled trackers may be inserted before their joint groups.
+            // They do not participate in placement resolution.
+            if (!tracker.enabled) continue;
+            if (enabled)
                 reject("Multiple enabled trackers bound to the same parent are unsupported.");
-            enabled=enabled || tracker.enabled;
+            enabled=true;
             tracker.primaryGroup=firstGroup(parent);
             tracker.primaryScale=m_scales.value(tracker.primaryGroup);
             if (tracker.secondaryGroup) {
@@ -896,7 +994,7 @@ private:
         const QString defaultName = root ? "Node" : n->type == "TShapeKit" ? "Shape" : "";
         item.path=parent+"/"+(n->name.isEmpty()?defaultName:QString::fromUtf8(n->name));
         const auto index=m_nodes.size();
-        if (!m_target.isEmpty() && item.path == m_target) m_matches.push_back(n);
+        if (m_targets.contains(item.path)) m_matches[item.path].push_back(n);
         if (n->type == "TShapeKit") {
             Fields f(n, {{"shapeRT",-1},{"profileRT",-1},{"materialRT",-1},{"material",-1}});
             if (auto visual=f.child("material")) expectType(visual,"MaterialGL");
@@ -983,8 +1081,9 @@ private:
     }
 
     ScientificProjectReader::TrackerPolicy m_trackers;
-    QString m_target,m_assetDirectory;
-    std::vector<NodePtr> m_matches;
+    QStringList m_targets;
+    QString m_assetDirectory;
+    QHash<QString,std::vector<NodePtr>> m_matches;
     bool m_storedTrackers=false;
     QSet<const Node*> m_seenMutable;
     QHash<std::size_t,std::size_t> m_trackerIndices;
@@ -1023,18 +1122,27 @@ void checkUniqueSubtree(const NodePtr& node, const QHash<const Node*,int>& count
     for (const auto& item : node->items)
         if (item.node) checkUniqueSubtree(item.node, counts);
 }
-NodePtr editableNode(const NodePtr& root, const QString& path,const QString& assetDirectory)
+QHash<QString,NodePtr> editableNodes(const NodePtr& root,const QStringList& paths,const QString& assetDirectory)
 {
     Fields scene(root, {{"version",1},{"world",-1},{"group",-1}});
-    LayoutImporter importer(ScientificProjectReader::TrackerPolicy::UseStoredPlacements, path,assetDirectory);
+    LayoutImporter importer(ScientificProjectReader::TrackerPolicy::UseStoredPlacements, paths,assetDirectory);
     importer.build(scene.child("group"));
-    if (importer.matches().size() != 1)
-        reject("Expected one unambiguous authored occurrence: " + path);
-    const auto node = importer.matches().front();
-    int budget = 4000000;
-    if (occurrencesOf(root, node.get(), budget) != 1)
-        reject("Shared definition cannot be edited implicitly; make the occurrence unique first.");
-    return node;
+    QHash<QString,NodePtr> result;
+    for (const auto& path:paths) {
+        if (result.contains(path)) continue;
+        const auto matches=importer.matches(path);
+        if (matches.size()!=1) reject("Expected one unambiguous authored occurrence: "+path);
+        const auto node=matches.front();
+        int budget=4000000;
+        if (occurrencesOf(root,node.get(),budget)!=1)
+            reject("Shared definition cannot be edited implicitly; make the occurrence unique first.");
+        result.insert(path,node);
+    }
+    return result;
+}
+NodePtr editableNode(const NodePtr& root,const QString& path,const QString& assetDirectory)
+{
+    return editableNodes(root,{path},assetDirectory).value(path);
 }
 std::unique_ptr<ScientificDocument> commitEdit(ProjectDocument& project,
     QByteArray bytes, QString* error)
@@ -1052,7 +1160,7 @@ std::unique_ptr<ScientificDocument> commitEdit(ProjectDocument& project,
 } // namespace
 
 std::unique_ptr<ScientificDocument> ScientificProjectReader::interpret(
-    const ProjectDocument& project, QString* error, TrackerPolicy trackers)
+    const ProjectDocument& project, QString* error, TrackerPolicy trackers,bool recordTrackerAngles)
 {
     try {
         if (!project.isValid()) reject("No validated ASCII project.");
@@ -1065,7 +1173,7 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::interpret(
         auto document=std::make_unique<ScientificDocument>(importer.build(f.child("group")));
         document->setWorld(world(f.child("world")));
         document->setTrackerInputs(importer.takeTrackerInputs());
-        if (trackers==TrackerPolicy::UpdateTrackers) document->updateTrackers();
+        if (trackers==TrackerPolicy::UpdateTrackers) document->updateTrackers(Transform::Identity,recordTrackerAngles);
         if (error) error->clear();
         return document;
     } catch (const std::exception& e) {
@@ -1174,13 +1282,13 @@ void presentationNodes(const ProjectDocument& project,const NodePtr& node,Native
         if (auto visual=f.child("material")) {
             Fields style(visual,{{"ambientColor",3},{"diffuseColor",3},{"specularColor",3},
                 {"emissiveColor",3},{"shininess",1},{"transparency",1},{"reverseNormals",1}});
-            entry.ambient=style.vector("ambientColor",entry.ambient);
-            entry.diffuse=style.vector("diffuseColor",entry.diffuse);
-            entry.specular=style.vector("specularColor",entry.specular);
-            entry.emissive=style.vector("emissiveColor",entry.emissive);
-            entry.shininess=style.floatNumber("shininess",entry.shininess);
-            entry.transparency=style.floatNumber("transparency",0);
-            entry.reverseNormals=choice(style.atom("reverseNormals","FALSE"),{"FALSE","TRUE"})!=0;
+            entry.ambient=style.parameterVector("ambientColor");
+            entry.diffuse=style.parameterVector("diffuseColor");
+            entry.specular=style.parameterVector("specularColor");
+            entry.emissive=style.parameterVector("emissiveColor");
+            entry.shininess=style.parameterFloat("shininess");
+            entry.transparency=style.parameterFloat("transparency");
+            entry.reverseNormals=choice(style.parameterAtom("reverseNormals"),{"FALSE","TRUE"})!=0;
         }
         entry.mirror=material && material->type=="MaterialSpecular" && entry.transparency==0;
         entry.meshKey.append(entry.reverseNormals?'R':'F');
@@ -1202,9 +1310,9 @@ void presentationNodes(const ProjectDocument& project,const NodePtr& node,Native
                 if (child.node) presentationNodes(project,child.node,result);
     }
 }
-vec3d doubleVector(const Fields& f,const QByteArray& key,vec3d defaults)
+vec3d doubleVector(const Fields& f,const QByteArray& key)
 {
-    return {f.number(key,defaults.x,false,0),f.number(key,defaults.y,false,1),f.number(key,defaults.z,false,2)};
+    return {f.parameterNumber(key,false,0),f.parameterNumber(key,false,1),f.parameterNumber(key,false,2)};
 }
 }
 bool ScientificProjectReader::presentation(const ProjectDocument& project, NativePresentationInfo& result, QString* error)
@@ -1223,22 +1331,22 @@ bool ScientificProjectReader::presentation(const ProjectDocument& project, Nativ
                 Fields sf(sun,{{"position",-1},{"shape",-1},{"aperture",-1}});
                 if (auto pos=sf.child("position")) {
                     Fields p(pos,{{"azimuth",1},{"elevation",1},{"irradiance",1},{"trackable",1}});
-                    candidate.azimuth=p.number("azimuth",0);
-                    candidate.elevation=p.number("elevation",90);
+                    candidate.azimuth=p.parameterNumber("azimuth");
+                    candidate.elevation=p.parameterNumber("elevation");
                 }
             }
             if (auto terrain=w.child("terrain")) {
                 Fields t(terrain,{{"grid",-1}});
                 if (auto node=t.child("grid")) {
                     Fields g(node,{{"min",3},{"max",3},{"steps",3},{"divisions",3},{"file",1},{"fill",1},{"grid",1}});
-                    if (!g.atom("file",{},Kind::String).isEmpty()) reject("File-backed terrain is not yet supported by the native viewport.");
-                    candidate.min=doubleVector(g,"min",candidate.min);
-                    candidate.max=doubleVector(g,"max",candidate.max);
-                    candidate.steps=doubleVector(g,"steps",candidate.steps);
-                    candidate.fill=choice(g.atom("fill","TRUE"),{"FALSE","TRUE"})!=0;
-                    candidate.grid=choice(g.atom("grid","TRUE"),{"FALSE","TRUE"})!=0;
+                    if (!g.parameterAtom("file",Kind::String).isEmpty()) reject("File-backed terrain is not yet supported by the native viewport.");
+                    candidate.min=doubleVector(g,"min");
+                    candidate.max=doubleVector(g,"max");
+                    candidate.steps=doubleVector(g,"steps");
+                    candidate.fill=choice(g.parameterAtom("fill"),{"FALSE","TRUE"})!=0;
+                    candidate.grid=choice(g.parameterAtom("grid"),{"FALSE","TRUE"})!=0;
                     for (int i=0;i<3;++i) {
-                        const double v=g.number("divisions",5,false,i);
+                        const double v=g.parameterNumber("divisions",false,i);
                         if (v<1 || v>2147483647. || std::floor(v)!=v) reject("Invalid grid divisions.");
                         candidate.divisions[i]=int(v);
                     }
@@ -1247,12 +1355,12 @@ bool ScientificProjectReader::presentation(const ProjectDocument& project, Nativ
             if (auto camera=w.child("camera")) {
                 Fields c(camera,{{"position",3},{"rotation",2},{"perspective",1},{"angle",1},{"orthographicHeight",1}});
                 candidate.hasCamera=true;
-                candidate.position=c.vector("position",{0,0,10});
-                candidate.cameraAzimuth=c.floatNumber("rotation",0,0);
-                candidate.cameraElevation=c.floatNumber("rotation",0,1);
-                candidate.perspective=choice(c.atom("perspective","TRUE"),{"FALSE","TRUE"})!=0;
-                candidate.angle=c.floatNumber("angle",30);
-                candidate.orthographicHeight=c.floatNumber("orthographicHeight",1000);
+                candidate.position=c.parameterVector("position");
+                candidate.cameraAzimuth=c.parameterFloat("rotation",0);
+                candidate.cameraElevation=c.parameterFloat("rotation",1);
+                candidate.perspective=choice(c.parameterAtom("perspective"),{"FALSE","TRUE"})!=0;
+                candidate.angle=c.parameterFloat("angle");
+                candidate.orthographicHeight=c.parameterFloat("orthographicHeight");
             }
         }
         const auto layout=f.child("group");
@@ -1267,13 +1375,218 @@ bool ScientificProjectReader::presentation(const ProjectDocument& project, Nativ
     }
 }
 
+namespace {
+bool relativeAssets(const NodePtr& node,QSet<const Node*>& visited);
+
+QByteArray childName(const NodePtr& child)
+{
+    return child->name.isEmpty() && child->type=="TShapeKit" ? QByteArray("Shape") : child->name;
+}
+NodePtr childList(const NodePtr& root,const NodePtr& parent)
+{
+    expectType(parent,"TSeparatorKit");
+    Fields fields(parent,{{"transform",-1},{"group",-1}});
+    const auto list=fields.child("group");
+    int budget=4000000;
+    if (list && occurrencesOf(root,list.get(),budget)!=1)
+        reject("Shared child list cannot be edited.");
+    return list;
+}
+void requireAvailableName(const NodePtr& list,const QByteArray& name,const NodePtr& except)
+{
+    if (!list) return;
+    for (const auto& item:list->items)
+        if (item.node && item.node!=except && childName(item.node)==name)
+            reject("A child with this name already exists.");
+}
+void requireIndependent(const NodePtr& root,const NodePtr& target)
+{
+    QHash<const Node*,int> counts;
+    int budget=4000000;
+    countReferences(root,counts,budget);
+    checkUniqueSubtree(target,counts);
+}
+void requireUntrackedList(const NodePtr& list)
+{
+    if (!list) return;
+    for (const auto& item:list->items)
+        if (item.node && item.node->type=="TrackerKit")
+            reject("Reordering or moving children of a tracker-bearing group could change joint bindings.");
+}
+QString parentPath(const QString& path)
+{
+    return path.left(path.lastIndexOf('/'));
+}
+bool isBelow(const QString& path,const QString& ancestor)
+{
+    return path==ancestor || path.startsWith(ancestor+"/");
+}
+// Paths stored in the scientific solar aperture are part of the authored
+// revision, not presentation metadata. Update them in the same transaction.
+QByteArray remapExclusions(const ProjectDocument& project,QByteArray bytes,
+                          const QString& oldPath,const QString& newPath)
+{
+    if (oldPath==newPath) return bytes;
+    ProjectDocument edited=project;
+    QString error;
+    if (!edited.parse(bytes,&error)) reject(error);
+    const auto root=Parser(edited).parse();
+    Fields scene(root,{{"version",1},{"world",-1},{"group",-1}});
+    const auto world=scene.child("world");
+    if (!world) return bytes;
+    Fields w(world,{{"sun",-1},{"air",-1},{"location",-1},{"terrain",-1},{"camera",-1}});
+    const auto sun=w.child("sun");
+    if (!sun) return bytes;
+    Fields s(sun,{{"position",-1},{"shape",-1},{"aperture",-1}});
+    const auto aperture=s.child("aperture");
+    if (!aperture) return bytes;
+    Fields a(aperture,{{"disabledNodes",1}});
+    if (!a.has("disabledNodes")) return bytes;
+    const auto paths=QString::fromUtf8(a.parameterAtom("disabledNodes",Kind::String)).split(';',Qt::KeepEmptyParts);
+    QStringList result;
+    bool changed=false;
+    for (const auto& path:paths) {
+        if (!isBelow(path,oldPath)) result.append(path);
+        else {
+            changed=true;
+            if (!newPath.isEmpty()) result.append(newPath+path.mid(oldPath.size()));
+        }
+    }
+    if (!changed) return bytes;
+    int budget=4000000;
+    if (occurrencesOf(root,aperture.get(),budget)!=1) reject("Shared solar aperture cannot be edited.");
+    auto encoded=result.join(';').toUtf8();
+    encoded.replace("\\","\\\\"); encoded.replace("\"","\\\"");
+    const auto [begin,end]=a.scalarRange("disabledNodes");
+    bytes.replace(begin,end-begin,"\""+encoded+"\"");
+    return bytes;
+}
+}
+
+std::unique_ptr<ScientificDocument> ScientificProjectReader::renameNode(
+    ProjectDocument& project,const QString& path,const QString& name,QString* error)
+{
+    try {
+        if (!QRegularExpression("^[A-Za-z_][A-Za-z0-9_-]*$").match(name).hasMatch())
+            reject("Use a nonempty identifier for the node name.");
+        const auto root=Parser(project).parse();
+        if (parentPath(path)=="/") reject("The layout root cannot be renamed.");
+        const auto nodes=editableNodes(root,{path,parentPath(path)},project.assetDirectory());
+        const auto target=nodes.value(path);
+        requireIndependent(root,target);
+        const auto parent=nodes.value(parentPath(path));
+        requireAvailableName(childList(root,parent),name.toUtf8(),target);
+        auto bytes=project.bytes();
+        if (target->nameBegin<0) bytes.insert(target->begin,"DEF "+name.toUtf8()+" ");
+        else bytes.replace(target->nameBegin,target->nameEnd-target->nameBegin,name.toUtf8());
+        return commitEdit(project,remapExclusions(project,std::move(bytes),path,parentPath(path)+"/"+name),error);
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return {};
+    }
+}
+
+std::unique_ptr<ScientificDocument> ScientificProjectReader::moveNode(
+    ProjectDocument& project,const QString& path,const QString& parent,const QString& before,QString* error)
+{
+    try {
+        if (isBelow(parent,path)) reject("A node cannot be moved inside itself.");
+        const auto root=Parser(project).parse();
+        if (parentPath(path)=="/") reject("The layout root cannot be moved.");
+        if (!before.isEmpty() && (parentPath(before)!=parent || before==path))
+            reject("Choose another child of the destination group as the insertion point.");
+        QStringList paths{path,parentPath(path),parent};
+        if (!before.isEmpty()) paths.append(before);
+        const auto nodes=editableNodes(root,paths,project.assetDirectory());
+        const auto target=nodes.value(path);
+        if (childName(target).isEmpty()) reject("Name the occurrence before moving it.");
+        requireIndependent(root,target);
+        const auto oldParent=nodes.value(parentPath(path));
+        const auto newParent=nodes.value(parent);
+        const auto source=childList(root,oldParent);
+        const auto destination=childList(root,newParent);
+        requireUntrackedList(source); requireUntrackedList(destination);
+        requireAvailableName(destination,childName(target),target);
+        qsizetype insertAt=destination ? destination->bodyEnd-1 : newParent->bodyEnd-1;
+        if (!before.isEmpty()) {
+            const auto sibling=nodes.value(before);
+            insertAt=sibling->begin;
+        }
+        auto bytes=project.bytes();
+        const auto length=target->bodyEnd-target->begin;
+        const auto body=bytes.mid(target->begin,length);
+        if (insertAt>=target->begin && insertAt<target->bodyEnd) reject("Invalid insertion point.");
+        bytes.remove(target->begin,length);
+        if (insertAt>=target->bodyEnd) insertAt-=length;
+        bytes.insert(insertAt,destination ? "\n"+body+"\n" : "\n group Group {\n"+body+"\n }\n");
+        return commitEdit(project,remapExclusions(project,std::move(bytes),path,parent+"/"+QString::fromUtf8(childName(target))),error);
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return {};
+    }
+}
+
+std::unique_ptr<ScientificDocument> ScientificProjectReader::linkSurface(
+    ProjectDocument& project,const QString& source,const QString& parent,QString* error)
+{
+    try {
+        const auto root=Parser(project).parse();
+        const auto nodes=editableNodes(root,{source,parent},project.assetDirectory());
+        const auto target=nodes.value(source);
+        const auto destination=nodes.value(parent);
+        expectType(target,"TShapeKit");
+        if (target->name.isEmpty()) reject("Name the source surface before linking it.");
+        const auto list=childList(root,destination);
+        requireAvailableName(list,target->name,{});
+        const auto insertion=list?list->bodyEnd-1:destination->bodyEnd-1;
+        if (insertion<target->bodyEnd) reject("The linked surface must follow its original definition in the document.");
+        auto bytes=project.bytes();
+        const auto reference="USE "+target->name;
+        bytes.insert(insertion,list?"\n"+reference+"\n":"\n group Group {\n"+reference+"\n }\n");
+        return commitEdit(project,std::move(bytes),error);
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return {};
+    }
+}
+std::unique_ptr<ScientificDocument> ScientificProjectReader::unlinkSurface(
+    ProjectDocument& project,const QString& path,const QString& name,QString* error)
+{
+    try {
+        if (!QRegularExpression("^[A-Za-z_][A-Za-z0-9_-]*$").match(name).hasMatch())
+            reject("Use a nonempty identifier for the independent surface.");
+        const auto root=Parser(project).parse();
+        const auto parent=parentPath(path);
+        const auto list=childList(root,editableNode(root,parent,project.assetDirectory()));
+        if (!list) reject("Missing child list.");
+        requireAvailableName(list,name.toUtf8(),{});
+        const Item* link=nullptr;
+        for (const auto& item:list->items) {
+            if (!item.node || childName(item.node)!=path.section('/',-1).toUtf8()) continue;
+            if (link || item.referenceBegin<0 || item.node->type!="TShapeKit")
+                reject("Select an unambiguous linked surface (USE), not its original definition.");
+            link=&item;
+        }
+        if (!link) reject("No linked surface selected.");
+        auto bytes=project.bytes();
+        const auto original=bytes.mid(link->node->bodyBegin,link->node->bodyEnd-link->node->bodyBegin);
+        // Parse and validate the entire resulting document before committing;
+        // existing remaining USE references must continue to resolve uniquely.
+        bytes.replace(link->referenceBegin,link->referenceEnd-link->referenceBegin,
+            "DEF "+name.toUtf8()+" TShapeKit "+original);
+        return commitEdit(project,remapExclusions(project,std::move(bytes),path,parent+"/"+name),error);
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return {};
+    }
+}
 std::unique_ptr<ScientificDocument> ScientificProjectReader::appendChild(
     ProjectDocument& project,const QString& parent,const QString& name,
     const QByteArray& type,const QByteArray& body,QString* error)
 {
     try {
         if (!project.isValid()) reject("No validated authored document.");
-        if (!QRegularExpression("^[A-Za-z_][A-Za-z0-9_]*$").match(name).hasMatch())
+        if (!QRegularExpression("^[A-Za-z_][A-Za-z0-9_-]*$").match(name).hasMatch())
             reject("Use a nonempty identifier for the node name.");
         if (type!="TSeparatorKit" && type!="TShapeKit" && type!="TrackerKit")
             reject("Unsupported authored child type.");
@@ -1321,14 +1634,14 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::removeNode(
         checkUniqueSubtree(target,counts);
         QByteArray bytes=project.bytes();
         bytes.remove(target->begin,target->bodyEnd-target->begin);
-        return commitEdit(project,std::move(bytes),error);
+        return commitEdit(project,remapExclusions(project,std::move(bytes),path,{}),error);
     } catch (const std::exception& e) {
         if (error) *error=QString::fromUtf8(e.what());
         return {};
     }
 }
 bool ScientificProjectReader::copyNode(const ProjectDocument& project,const QString& path,
-    QByteArray& type,QByteArray& body,QString* error)
+    QByteArray& type,QByteArray& body,QString* error,bool* hasRelativeAssets)
 {
     try {
         if (!project.isValid()) reject("No validated authored document.");
@@ -1338,8 +1651,30 @@ bool ScientificProjectReader::copyNode(const ProjectDocument& project,const QStr
         int budget=4000000;
         countReferences(root,counts,budget);
         checkUniqueSubtree(target,counts);
+        if (hasRelativeAssets) {
+            QSet<const Node*> visited;
+            *hasRelativeAssets=relativeAssets(target,visited);
+        }
         type=target->type;
         body=project.bytes().mid(target->bodyBegin,target->bodyEnd-target->bodyBegin);
+        if (error) error->clear();
+        return true;
+    } catch (const std::exception& e) {
+        if (error) *error=QString::fromUtf8(e.what());
+        return false;
+    }
+}
+bool ScientificProjectReader::readComponent(const ProjectDocument& project,QByteArray& type,
+    QByteArray& body,bool& relative,QString* error)
+{
+    try {
+        const auto node=Parser(project).parse();
+        if (node->type!="TSeparatorKit" && node->type!="TShapeKit" && node->type!="TrackerKit")
+            reject("Expected a standalone Tonatiuh group, surface or tracker.");
+        QSet<const Node*> visited;
+        relative=relativeAssets(node,visited);
+        type=node->type;
+        body=project.bytes().mid(node->bodyBegin,node->bodyEnd-node->bodyBegin);
         if (error) error->clear();
         return true;
     } catch (const std::exception& e) {
@@ -1357,12 +1692,12 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::setWorldCamera(
         const auto candidate=Parser(fragment).parse();
         expectType(candidate,"TCameraKit");
         Fields camera(candidate,{{"position",3},{"rotation",2},{"angle",1},{"perspective",1},{"orthographicHeight",1}});
-        camera.vector("position",{0,0,10});
-        camera.floatNumber("rotation",0,0);
-        camera.floatNumber("rotation",0,1);
-        choice(camera.atom("perspective","TRUE"),{"FALSE","TRUE"});
-        const double angle=camera.floatNumber("angle",30);
-        const double height=camera.floatNumber("orthographicHeight",1000);
+        camera.parameterVector("position");
+        camera.parameterFloat("rotation",0);
+        camera.parameterFloat("rotation",1);
+        choice(camera.parameterAtom("perspective"),{"FALSE","TRUE"});
+        const double angle=camera.parameterFloat("angle");
+        const double height=camera.parameterFloat("orthographicHeight");
         if (angle<=0 || angle>=180 || height<0.001 || height>1e9) reject("Invalid saved camera dimensions.");
         const auto root=Parser(project).parse();
         Fields scene(root,{{"version",1},{"world",-1},{"group",-1}});
@@ -1429,8 +1764,32 @@ struct ComponentChange {
 };
 bool laterField(const ComponentChange& a,const ComponentChange& b) { return a.begin>b.begin; }
 }
+QMap<QByteArray,QByteArray> ScientificProjectReader::authoredDefaults(const QByteArray& type)
+{
+    return componentDefaults(type);
+}
+QMap<QByteArray,int> ScientificProjectReader::authoredSchema(const QByteArray& type)
+{
+    QMap<QByteArray,int> schema;
+    const auto& defaults=componentDefaults(type);
+    for (auto it=defaults.cbegin();it!=defaults.cend();++it) {
+        const auto& v=it.value();
+        int arity=1;
+        if (v.endsWith(" {}")) arity=-1;
+        else if (v.startsWith('[')) arity=-2;
+        else if (!v.startsWith('"')) arity=v.simplified().split(' ').size();
+        schema.insert(it.key(),arity);
+    }
+    return schema;
+}
+QByteArray ScientificProjectReader::defaultProfile(const QByteArray& geometry)
+{
+    if (geometry=="ShapeSphere") return "ProfileBox { uSize 360d vSize 180d }";
+    if (geometry=="ShapeCylinder" || geometry=="ShapeCone") return "ProfileBox { uSize 360d vSize 1 }";
+    return "ProfileBox { uSize 1 vSize 1 }";
+}
 bool ScientificProjectReader::componentFields(const QByteArray& text,const QMap<QByteArray,int>& schema,
-    QMap<QByteArray,QByteArray>& values,QString* error)
+    QMap<QByteArray,QByteArray>& values,QString* error,QMap<QByteArray,QByteArray>* effective)
 {
     try {
         ProjectDocument fragment;
@@ -1448,6 +1807,13 @@ bool ScientificProjectReader::componentFields(const QByteArray& text,const QMap<
                 const auto [begin,end]=fields.scalarRange(it.key());
                 result.insert(it.key(),fragment.bytes().mid(begin,end-begin));
             }
+        }
+        if (effective) {
+            *effective=result;
+            const auto& defaults=componentDefaults(node->type);
+            for (auto it=schema.cbegin();it!=schema.cend();++it)
+                if (!effective->contains(it.key()) && defaults.contains(it.key()))
+                    effective->insert(it.key(),defaults.value(it.key()));
         }
         values=std::move(result);
         if (error) error->clear();
@@ -1550,7 +1916,7 @@ bool relativeAssets(const NodePtr& node,QSet<const Node*>& visited)
     visited.insert(node.get());
     if (node->type=="ShapeMesh") {
         Fields fields(node,{{"file",1},{"group",1}});
-        const auto name=QString::fromUtf8(fields.atom("file",{},Kind::String));
+        const auto name=QString::fromUtf8(fields.parameterAtom("file",Kind::String));
         if (!name.isEmpty() && QDir::isRelativePath(name)) return true;
     }
     for (const auto& item:node->items)

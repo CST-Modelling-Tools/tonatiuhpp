@@ -6,6 +6,8 @@
 #include <QJSValue>
 #include <QString>
 #include <QStringList>
+#include "core/SimulationConfig.h"
+#include "script/ScriptPhotonExportConfig.h"
 
 class QJSEngine;
 class NativeScientificSession;
@@ -38,6 +40,28 @@ public:
     Q_INVOKABLE QJSValue cancelTrace();
     Q_INVOKABLE QJSValue finishTrace();
 
+    Q_INVOKABLE bool scriptClear();
+    Q_INVOKABLE QJSValue scriptDefaults(const QString& type);
+    Q_INVOKABLE QString scriptProfile(const QString& type);
+    Q_INVOKABLE bool scriptInsert(const QString& parent,const QString& name,const QString& type,const QString& body);
+    Q_INVOKABLE bool scriptRename(const QString& occurrence,const QString& name);
+    Q_INVOKABLE QJSValue scriptReadFields(const QString& text);
+    Q_INVOKABLE QString scriptValue(const QString& occurrence,const QString& owner,const QString& path,const QString& field);
+    Q_INVOKABLE bool scriptReplacePart(const QString& occurrence,const QString& owner,const QString& path,const QString& field,const QString& text);
+    Q_INVOKABLE bool scriptReplaceShape(const QString& occurrence,const QString& type,const QString& profile);
+    Q_INVOKABLE QString scriptPart(const QString& occurrence,const QString& owner,const QString& path);
+    Q_INVOKABLE bool scriptChange(const QString& occurrence,const QString& owner,const QString& path,const QString& field,const QString& value);
+    Q_INVOKABLE QJSValue scriptInterception(const QString& surface,const QJSValue& rays,bool show);
+    Q_INVOKABLE QJSValue scriptSun(const QJSValue& args);
+    Q_INVOKABLE bool scriptRays(const QJSValue& rays);
+    Q_INVOKABLE bool scriptGrid(const QJSValue& width,const QJSValue& height);
+    Q_INVOKABLE QJSValue scriptFlux(const QJSValue& args);
+    Q_INVOKABLE bool scriptExport(const QString& operation,const QJSValue& args);
+    Q_INVOKABLE QJSValue scriptRun(const QJSValue& seed);
+    Q_INVOKABLE bool scriptHasScene() const { return bool(m_editor); }
+    bool importScene(const QString& path,const QString& base,QString* error);
+    bool exportScene(const QString& path,QString* error) const;
+
     // Host end-of-evaluation cleanup: abort unfinished traces, join workers.
     // A script that omitted finishTrace is a failure, never accepted output.
     bool abandonTrace();
@@ -49,6 +73,9 @@ private:
     QString nativePath(const QString& path) const;
     bool prepareNative(NativeScientificSession& session, const QJSValue& options,
                        const SimulationConfig& config, bool allowExport, QString* file, QString* error);
+    bool scriptFailure(const QString& error);
+    SimulationConfig m_scriptConfig;
+    ScriptPhotonExportState m_scriptExport;
     std::unique_ptr<NativeProjectEditor> m_editor;
     void recordError(const QString& message);
     QString toDisplayString(const QJSValue& value) const;
@@ -67,7 +94,8 @@ private:
 class HeadlessScriptHost
 {
 public:
-    int runScript(const QString& fileName) const;
+    int runScript(const QString& fileName, bool fromStdin = false, const QString& sceneInput = {},
+                  const QString& sceneBase = {}, const QString& sceneOutput = {}) const;
 
 private:
     void printScriptError(const QJSValue& error, const QString& fileName, const QString& source) const;

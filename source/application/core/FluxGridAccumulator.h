@@ -102,6 +102,31 @@ public:
         return true;
     }
     int hits() const { return photonsTotal; }
+    // Merge independently sampled hit counts before normalization. The caller
+    // must establish identical illumination and distinct random streams.
+    bool merge(const Accumulator& other,QString* error=nullptr)
+    {
+        if (!numericalShape || numericalShape!=other.numericalShape ||
+            !(toWorld==other.toWorld) ||
+            result.box.min().x!=other.result.box.min().x || result.box.min().y!=other.result.box.min().y ||
+            result.box.max().x!=other.result.box.max().x || result.box.max().y!=other.result.box.max().y ||
+            result.binsPhotons.rows()!=other.result.binsPhotons.rows() ||
+            result.binsPhotons.cols()!=other.result.binsPhotons.cols() ||
+            other.photonsTotal>std::numeric_limits<int>::max()-photonsTotal)
+            return fail(error,"Flux grids are incompatible or combined hit count exceeds integer range.");
+        photonsTotal+=other.photonsTotal;
+        result.binsPhotons+=other.result.binsPhotons;
+        binErrors+=other.binErrors;
+        result.photonsMax=0; result.photonsError=0; result.photonsMaxPos={0,0};
+        for (int r=0;r<result.binsPhotons.rows();++r)
+            for (int c=0;c<result.binsPhotons.cols();++c)
+                if (result.binsPhotons(r,c)>result.photonsMax) {
+                    result.photonsMax=result.binsPhotons(r,c); result.photonsMaxPos={r,c};
+                }
+        for (const int count:binErrors.data())
+            if (count>result.photonsError) result.photonsError=count;
+        return true;
+    }
     bool finish(double powerPhoton,FluxGridComputationResult* output,QString* error=nullptr)
     {
         if (!output || !numericalShape || !std::isfinite(powerPhoton) || powerPhoton<0.)

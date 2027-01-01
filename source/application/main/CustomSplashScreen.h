@@ -2,10 +2,12 @@
 
 #include <QSplashScreen>
 
+class QScreen;
+
 class CustomSplashScreen: public QSplashScreen
 {
 public:
-    CustomSplashScreen(const QPixmap& p);
+    CustomSplashScreen(const QPixmap& p, QScreen* screen = nullptr);
 
     void setAlignment(int alignment = Qt::AlignLeft) {m_alignment = alignment;}
     void setMessage(const QString& message, const QColor& color = Qt::black);

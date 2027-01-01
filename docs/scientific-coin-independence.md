@@ -712,3 +712,41 @@ parabolic, elliptic and hyperbolic surfaces with rectangular profiles only.
 The TSV contains the unsmoothed computed matrix. Full legacy analysis,
 file-backed terrain, tracker display assets and shared-definition editing
 remain outstanding. Windows and cross-platform acceptance are pending.
+
+
+### Independent structural authoring (candidate)
+
+The native editor supports rename, move to another group, sibling order and
+standalone ASCII component exchange. The scientific layout resolves all
+selected operands together, and the same interpreter validates the candidate
+before publication. Node and descendant aperture exclusions are remapped
+by exact path segments; deleting an occurrence removes its exclusions.
+Changing the parent retains the authored local pose, so the resulting world
+pose is composed from the new parent. Shared/ambiguous occurrences, cycles,
+duplicate siblings and moves within or between tracker-bearing child lists
+are rejected. Independent component exchange does not clone shared definitions
+implicitly; relative OBJ paths require the same asset directory. Use Move
+rather than Cut/Paste when an existing aperture exclusion should follow a node.
+
+The GUI supplies window/splitter persistence and the existing scientific
+execution configuration's aperture-grid dimensions in its trace dialog.
+No change to the physical model, random sequence, simulation executor or
+Filament bridge ABI is intended. The preceding revision passed the
+three-platform CI; the new revision needs its own build, regression and
+interactive validation. See gui-functionality-parity.md for unresolved
+product capabilities.
+
+
+### Native inspector and application startup (candidate)
+
+The existing ComponentDialog and parameter tree now consume effective values
+from the native scientific project reader. A shared default catalog supplies
+the reader's fallback field values and the UI's display; it does not rewrite
+omitted fields in saved project text. Authored values override defaults.
+The existing numeric parser preserves unit suffixes and float storage
+semantics. Nested scalar edits, enum selection and vector text edits use
+the same detached component parser and validated document transaction as
+full component edits; changes remain undoable. The original splash widget
+and Examples icon are reused without Coin or SoQt. No ray propagation
+algorithm is changed. The full existing native suite, exact reference field
+and visual acceptance are pending for this revision.

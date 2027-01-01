@@ -7,6 +7,7 @@
 #include "core/SimulationConfig.h"
 #include "core/TraceResult.h"
 #include "libraries/project/ScientificProjectReader.h"
+#include "libraries/project/PhotonFileWriter.h"
 #include "libraries/simulation/ScientificTraceExecutor.h"
 
 struct NativePhotonExportOptions
@@ -15,6 +16,7 @@ struct NativePhotonExportOptions
     QString basename = "PhotonMap";
     QString fileSize = "-1";
     QStringList surfaceUrls;
+    FilePhotonFields fields;
 };
 class NativePhotonExport;
 
@@ -38,6 +40,8 @@ public:
     bool waitForFinished(QString* error);
     void cancel();
     bool hasFinished() const { return m_execution && m_execution->future.isFinished(); }
+    int progressValue() const { return m_execution ? m_execution->future.progressValue() : 0; }
+    int progressMaximum() const { return m_execution ? m_execution->future.progressMaximum() : 0; }
     bool isRunning() const { return m_state == State::Running; }
     State state() const { return m_state; }
     const RayTraceExecutorResult& result() const { return m_result; }

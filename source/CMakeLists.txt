@@ -207,8 +207,16 @@ if(NOT TONATIUHPP_NUMERICAL_ONLY)
     target_link_libraries(TonatiuhNativePresentation PUBLIC TonatiuhNativeApplication)
     add_executable(tonatiuhpp-gui WIN32 MACOSX_BUNDLE
       application/native_gui/main.cpp application/native_gui/resources.qrc
+      application/main/CustomSplashScreen.cpp application/main/CustomSplashScreen.h
       application/native_gui/ComponentDialog.cpp application/native_gui/ComponentDialog.h
       application/native_gui/FluxDialog.cpp application/native_gui/FluxDialog.h
+      application/native_gui/PowerDialog.cpp application/native_gui/PowerDialog.h
+      application/native_gui/CurvePlot.cpp application/native_gui/CurvePlot.h
+      application/native_gui/WorldDialogs.cpp application/native_gui/WorldDialogs.h
+      application/calculator/WorldMap.cpp application/calculator/WorldMap.h
+      application/native_gui/SurfaceSelector.cpp application/native_gui/SurfaceSelector.h
+      application/native_gui/NativeRayTracingDialog.cpp application/native_gui/NativeRayTracingDialog.h
+      application/run/RayTracingDialog.ui
       application/native_gui/ScriptEditorDialog.cpp application/native_gui/ScriptEditorDialog.h
       application/script/CodeEditor.cpp application/script/CodeEditor.h
       application/script/LineNumbers.cpp application/script/LineNumbers.h
@@ -217,6 +225,7 @@ if(NOT TONATIUHPP_NUMERICAL_ONLY)
       application/updater/UpdateDialog.cpp application/updater/UpdateDialog.h application/updater/UpdateDialog.ui)
     target_link_libraries(tonatiuhpp-gui PRIVATE TonatiuhNativePresentation Qt6::Widgets)
     set_target_properties(tonatiuhpp-gui PROPERTIES
+      AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/application/run"
       MACOSX_BUNDLE_GUI_IDENTIFIER "org.cst-modelling-tools.tonatiuhpp"
       MACOSX_BUNDLE_BUNDLE_NAME "TonatiuhPP"
       MACOSX_BUNDLE_SHORT_VERSION_STRING "${CMAKE_PROJECT_VERSION}"

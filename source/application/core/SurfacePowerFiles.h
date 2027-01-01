@@ -36,7 +36,7 @@ bool writeNewJson(const QString& path, const QJsonObject& document, QString* err
 bool validateNewResultDirectory(const QString& directory, QString* error);
 QJsonObject integratedSurfacePowerJson(const RayTraceExecutorResult& result);
 bool saveSurfacePowerResults(const QString& directory, const QString& scenePath,
-                             ulong seed, bool updateTrackers, bool photonExport,
+                             std::uint64_t seed, bool updateTrackers, bool photonExport,
                              const RayTraceExecutorResult& result, QString* error,
                              bool liveScene = false, bool inMemoryScene = false,
                              const QString& sourceSceneFile = QString());

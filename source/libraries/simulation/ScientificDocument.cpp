@@ -58,6 +58,7 @@ void ScientificDocument::replaceLayout(std::vector<ScientificLayout::Node> nodes
     ScientificLayout replacement(ownAuthoredNodes(std::move(nodes)));
     m_layout = std::move(replacement);
     m_trackers = std::vector<ScientificTrackerInput>{};
+    m_trackerAngles.clear();
 }
 
 void ScientificDocument::setWorld(ScientificWorld world)
@@ -67,6 +68,7 @@ void ScientificDocument::setWorld(ScientificWorld world)
         throw std::invalid_argument("Scientific document requires a solar distribution and frame.");
     world.worldToSun = world.worldToSun.detached();
     m_world = std::move(world);
+    m_trackerAngles.clear();
 }
 
 namespace
@@ -107,7 +109,8 @@ Transform jointPlacement(const ArmatureJoint& joint, double solution, const vec3
 
 void applyTracking(ScientificLayout& layout, std::size_t group,
                    const Transform& parent, const vec3d& sun,
-                   const std::vector<const ScientificTrackerInput*>& inputs)
+                   const std::vector<const ScientificTrackerInput*>& inputs,
+                   std::map<std::size_t,Angles>* solved)
 {
     const auto& node=layout.node(group);
     const Transform global=parent*node.localTransform.value();
@@ -116,7 +119,7 @@ void applyTracking(ScientificLayout& layout, std::size_t group,
     bool applied=false;
     for (auto child : node.children) {
         if (layout.node(child).kind == ScientificLayout::Kind::Group) {
-            applyTracking(layout, child, global, sun, inputs);
+            applyTracking(layout, child, global, sun, inputs, solved);
         } else if (const auto* tracker=inputs[child]) {
             if (!tracker->enabled) continue;
             if (applied)
@@ -132,11 +135,13 @@ void applyTracking(ScientificLayout& layout, std::size_t group,
                 const TrackerSolver2A solver(tracker->primary,tracker->secondary,
                     tracker->facet,tracker->defaults);
                 const Angles angles=solver.solve(global,sun,tracker->aimingPoint,tracker->aim);
+                if (solved) solved->emplace(child,Angles{float(angles.x/gcf::degree),float(angles.y/gcf::degree)});
                 layout.setPlacement(primary,jointPlacement(tracker->primary,angles.x,tracker->primaryScale));
                 layout.setPlacement(secondary,jointPlacement(tracker->secondary,angles.y,tracker->secondaryScale));
             } else {
                 const TrackerSolver1A solver(tracker->primary,tracker->facet,tracker->defaults.x);
                 const double angle=solver.solve(global,sun,tracker->aimingPoint,tracker->aim);
+                if (solved) solved->emplace(child,Angles{float(angle/gcf::degree),0.});
                 layout.setPlacement(primary,jointPlacement(tracker->primary,angle,tracker->primaryScale));
             }
         }
@@ -147,13 +152,14 @@ void applyTracking(ScientificLayout& layout, std::size_t group,
 void ScientificDocument::setTrackerInputs(std::optional<std::vector<ScientificTrackerInput>> inputs)
 {
     m_trackers=std::move(inputs);
+    m_trackerAngles.clear();
 }
 
-void ScientificDocument::updateTrackers(const Transform& parent)
+void ScientificDocument::updateTrackers(const Transform& parent,bool recordAngles)
 {
     if (!m_trackers)
         throw std::logic_error("Stored tracker placements were loaded without tracker interpretation.");
-    if (!m_world.trackable || m_trackers->empty()) return;
+    if (!m_world.trackable || m_trackers->empty()) { m_trackerAngles.clear(); return; }
     if (m_layout.node(0).kind != ScientificLayout::Kind::Group)
         throw std::invalid_argument("Tracker update requires a group layout root.");
     std::vector<const ScientificTrackerInput*> inputs(m_layout.size(),nullptr);
@@ -167,9 +173,17 @@ void ScientificDocument::updateTrackers(const Transform& parent)
     if (!std::isfinite(sun.norm2()) || !(sun.norm2()>0.))
         throw std::domain_error("Invalid solar direction for tracking.");
     ScientificLayout replacement=m_layout;
-    applyTracking(replacement,0,parent,sun,inputs);
+    std::map<std::size_t,Angles> solved;
+    applyTracking(replacement,0,parent,sun,inputs,recordAngles?&solved:nullptr);
     replacement.resolvePlacements(parent);
     m_layout=std::move(replacement);
+    m_trackerAngles=std::move(solved);
+}
+std::optional<Angles> ScientificDocument::trackerAngles(std::size_t occurrence) const
+{
+    const auto it=m_trackerAngles.find(occurrence);
+    if (it==m_trackerAngles.end()) return {};
+    return it->second;
 }
 
 void ScientificDocument::setPlacement(std::size_t occurrence,

@@ -1,28 +1,54 @@
 #pragma once
-#include "core/FluxGridAccumulator.h"
-#include "libraries/simulation/ScientificRayTracer.h"
-#include <mutex>
-#include <memory>
+#include <QDialog>
+#include <QStringList>
+#include "core/NativeFluxCapture.h"
+#include "core/SimulationConfig.h"
 
-class QWidget;
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QSpinBox;
+class QGraphicsView;
+class QGraphicsScene;
+class QGraphicsLineItem;
+class NativeCurvePlot;
 
-// One selected oriented scientific surface; the callback records only real
-// optical hits. The shape lifetime is held independently of the GUI revision.
-struct NativeFluxCapture {
-    OccurrenceId id=NoOccurrence;
-    bool front=true;
-    QString path,error;
-    std::shared_ptr<const SurfaceGeometry> shape;
-    FluxGridComputation::Accumulator grid;
-    std::mutex mutex;
-    void add(const ScientificRayHit& hit) {
-        if (hit.surface!=id || hit.isFront!=front) return;
-        const std::lock_guard lock(mutex);
-        if (error.isEmpty()) grid.add(hit.position,&error);
-    }
+// The selection, run and results stay in the same window, allowing the
+// user to adjust analysis parameters without reopening a series of prompts.
+class NativeFluxDialog final : public QDialog {
+    Q_OBJECT
+public:
+    explicit NativeFluxDialog(QWidget* parent);
+    void setContext(const QStringList& paths,const QString& selected,bool reset);
+    void setBusy(bool busy);
+    void invalidateAppend();
+    void completed(FluxGridComputationResult grid,const QString& path,bool front,qulonglong rays,qulonglong usedSeed,const QString& uUnit,const QString& vUnit);
+    void failed(const QString& error);
+signals:
+    void runRequested(const SimulationConfig& configuration,const QString& path,bool front,int nu,int nv,bool append);
+private:
+    void selectSurface();
+    void updateAppendAvailability();
+    void run();
+    void exportGrid();
+    void updateSlices();
+    void fitMap();
+    QStringList paths_;
+    QString path_,resultPath_;
+    bool busy_=false,resultFront_=true,hasResult_=false,appendValid_=false;
+    FluxGridComputationResult result_;
+    QWidget* controls_=nullptr;
+    QLineEdit *target_=nullptr,*rays_=nullptr,*seed_=nullptr;
+    QComboBox* side_=nullptr;
+    QSpinBox *nu_=nullptr,*nv_=nullptr,*sliceU_=nullptr,*sliceV_=nullptr;
+    QLabel *summary_=nullptr,*status_=nullptr;
+    QPushButton* export_=nullptr;
+    QCheckBox *coordinates_=nullptr,*append_=nullptr;
+    QString uUnit_="m",vUnit_="m";
+    QGraphicsView* map_=nullptr;
+    QGraphicsScene* scene_=nullptr;
+    QGraphicsLineItem *uLine_=nullptr,*vLine_=nullptr;
+    NativeCurvePlot *uPlot_=nullptr,*vPlot_=nullptr;
 };
-struct CaptureFluxHit {
-    std::shared_ptr<NativeFluxCapture> capture;
-    void operator()(const ScientificRayHit& hit) const { capture->add(hit); }
-};
-void showNativeFlux(QWidget* parent,const FluxGridComputationResult& result,const QString& path,bool front);

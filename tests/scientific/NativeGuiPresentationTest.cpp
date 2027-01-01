@@ -1,11 +1,14 @@
 #include "NativePresentation.h"
 #include "SceneSelection.h"
-#include "FluxDialog.h"
+#include "core/NativeFluxCapture.h"
 #include "core/NativeScientificSession.h"
+#include "run/GuiTraceSeed.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <QCoreApplication>
+#include <QTemporaryDir>
+#include <QDir>
 
 namespace {
 void require(bool condition,const char* message) {
@@ -43,6 +46,179 @@ TSceneKit {
 }
 )";
         require(editor.loadBytes(fixture,&error),qPrintable(error));
+        require(uniqueSceneChildName(editor.scientific()->layout(),0,"Mirror")=="Mirror_1" &&
+            uniqueSceneChildName(editor.scientific()->layout(),0,"Node")=="Node" &&
+            uniqueSceneChildName(editor.scientific()->layout(),1,"Shape")=="Shape_1",
+            "Automatic names must be unique among siblings");
+        auto linked=editor.clone();
+        require(linked->appendChild("//Node","Destination","TSeparatorKit",
+            "{ transform TTransform { translation 10 0 0 } group Group {} }",&error),qPrintable(error));
+        require(linked->linkSurface("//Node/Mirror/Shape","//Node/Destination",&error),qPrintable(error));
+        const auto& sharedLayout=linked->scientific()->layout();
+        const auto& leaves=sharedLayout.traceLeaves();
+        require(leaves.size()==2 && sharedLayout.node(leaves[0]).shape==sharedLayout.node(leaves[1]).shape &&
+            sharedLayout.node(leaves[0]).path!=sharedLayout.node(leaves[1]).path,"Linked surfaces must share geometry but not occurrence identity");
+        require(!linked->unlinkSurface("//Node/Mirror/Shape","Independent",&error),"Original definition must not be unlinked");
+        require(linked->unlinkSurface("//Node/Destination/Shape","Independent",&error),qPrintable(error));
+        require(!linked->project().bytes().contains("USE Shape") && linked->project().bytes().contains("DEF Independent TShapeKit"),
+            "Independent surface must replace only the chosen USE reference");
+        require(linked->scientific()->layout().traceLeaves().size()==2,"Unlink must preserve both scientific surfaces");
+        auto generatedField=editor.clone();
+        require(generatedField->appendPlanarHeliostatField("//Node","Field",{{12,20,0},{22,20,0}},
+            6.,4.,3.,.95,.002,{0,0,100},&error),qPrintable(error));
+        auto trackedField=generatedField->snapshot(true,&error);
+        require(bool(trackedField),qPrintable(error));
+        require(trackedField->layout().traceLeaves().size()==3,"Generated field must add two actual optical surfaces");
+        // A freshly opened field uses the same solution as the scientific
+        // tracker policy, without an operator having to enable a GUI switch.
+        NativeProjectEditor reopenedField;
+        require(reopenedField.loadBytes(generatedField->project().bytes(),&error),qPrintable(error));
+        const auto automatic=makeNativePresentation(reopenedField);
+        require(automatic.snapshot.authoredCount==3,"Automatic field presentation lost surfaces");
+        const auto mirrorIndex=trackedField->layout().traceLeaves().at(1);
+        const auto normal=trackedField->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1});
+        const auto autoNormal=automatic.document->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1});
+        auto storedField=reopenedField.snapshot(false,&error);
+        require(bool(storedField),qPrintable(error));
+        storedField->layout().resolvePlacements(Transform::Identity);
+        const auto storedNormal=storedField->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1});
+        require((normal-autoNormal).norm()<1e-10 && (autoNormal-storedNormal).norm()>1e-4,
+            "GUI did not resolve the loaded tracker placements");
+        const auto& displayedNormal=automatic.snapshot.scene.instances().at(1).transform.z;
+        require((autoNormal-vec3d(displayedNormal.x,displayedNormal.y,displayedNormal.z)).norm()<1e-6,
+            "Displayed and scientific tracker placements differ");
+        const auto originalBytes=reopenedField.project().bytes();
+        require(reopenedField.replaceComponent({},"sun",
+            "SunKit { position SunPosition { azimuth 95 elevation 30 } }",&error),qPrintable(error));
+        const auto changedSun=makeNativePresentation(reopenedField);
+        const auto changedNormal=changedSun.document->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1});
+        require((changedNormal-autoNormal).norm()>1e-4,"Changed sun did not update tracker");
+        require(reopenedField.restoreRevision(originalBytes,&error),qPrintable(error));
+        const auto restored=makeNativePresentation(reopenedField);
+        require((restored.document->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1})-autoNormal).norm()<1e-10,
+            "Undo did not restore tracker placement");
+        require(reopenedField.replaceComponent("//Node/Field/H_1/Tracker","target",
+            "TrackerTarget { aimingType global aimingPoint 45 30 80 }",&error),qPrintable(error));
+        const auto changedAim=makeNativePresentation(reopenedField);
+        require((changedAim.document->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1})-autoNormal).norm()>1e-4,
+            "Changed aiming point did not update tracker");
+        require(reopenedField.restoreRevision(originalBytes,&error),qPrintable(error));
+        require(reopenedField.replaceComponent({},"sun",
+            "SunKit { position SunPosition { azimuth 95 elevation 30 trackable FALSE } }",&error),qPrintable(error));
+        const auto nonTrackable=makeNativePresentation(reopenedField);
+        require((nonTrackable.document->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1})-storedNormal).norm()<1e-10,
+            "Non-trackable sun changed authored placement");
+        require(reopenedField.restoreRevision(originalBytes,&error),qPrintable(error));
+        // Disable one real tracker: its saved joint orientations must be
+        // retained, while the other mirror remains automatically tracked.
+        QByteArray disabledTracker="TrackerKit";
+        const QString trackerPath="//Node/Field/H_1/Tracker";
+        QByteArray trackerType,trackerBody;
+        require(reopenedField.copyNode(trackerPath,trackerType,trackerBody,&error),qPrintable(error));
+        disabledTracker+=" "+trackerBody;
+        require(ScientificProjectReader::changeComponentFields(disabledTracker,
+            {{"armature",-1},{"target",-1},{"enabled",1},{"shape",1}},{{"enabled","FALSE"}},&error),qPrintable(error));
+        require(reopenedField.replaceNodeBody(trackerPath,disabledTracker.mid(disabledTracker.indexOf('{')),&error),qPrintable(error));
+        const auto disabledField=makeNativePresentation(reopenedField);
+        require((disabledField.document->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1})-storedNormal).norm()<1e-10,
+            "Disabled tracker did not retain authored placement");
+        const auto secondMirror=trackedField->layout().traceLeaves().at(2);
+        require((disabledField.document->layout().node(secondMirror).worldTransform.transformVector({0,0,1})-
+            trackedField->layout().node(secondMirror).worldTransform.transformVector({0,0,1})).norm()<1e-10,
+            "Disabling one tracker changed another");
+        auto unattached=editor.clone();
+        require(unattached->appendChild("//Node/Mirror","Tracker","TrackerKit",
+            "{ enabled FALSE armature TrackerArmature2A {} target TrackerTarget {} }",&error),qPrintable(error));
+        require(makeNativePresentation(*unattached).snapshot.authoredCount==1,
+            "Cannot insert a disabled tracker before creating its joints");
+        auto beforeInvalidField=generatedField->project().bytes();
+        require(!generatedField->appendPlanarHeliostatField("//Node","Invalid",{{12,20,0},{12,20,0}},
+            6.,4.,3.,.95,.002,{0,0,100},&error) && generatedField->project().bytes()==beforeInvalidField,
+            "Duplicate heliostat locations must not change the document");
+        // Verify a legacy angular profile can be installed together with
+        // its new geometry while retaining all unrelated authored fields.
+        auto sphereEditor=editor.clone();
+        const auto spherePath=editor.scientific()->layout().node(2).path;
+        QByteArray sphereKit,sphereBody;
+        require(sphereEditor->copyNode(spherePath,sphereKit,sphereBody,&error),qPrintable(error));
+        QByteArray sphereComponent=sphereKit+" "+sphereBody;
+        require(ScientificProjectReader::changeComponentFields(sphereComponent,{{"shapeRT",-1},{"profileRT",-1},{"materialRT",-1},{"material",-1}},
+            {{"shapeRT","ShapeSphere {}"},{"profileRT",defaultSceneProfile("ShapeSphere")}},&error),qPrintable(error));
+        require(sphereEditor->replaceNodeBody(spherePath,sphereComponent.mid(sphereComponent.indexOf('{')),&error),qPrintable(error));
+        require(makeNativePresentation(*sphereEditor).snapshot.authoredCount==1 &&
+            sphereEditor->project().bytes().contains("MaterialSpecular { reflectivity 1 }") &&
+            sphereEditor->project().bytes().contains("uSize 360d vSize 180d"),
+            "Geometry type change must retain optics and use the original angular domain");
+
+        // Effective values are returned separately from stored source.
+        // Querying an omitted default must not materialize it in the document.
+        QMap<QByteArray,QByteArray> storedDefaults,resolvedDefaults;
+        const QMap<QByteArray,int> transformFields{{"translation",3},{"rotation",4},{"scale",3}};
+        require(ScientificProjectReader::componentFields("TTransform { translation 3 4 5 }",
+            transformFields,storedDefaults,&error,&resolvedDefaults),qPrintable(error));
+        require(storedDefaults.size()==1 && resolvedDefaults.value("translation")=="3 4 5" &&
+            resolvedDefaults.value("rotation")=="0 0 1 0" && resolvedDefaults.value("scale")=="1 1 1",
+            "Incorrect effective transform values");
+        const QMap<QByteArray,int> opticalFields{{"reflectivity",1},{"slope",1},{"distribution",1}};
+        require(ScientificProjectReader::componentFields("MaterialSpecular {}",opticalFields,
+            storedDefaults,&error,&resolvedDefaults),qPrintable(error));
+        require(storedDefaults.isEmpty() && resolvedDefaults.value("reflectivity")=="0.95" &&
+            resolvedDefaults.value("slope")=="0.002" && resolvedDefaults.value("distribution")=="Gaussian",
+            "Incorrect effective optical defaults");
+        QByteArray oneFieldEdit="MaterialSpecular {}";
+        require(ScientificProjectReader::changeComponentFields(oneFieldEdit,opticalFields,{{"reflectivity","0.9"}},&error),qPrintable(error));
+        require(ScientificProjectReader::componentFields(oneFieldEdit,opticalFields,storedDefaults,&error,&resolvedDefaults),qPrintable(error));
+        require(storedDefaults.size()==1 && resolvedDefaults.value("reflectivity")=="0.9" &&
+            resolvedDefaults.value("slope")=="0.002","Editing one value authored unrelated defaults");
+        require(ScientificProjectReader::componentFields("SunKit {}",{{"position",-1},{"shape",-1},{"aperture",-1}},
+            storedDefaults,&error,&resolvedDefaults),qPrintable(error));
+        require(storedDefaults.isEmpty() && resolvedDefaults.value("position")=="SunPosition {}" &&
+            resolvedDefaults.value("shape")=="SunShapePillbox {}","Incorrect implicit sun components");
+        require(ScientificProjectReader::componentFields("TrackerArmature1A {}",{{"primaryAxis",3}},
+            storedDefaults,&error,&resolvedDefaults) && resolvedDefaults.value("primaryAxis")=="0 1 0",
+            "Incorrect one-axis tracker default");
+        require(ScientificProjectReader::componentFields("TrackerArmature2A {}",{{"primaryAxis",3}},
+            storedDefaults,&error,&resolvedDefaults) && resolvedDefaults.value("primaryAxis")=="0 0 -1",
+            "Incorrect two-axis tracker default");
+        require(editor.project().bytes()==fixture,"Inspector read changed authored project");
+        // A structural edit changes the authoritative paths, not just GUI labels.
+        NativeProjectEditor authoring;
+        auto exclusions=fixture;
+        exclusions.replace("elevation 45 } }","elevation 45 } aperture SunAperture { disabledNodes \"//Node/Mirror/Shape;//Node/MirrorOther\" } }");
+        require(authoring.loadBytes(exclusions,&error),qPrintable(error));
+        require(authoring.appendChild("//Node","Destination","TSeparatorKit",
+            "{ transform TTransform { translation 10 0 0 } group Group {} }",&error),qPrintable(error));
+        require(authoring.renameNode("//Node/Mirror","Reflector",&error),qPrintable(error));
+        require(authoring.scientific()->world().disabledPaths==QStringList{"//Node/Reflector/Shape","//Node/MirrorOther"},
+            "Rename changed or lost an unrelated aperture exclusion");
+        const auto renamed=authoring.project().bytes();
+        require(!authoring.renameNode("//Node/Reflector","Destination",&error) && authoring.project().bytes()==renamed,
+            "Duplicate name was accepted or candidate was changed");
+        require(!authoring.moveNode("//Node/Reflector","//Node/Reflector",{},&error) && authoring.project().bytes()==renamed,
+            "Cyclic move was accepted or candidate was changed");
+        require(authoring.moveNode("//Node/Destination","//Node","//Node/Reflector",&error),qPrintable(error));
+        require(authoring.scientific()->layout().node(1).path=="//Node/Destination","Sibling order not retained");
+        require(authoring.moveNode("//Node/Reflector","//Node/Destination",{},&error),qPrintable(error));
+        require(authoring.scientific()->world().disabledPaths==QStringList{"//Node/Destination/Reflector/Shape","//Node/MirrorOther"},
+            "Move did not remap disabled subtree paths");
+        const auto moved=makeNativePresentation(authoring);
+        require(moved.snapshot.scene.instances().front().transform.origin.x==13,
+            "Move did not retain local placement and compose the new parent");
+        QTemporaryDir components;
+        require(components.isValid(),"Cannot create temporary component directory");
+        const auto componentPath=QDir(components.path()).filePath("reflector.tcmp");
+        require(authoring.exportComponent("//Node/Destination/Reflector",componentPath,&error),qPrintable(error));
+        require(authoring.importComponent("//Node","Imported",componentPath,&error),qPrintable(error));
+        const auto imported=makeNativePresentation(authoring);
+        require(imported.snapshot.authoredCount==2 &&
+                imported.snapshot.scene.instances().at(1).transform.origin.x==3,
+            "Component import did not preserve independent geometry and local placement");
+        require(authoring.removeNode("//Node/Destination/Reflector",&error),qPrintable(error));
+        require(authoring.scientific()->world().disabledPaths==QStringList{"//Node/MirrorOther"},
+            "Deletion retained an exclusion for a removed occurrence");
+        require(authoring.restoreRevision(renamed,&error),qPrintable(error));
+        require(authoring.scientific()->world().disabledPaths==QStringList{"//Node/Reflector/Shape","//Node/MirrorOther"},
+            "Undo revision did not restore scientific exclusions");
         const auto initial=makeNativePresentation(editor);
         require(initial.snapshot.authoredCount==1,"Incorrect authored count");
         const auto& instance=initial.snapshot.scene.instances().front();
@@ -146,10 +322,60 @@ TSceneKit {
         const auto& traced=session.result();
         require(traced.surfacePower.size()==1 && traced.surfacePower.front().counts.incident()>0 &&
             traced.surfacePower.front().counts.incident()==std::uint64_t(flux->grid.hits()),"Flux hit count differs from incident interactions");
+        // A repeated Run starts an independent stream, even if the user
+        // leaves the initial seed unchanged. The 32-bit sequence wraps.
+        const QSet<qulonglong> usedSeeds{config.masterSeed,config.masterSeed+1};
+        const auto appendSeed=GuiTraceSeed::nextUnused(config.masterSeed,usedSeeds);
+        require(appendSeed && *appendSeed==config.masterSeed+2,"Append must skip used seeds");
+        const auto wrapped=GuiTraceSeed::nextUnused(4294967295ULL,QSet<qulonglong>{4294967295ULL,0ULL});
+        require(wrapped && *wrapped==1,"Append seed must wrap without repeating a stream");
+        auto nextFlux=std::make_shared<NativeFluxCapture>();
+        nextFlux->id=flux->id; nextFlux->front=flux->front; nextFlux->path=flux->path; nextFlux->shape=flux->shape;
+        require(nextFlux->grid.initialize(*node.shape,node.profile->getBox(),node.worldTransform,2,4,&error),qPrintable(error));
+        auto nextConfig=config; nextConfig.rays=8000; nextConfig.masterSeed=*appendSeed;
+        NativeScientificSession nextSession;
+        require(nextSession.prepare(std::make_unique<ScientificDocument>(*initial.document),nextConfig,&error,CaptureFluxHit{nextFlux}),qPrintable(error));
+        require(nextSession.start(&error) && nextSession.waitForFinished(&error),qPrintable(error));
+        const auto& nextTrace=nextSession.result();
+        require(nextFlux->error.isEmpty() && nextTrace.surfacePower.size()==1 &&
+            nextTrace.surfacePower.front().counts.incident()==std::uint64_t(nextFlux->grid.hits()) &&
+            nextTrace.inputPowerWatts()==traced.inputPowerWatts(),"Independent run tally or illumination mismatch");
+        auto accumulated=flux->grid;
+        require(accumulated.merge(nextFlux->grid,&error),qPrintable(error));
+        require(accumulated.hits()==flux->grid.hits()+nextFlux->grid.hits(),"Independent run hits were not appended");
+        const auto totalRays=traced.raysTraced+nextTrace.raysTraced;
+        require(totalRays==20000,"Expected 20,000 cumulative primary rays");
+        FluxGridComputationResult accumulatedGrid;
+        const double cumulativePower=traced.inputPowerWatts()/double(totalRays);
+        require(accumulated.finish(cumulativePower,&accumulatedGrid,&error),qPrintable(error));
+        require(std::abs(accumulatedGrid.powerTotal-(flux->grid.hits()+nextFlux->grid.hits())*cumulativePower)<1e-9,
+            "Independent run normalization must use total primary rays");
+        // A combined run must normalize summed raw counts using the sum
+        // of primary rays, instead of adding already normalized heatmaps.
+        auto first=flux->grid;
+        auto second=flux->grid;
+        require(first.merge(second,&error),qPrintable(error));
+        FluxGridComputationResult combined;
+        require(first.finish(traced.powerPerRay/2.,&combined,&error),qPrintable(error));
+        require(combined.binsPhotons.rows()==2 && combined.binsPhotons.cols()==4,
+            "Cumulative grid dimensions changed");
+        FluxGridComputation::Accumulator angular;
+        SphereSurfaceGeometry sphere;
+        const Box2D region({-.5,-.5},{.5,.5});
+        require(angular.initialize(sphere,region,Transform::Identity,4,4,&error),qPrintable(error));
+        require(angular.add(sphere.getPoint(.1,.2),&error),qPrintable(error));
+        require(!angular.merge(second,&error),"Different geometries must not be merged");
+        FluxGridComputationResult sphereGrid;
+        require(angular.finish(2.,&sphereGrid,&error) && sphereGrid.gridArea>0. && sphereGrid.powerTotal==2.,
+            "Angular grid failed to preserve incident power");
         FluxGridComputationResult grid;
         require(flux->grid.finish(traced.powerPerRay,&grid,&error),qPrintable(error));
         require(std::abs(grid.gridArea-8.)<1e-10 && std::abs(grid.powerTotal-traced.powerWatts(traced.surfacePower.front().counts).incident)<1e-9,
             "Flux area or incident power differs from authoritative trace");
+        require(combined.binsFlux==grid.binsFlux && combined.powerTotal==grid.powerTotal,
+            "Cumulative normalization changed flux for identical scaled counts");
+        for (int k=0;k<grid.binsPhotons.data().size();++k)
+            require(combined.binsPhotons.data()[k]==2*grid.binsPhotons.data()[k],"Cumulative counts were not added");
         double integral=0.;
         for (auto v:grid.binsFlux.data()) integral+=v;
         require(std::abs(integral-grid.powerTotal)<1e-9,"Flux integration differs from incident power");

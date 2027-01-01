@@ -179,13 +179,17 @@ struct Builder {
     }
 };
 }
-NativePresentation makeNativePresentation(const NativeProjectEditor& editor,bool updateTrackers)
+NativePresentation makeNativePresentation(const NativeProjectEditor& editor)
 {
     using namespace visualization;
     QString error;
     NativePresentationInfo metadata;
     if (!ScientificProjectReader::presentation(editor.project(),metadata,&error)) throw std::runtime_error(error.toStdString());
-    auto document=editor.snapshot(updateTrackers,&error);
+    // Resolve enabled trackers once for this authored scene revision. Both
+    // Filament and GUI scientific runs consume this same document.
+    const auto* authored=editor.scientific();
+    const bool resolveTrackers=authored && !authored->trackerInputs().has_value();
+    auto document=editor.snapshot(resolveTrackers,&error);
     if (!document) throw std::runtime_error(error.toStdString());
     document->layout().resolvePlacements(Transform::Identity);
     if (metadata.occurrences.size()!=document->layout().size()) throw std::runtime_error("Native presentation occurrence mismatch.");
@@ -200,7 +204,7 @@ NativePresentation makeNativePresentation(const NativeProjectEditor& editor,bool
         metadata.perspective,metadata.angle,metadata.orthographicHeight};
     native_extraction::Extraction extraction{SceneSnapshot(std::move(b.meshes),std::move(b.appearances),std::move(b.instances)),std::move(b.occurrences),std::move(b.trackers)};
     auto bytes=native_extraction::serialization::report(extraction,world,"Native scientific surface tessellation, not optical intersections",
-        updateTrackers?"native_updated_transforms":"saved_transforms_no_solve").toJson(QJsonDocument::Compact);
+        "native_updated_transforms").toJson(QJsonDocument::Compact);
     auto snapshot=parseSnapshot(bytes,true);
     return {std::move(bytes),std::move(metadata),std::move(snapshot),std::move(document)};
 }

@@ -126,6 +126,7 @@ bool NativeScientificSession::prepare(std::unique_ptr<ScientificDocument> docume
                     const auto& node = document->layout().node(index);
                     m_photons->surfaces.insert(photonId++, {node.path, node.worldTransform.inversed()});
                 }
+                m_photons->writer.setFields(photons.fields);
                 m_photons->writer.setParameter("ExportDirectory", photons.directory);
                 m_photons->writer.setParameter("ExportFile", photons.basename);
                 m_photons->writer.setParameter("FileSize", photons.fileSize);

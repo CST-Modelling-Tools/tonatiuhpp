@@ -9,4 +9,4 @@ struct NativePresentation
     SnapshotFile snapshot;
     std::unique_ptr<ScientificDocument> document;
 };
-NativePresentation makeNativePresentation(const NativeProjectEditor& editor,bool updateTrackers=false);
+NativePresentation makeNativePresentation(const NativeProjectEditor& editor);

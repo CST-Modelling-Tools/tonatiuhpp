@@ -56,18 +56,26 @@ public:
     enum class TrackerPolicy { Reject, UseStoredPlacements, UpdateTrackers };
 
     static bool usesRelativeAssets(const ProjectDocument&);
+    // Canonical native component metadata used by script authoring. Values
+    // are in authored ASCII syntax, including implicit scientific defaults.
+    static QMap<QByteArray,QByteArray> authoredDefaults(const QByteArray& type);
+    static QMap<QByteArray,int> authoredSchema(const QByteArray& type);
+    static QByteArray defaultProfile(const QByteArray& geometry);
     // Inspect and edit a detached component using the existing project parser.
     // Field arities: positive scalar count, -1 nested component, -2 list.
     // A changed field is replaced in place; untouched authored text survives.
+    // Optional effective output includes implicit model defaults without
+    // materializing them in the stored/authored values map.
     static bool componentFields(const QByteArray& text,const QMap<QByteArray,int>& schema,
-                                QMap<QByteArray,QByteArray>& values,QString* error);
+                                QMap<QByteArray,QByteArray>& values,QString* error,
+                                QMap<QByteArray,QByteArray>* effective=nullptr);
     static bool changeComponentFields(QByteArray& text,const QMap<QByteArray,int>& schema,
                                       const QMap<QByteArray,QByteArray>& changes,QString* error);
 
     static bool presentation(const ProjectDocument& project, NativePresentationInfo& result, QString* error);
     static std::unique_ptr<ScientificDocument> interpret(
         const ProjectDocument& project, QString* error = nullptr,
-        TrackerPolicy trackers = TrackerPolicy::Reject);
+        TrackerPolicy trackers = TrackerPolicy::Reject, bool recordTrackerAngles = false);
     // Transactional authored editing: reject ambiguous/shared occurrences,
     // revalidate with the same interpreter, and preserve unrelated bytes.
     static std::unique_ptr<ScientificDocument> replaceNodeBody(
@@ -77,8 +85,13 @@ public:
         const QString& value, QString* error = nullptr);
     static std::unique_ptr<ScientificDocument> appendChild(ProjectDocument&,const QString& parent,
         const QString& name,const QByteArray& type,const QByteArray& body,QString* error);
+    static std::unique_ptr<ScientificDocument> linkSurface(ProjectDocument&,const QString& source,const QString& parent,QString* error);
+    static std::unique_ptr<ScientificDocument> unlinkSurface(ProjectDocument& project,const QString& path,const QString& name,QString* error=nullptr);
     static std::unique_ptr<ScientificDocument> removeNode(ProjectDocument&,const QString& path,QString* error);
-    static bool copyNode(const ProjectDocument&,const QString& path,QByteArray& type,QByteArray& body,QString* error);
+    static bool copyNode(const ProjectDocument&,const QString& path,QByteArray& type,QByteArray& body,QString* error,bool* hasRelativeAssets=nullptr);
+    static std::unique_ptr<ScientificDocument> renameNode(ProjectDocument&,const QString& path,const QString& name,QString* error);
+    static std::unique_ptr<ScientificDocument> moveNode(ProjectDocument&,const QString& path,const QString& parent,const QString& before,QString* error);
+    static bool readComponent(const ProjectDocument&,QByteArray& type,QByteArray& body,bool& relative,QString* error);
     // A component is a complete named node part; empty occurrence means the world.
     static bool componentText(const ProjectDocument&,const QString& occurrence,const QByteArray& part,
                               QByteArray& text,QString* error);

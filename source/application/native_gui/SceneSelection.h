@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <vector>
+#include <QSet>
+#include <QByteArray>
 #include "libraries/simulation/ScientificLayout.h"
+#include "libraries/project/ScientificProjectReader.h"
 
 // Occurrence identity is distinct from a possibly shared geometry resource.
 // Visit each selected subtree once, even when both parent and child are
@@ -23,4 +26,21 @@ inline std::vector<std::size_t> selectedSurfaceOccurrences(
     }
     std::sort(surfaces.begin(),surfaces.end());
     return surfaces;
+}
+
+// The original scene tree names new siblings Node, Node_1, etc.
+inline QString uniqueSceneChildName(const ScientificLayout& layout,std::size_t parent,const QString& base)
+{
+    QSet<QString> names;
+    for (const auto child:layout.node(parent).children) names.insert(layout.node(child).path.section('/',-1));
+    QString name=base;
+    for (int n=1;names.contains(name);++n) name=base+"_"+QString::number(n);
+    return name;
+}
+
+// Original ShapeRT::getDefaultProfile overrides. A geometry change resets
+// the parameter domain, not the optical material or the node placement.
+inline QByteArray defaultSceneProfile(const QByteArray& geometry)
+{
+    return ScientificProjectReader::defaultProfile(geometry);
 }

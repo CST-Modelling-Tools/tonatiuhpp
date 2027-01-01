@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <map>
 #include "libraries/simulation/ScientificLayout.h"
 #include "libraries/simulation/ScientificWorld.h"
 #include "libraries/tracking/TrackerSolvers.h"
@@ -52,7 +53,10 @@ public:
     const std::optional<std::vector<ScientificTrackerInput>>& trackerInputs() const { return m_trackers; }
     // Apply the shared solvers in authored traversal order. Transactional:
     // a failed update leaves all original placements intact.
-    void updateTrackers(const Transform& parent = Transform::Identity);
+    void updateTrackers(const Transform& parent = Transform::Identity, bool recordAngles = false);
+    // Computed target angles in degrees, from the same authoritative solve
+    // that set the resolved joint transforms. Absent for disabled trackers.
+    std::optional<Angles> trackerAngles(std::size_t occurrence) const;
     void setPlacement(std::size_t occurrence, std::optional<Transform> placement);
     void setSurface(std::size_t occurrence, std::shared_ptr<const OpticalMaterial> material,
                     std::shared_ptr<const SurfaceGeometry> geometry,
@@ -67,6 +71,7 @@ public:
         int width, int height,
         const std::optional<Transform>& legacyLaunch = std::nullopt) const;
 private:
+    std::map<std::size_t,Angles> m_trackerAngles;
     ScientificLayout m_layout;
     ScientificWorld m_world;
     std::optional<std::vector<ScientificTrackerInput>> m_trackers = std::vector<ScientificTrackerInput>{};

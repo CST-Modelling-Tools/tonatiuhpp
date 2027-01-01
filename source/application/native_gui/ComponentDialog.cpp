@@ -14,6 +14,14 @@
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QInputDialog>
+#include <QAbstractItemModel>
+#include <QAbstractItemView>
+#include <QFont>
+#include <QIcon>
+#include <QApplication>
+#include <QStyle>
+#include <QPainter>
+#include <QTimer>
 #include <algorithm>
 #include <vector>
 
@@ -32,6 +40,70 @@ QStringList armatureTypes() { return {"TrackerArmature1A","TrackerArmature2A","T
 QStringList sunTypes() { return {"SunShapePillbox","SunGaussian","SunBuie"}; }
 QStringList airTypes() { return {"AirVacuum","AirExponential","AirMirval","AirPolynomial"}; }
 QStringList boolean() { return {"TRUE","FALSE"}; }
+
+// Original factory display names and artwork; canonical type IDs remain
+// separate from translated/friendly UI labels and authored project bytes.
+struct ComponentAppearance { const char* type; const char* label; const char* icon; };
+constexpr ComponentAppearance appearances[]={
+    {"ShapePlanar","Planar",":/component-icons/ShapePlanar.png"},
+    {"ShapeParabolic","Parabolic",":/component-icons/ShapeParabolic.png"},
+    {"ShapeSphere","Sphere",":/component-icons/ShapeSphere.png"},
+    {"ShapeCylinder","Cylinder",":/component-icons/ShapeCylinder.png"},
+    {"ShapeCone","Cone",":/component-icons/ShapeCone.png"},
+    {"ShapeCube","Cube",":/component-icons/ShapeCube.png"},
+    {"ShapeElliptic","Elliptic",":/component-icons/ShapeElliptic.png"},
+    {"ShapeHyperbolic","Hyperbolic",":/component-icons/ShapeHyperbolic.png"},
+    {"ShapeMesh","Mesh",":/component-icons/ShapeMesh.png"},
+    {"ShapeFunctionXYZ","FunctionXYZ",":/component-icons/ShapeFunctionXYZ.png"},
+    {"ShapeFunctionZ","FunctionZ",":/component-icons/ShapeFunctionZ.png"},
+    {"ShapeMapN","MapN",":/component-icons/ShapeMapN.png"},
+    {"ProfileBox","Box",":/component-icons/ProfileBox.png"},
+    {"ProfileRectangular","Rectangular",":/component-icons/ProfileRectangular.png"},
+    {"ProfileCircular","Circular",":/component-icons/ProfileCircular.png"},
+    {"ProfileRegular","Regular",":/component-icons/ProfileRegular.png"},
+    {"ProfileTriangle","Triangle",":/component-icons/ProfileTriangle.png"},
+    {"ProfilePolygon","Polygon",":/component-icons/ProfilePolygon.png"},
+    {"MaterialAbsorber","Absorber",":/component-icons/MaterialAbsorber.png"},
+    {"MaterialFresnelUnpolarized","Fresnel (unpolarized)",":/component-icons/MaterialFresnelUnpolarized.png"},
+    {"MaterialRough","Rough",":/component-icons/MaterialRough.png"},
+    {"MaterialVirtual","Virtual",":/component-icons/MaterialVirtual.png"},
+    {"MaterialTransparent","Transparent",":/component-icons/MaterialTransparent.png"},
+    {"MaterialSpecular","Specular",":/component-icons/MaterialSpecular.png"},
+    {"TrackerArmature1A","one-axis",":/component-icons/TrackerArmature1A.png"},
+    {"TrackerArmature2A","two-axes",":/component-icons/TrackerArmature2A.png"},
+    {"TrackerArmature2AwD","two-axes with drives",":/component-icons/TrackerArmature2AwD.png"},
+    {"SunShapePillbox","Pillbox",":/component-icons/SunShapePillbox.png"},
+    {"SunGaussian","Gaussian",":/component-icons/SunGaussian.png"},
+    {"SunBuie","Buie",":/component-icons/SunBuie.png"},
+    {"AirVacuum","Vacuum",":/component-icons/AirVacuum.png"},
+    {"AirExponential","Exponential",":/component-icons/AirExponential.png"},
+    {"AirPolynomial","Polynomial",":/component-icons/AirPolynomial.png"},
+    {"AirMirval","Mirval",":/component-icons/AirMirval.png"},
+};
+const ComponentAppearance* appearance(const QByteArray& type)
+{
+    for (const auto& entry:appearances) if (type==entry.type) return &entry;
+    return nullptr;
+}
+void addComponentChoice(QComboBox* combo,const QByteArray& type)
+{
+    combo->addItem(nativeComponentIcon(type),nativeComponentLabel(type),QString::fromUtf8(type));
+}
+void fillComponentChoices(QComboBox* combo,const QStringList& types)
+{
+    combo->setIconSize(QSize(24,24));
+    combo->setMaxVisibleItems(16);
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToContentsOnFirstShow);
+    for (const auto& type:types) addComponentChoice(combo,type.toUtf8());
+    combo->view()->setMinimumWidth(combo->sizeHint().width());
+}
+void selectComponentChoice(QComboBox* combo,const QByteArray& type)
+{
+    const auto id=QString::fromUtf8(type);
+    int i=combo->findData(id);
+    if (i<0) { addComponentChoice(combo,type); i=combo->count()-1; }
+    combo->setCurrentIndex(i);
+}
 
 Form fields(const QByteArray& type) {
     if (type=="TTransform") return {{"translation",3,"Translation X Y Z (m)"},{"rotation",4,"Rotation axis X Y Z and angle (deg)"},{"scale",3,"Scale X Y Z"}};
@@ -94,21 +166,25 @@ QByteArray typeOf(const QByteArray& text) {
 }
 class NestedButton final: public QPushButton {
 public:
-    NestedButton(QWidget* parent,const Field& field,const QByteArray& text):
-        QPushButton(parent),field_(field),value_(text) {
+    NestedButton(QWidget* parent,const Field& field,const QByteArray& text,const QByteArray& effective):
+        QPushButton(parent),field_(field),value_(text),effective_(effective) {
         updateLabel();
         connect(this,&QPushButton::clicked,this,&NestedButton::edit);
     }
     const QByteArray& value() const { return value_; }
 private:
     void edit() {
-        auto next=value_;
-        if (next.isEmpty()) next=field_.choices.first().toUtf8()+" {}";
-        if (editNativeComponent(this,field_.label,next,field_.choices)) { value_=next; updateLabel(); }
+        const auto initial=value_.isEmpty()?effective_:value_;
+        auto next=initial;
+        if (editNativeComponent(this,field_.label,next,field_.choices) && next!=initial) { value_=next; updateLabel(); }
     }
-    void updateLabel() { setText((value_.isEmpty()?QStringLiteral("Default"):QString::fromUtf8(typeOf(value_)))+" — Edit..."); }
+    void updateLabel() {
+        const auto type=typeOf(value_.isEmpty()?effective_:value_);
+        setText(nativeComponentLabel(type)+" — Edit...");
+        setIcon(nativeComponentIcon(type));
+    }
     Field field_;
-    QByteArray value_;
+    QByteArray value_,effective_;
 };
 class Dialog final: public QDialog {
 public:
@@ -117,12 +193,10 @@ public:
         setWindowTitle(title); resize(570,450);
         auto* layout=new QVBoxLayout(this);
         type_=new QComboBox(this);
-        type_->addItems(types);
-        const auto current=QString::fromUtf8(typeOf(original));
-        if (type_->findText(current)<0) type_->addItem(current);
-        type_->setCurrentText(current);
+        fillComponentChoices(type_,types);
+        selectComponentChoice(type_,typeOf(original));
         layout->addWidget(type_);
-        auto* hint=new QLabel("Blank fields use the component's existing defaults. Change only the values you need; changing type replaces that component.",this);
+        auto* hint=new QLabel("Current values are shown, including omitted fields. Only edited values are written. Changing type replaces that component.",this);
         hint->setWordWrap(true); layout->addWidget(hint);
         auto* scroll=new QScrollArea(this); scroll->setWidgetResizable(true);
         auto* content=new QWidget(scroll); form_=new QFormLayout(content);
@@ -133,14 +207,15 @@ public:
         connect(advanced,&QPushButton::clicked,this,&Dialog::advanced);
         connect(buttons,&QDialogButtonBox::accepted,this,&Dialog::apply);
         connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
-        connect(type_,&QComboBox::currentTextChanged,this,&Dialog::changeType);
+        connect(type_,&QComboBox::currentIndexChanged,this,&Dialog::changeType);
         populate();
     }
     QByteArray result() const { return working_; }
 private:
-    struct Row { Field field; QWidget* editor; QByteArray original; };
-    void changeType(const QString& type) {
-        working_=type.toUtf8()==typeOf(original_)?original_:type.toUtf8()+" {}";
+    struct Row { Field field; QWidget* editor; QByteArray original, effective; };
+    void changeType(int index) {
+        const auto type=type_->itemData(index).toString().toUtf8();
+        working_=type==typeOf(original_)?original_:type+" {}";
         populate();
     }
     void populate() {
@@ -148,8 +223,8 @@ private:
         while (form_->rowCount()) form_->removeRow(0);
         const auto specifications=fields(typeOf(working_));
         for (const auto& f:specifications) schema_.insert(f.key,f.arity);
-        QMap<QByteArray,QByteArray> values;
-        valid_=ScientificProjectReader::componentFields(working_,schema_,values,&error_);
+        QMap<QByteArray,QByteArray> values,effective;
+        valid_=ScientificProjectReader::componentFields(working_,schema_,values,&error_,&effective);
         if (!valid_) {
             auto* message=new QLabel(error_+" Use Advanced text to edit this component.",this);
             message->setWordWrap(true); form_->addRow(message); return;
@@ -158,20 +233,21 @@ private:
         for (const auto& f:specifications) {
             QWidget* widget=nullptr;
             const auto v=values.value(f.key);
-            if (f.arity==-1) widget=new NestedButton(this,f,v);
+            const auto current=effective.value(f.key);
+            if (f.arity==-1) widget=new NestedButton(this,f,v,current);
             else if (f.arity==-2) {
-                auto* edit=new QPlainTextEdit(QString::fromUtf8(v),this);
+                auto* edit=new QPlainTextEdit(QString::fromUtf8(current),this);
                 edit->setMaximumHeight(110); edit->document()->setModified(false); widget=edit;
             } else if (!f.choices.empty()) {
-                auto* combo=new QComboBox(this); combo->addItem("Default",QString()); combo->addItems(f.choices);
-                if (!v.isEmpty() && combo->findText(QString::fromUtf8(v))<0) combo->addItem(QString::fromUtf8(v));
-                if (!v.isEmpty()) combo->setCurrentText(QString::fromUtf8(v));
+                auto* combo=new QComboBox(this); combo->addItems(f.choices);
+                if (!current.isEmpty() && combo->findText(QString::fromUtf8(current))<0) combo->addItem(QString::fromUtf8(current));
+                combo->setCurrentText(QString::fromUtf8(current));
                 widget=combo;
             } else {
-                auto* line=new QLineEdit(QString::fromUtf8(v),this); line->setPlaceholderText("Default"); line->setModified(false);
+                auto* line=new QLineEdit(QString::fromUtf8(current),this); line->setModified(false);
                 widget=line;
             }
-            rows_.push_back({f,widget,v});
+            rows_.push_back({f,widget,v,current});
             form_->addRow(f.label,widget);
         }
     }
@@ -186,12 +262,12 @@ private:
                 if (edit->document()->isModified()) value=edit->toPlainText().toUtf8();
             } else if (!row.field.choices.empty()) {
                 auto* combo=static_cast<QComboBox*>(row.editor);
-                value=combo->currentIndex()==0?QByteArray{}:combo->currentText().toUtf8();
+                value=combo->currentText().toUtf8();
             } else {
                 auto* edit=static_cast<QLineEdit*>(row.editor);
                 if (edit->isModified()) value=edit->text().toUtf8();
             }
-            if (value==row.original) continue;
+            if (value==row.original || (row.original.isEmpty() && value==row.effective)) continue;
             if (value.trimmed().isEmpty()) {
                 QMessageBox::warning(this,"Component","To remove an authored field and restore its default, use Advanced text."); return false;
             }
@@ -252,34 +328,182 @@ bool editNativeComponent(QWidget* parent,const QString& title,QByteArray& compon
     return true;
 }
 
-void appendNativeComponentProperties(QTreeWidgetItem* parent,const QByteArray& component)
+namespace {
+void appendProperties(QTreeWidgetItem* parent,const QByteArray& component,const QStringList& prefix)
 {
     if (component.size()>256000) {
         new QTreeWidgetItem(parent,QStringList{"Parameters","Large authored component"});
         return;
     }
-    const auto type=typeOf(component);
-    const auto specs=fields(type);
+    const auto specs=fields(typeOf(component));
     QMap<QByteArray,int> schema;
     for (const auto& f:specs) schema.insert(f.key,f.arity);
-    QMap<QByteArray,QByteArray> values;
+    QMap<QByteArray,QByteArray> authored,effective;
     QString error;
-    if (!ScientificProjectReader::componentFields(component,schema,values,&error)) {
+    if (!ScientificProjectReader::componentFields(component,schema,authored,&error,&effective)) {
         auto* item=new QTreeWidgetItem(parent,QStringList{"Parameters","Advanced text"});
         item->setToolTip(1,error);
         return;
     }
     for (const auto& f:specs) {
-        const auto v=values.value(f.key);
+        const auto v=effective.value(f.key);
+        auto path=prefix;
+        path.append(QString::fromUtf8(f.key));
         if (f.arity==-1) {
-            const auto body=v.isEmpty()?f.choices.first().toUtf8()+" {}":v;
-            auto* item=new QTreeWidgetItem(parent,QStringList{f.label,QString::fromUtf8(typeOf(body))});
-            appendNativeComponentProperties(item,body);
+            auto* item=new QTreeWidgetItem(parent,QStringList{f.label,QString::fromUtf8(typeOf(v))});
+            setNativeTypeChoice(item,f.choices,typeOf(v),path);
+            appendProperties(item,v,path);
+            item->setExpanded(true);
         } else {
-            auto display=v.isEmpty()?QStringLiteral("Default"):QString::fromUtf8(v).simplified();
+            auto display=QString::fromUtf8(v).simplified();
             if (display.size()>120) display=display.left(117)+"...";
             auto* item=new QTreeWidgetItem(parent,QStringList{f.label,display});
-            item->setToolTip(1,display);
+            item->setToolTip(1,QString::fromUtf8(v.left(4096))+
+                (authored.contains(f.key)?"":"\nImplicit model value (not stored in project)."));
+            if (f.arity!=-2 && !v.isEmpty()) {
+                item->setData(1,PropertyFieldPath,path);
+                item->setData(1,PropertyChoices,f.choices);
+                item->setData(1,PropertyRawValue,QString::fromUtf8(v));
+                item->setFlags(item->flags()|Qt::ItemIsEditable);
+            }
         }
+    }
+}
+bool changeProperty(QByteArray& component,const QStringList& path,qsizetype depth,const QByteArray& value,QString* error,bool typeChoice)
+{
+    if (depth>=path.size()) { if (error) *error="Missing property path."; return false; }
+    QMap<QByteArray,int> schema;
+    for (const auto& field:fields(typeOf(component))) schema.insert(field.key,field.arity);
+    const auto key=path.at(depth).toUtf8();
+    if (!schema.contains(key)) { if (error) *error="Invalid property path."; return false; }
+    QMap<QByteArray,QByteArray> authored,effective;
+    if (!ScientificProjectReader::componentFields(component,schema,authored,error,&effective)) return false;
+    const auto previous=effective.value(key);
+    QByteArray next=value;
+    if (depth+1<path.size()) {
+        if (schema.value(key)!=-1) { if (error) *error="Expected a nested component."; return false; }
+        next=previous;
+        if (!changeProperty(next,path,depth+1,value,error,typeChoice)) return false;
+    } else if (typeChoice && schema.value(key)==-1) {
+        bool allowed=false;
+        for (const auto& field:fields(typeOf(component)))
+            if (field.key==key && field.choices.contains(QString::fromUtf8(value))) allowed=true;
+        if (!allowed) { if (error) *error="Unsupported component type."; return false; }
+        if (typeOf(previous)==value) return true;
+        next=value+" {}";
+    } else if (schema.value(key)<1) {
+        if (error) *error="Use the component form for list or component edits.";
+        return false;
+    }
+    if (next==previous) return true;
+    return ScientificProjectReader::changeComponentFields(component,schema,{{key,next}},error);
+}
+}
+void appendNativeComponentProperties(QTreeWidgetItem* parent,const QByteArray& component)
+{
+    appendProperties(parent,component,{});
+}
+bool changeNativeProperty(QByteArray& component,const QStringList& path,const QByteArray& value,QString* error,bool typeChoice)
+{
+    auto next=component;
+    if (!changeProperty(next,path,0,value,error,typeChoice)) return false;
+    component=std::move(next);
+    return true;
+}
+
+QByteArray nativeComponentType(const QByteArray& component) { return typeOf(component); }
+QString nativeComponentLabel(const QByteArray& type)
+{
+    if (const auto* entry=appearance(type)) return QString::fromUtf8(entry->label);
+    return QString::fromUtf8(type);
+}
+QIcon nativeComponentIcon(const QByteArray& type)
+{
+    if (const auto* entry=appearance(type)) return QIcon(QString::fromUtf8(entry->icon));
+    if (type=="MaterialGL") return QIcon(":/images/scene/nodeMaterialGL.png");
+    if (type=="TrackerTarget") return QIcon(":/images/scene/nodeAim.png");
+    return {};
+}
+void setNativeTypeChoice(QTreeWidgetItem* item,const QStringList& choices,const QByteArray& type,const QStringList& path)
+{
+    item->setText(1,nativeComponentLabel(type));
+    item->setIcon(1,nativeComponentIcon(type));
+    if (choices.size()<2) return;
+    item->setData(1,PropertyFieldPath,path);
+    item->setData(1,PropertyChoices,choices);
+    item->setData(1,PropertyRawValue,QString::fromUtf8(type));
+    item->setData(1,PropertyTypeChoice,true);
+    item->setFlags(item->flags()|Qt::ItemIsEditable);
+    const auto old=item->toolTip(1);
+    item->setToolTip(1,nativeComponentLabel(type)+" ("+QString::fromUtf8(type)+")\nClick to choose a component type."+
+        (old.isEmpty()?QString{}:"\n"+old));
+}
+
+void NativePropertyDelegate::paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const
+{
+    if (index.column()!=1 || index.data(PropertyChoices).toStringList().isEmpty()) {
+        QStyledItemDelegate::paint(painter,option,index);
+        return;
+    }
+    const auto* style=option.widget?option.widget->style():QApplication::style();
+    const int arrowWidth=style->pixelMetric(QStyle::PM_SmallIconSize,nullptr,option.widget)+6;
+    if (option.rect.width()<arrowWidth+10) { QStyledItemDelegate::paint(painter,option,index); return; }
+    auto content=option;
+    content.rect.adjust(0,0,-arrowWidth,0);
+    // Keep Qt's selection/background paint across the whole value cell.
+    QStyleOptionViewItem background=option;
+    initStyleOption(&background,index);
+    background.text.clear();
+    background.icon=QIcon();
+    background.features.setFlag(QStyleOptionViewItem::HasDisplay,false);
+    background.features.setFlag(QStyleOptionViewItem::HasDecoration,false);
+    style->drawControl(QStyle::CE_ItemViewItem,&background,painter,option.widget);
+    QStyledItemDelegate::paint(painter,content,index);
+    QStyleOption arrow;
+    arrow.rect=QRect(option.rect.right()-arrowWidth+2,option.rect.center().y()-6,arrowWidth-4,12);
+    arrow.state=option.state;
+    arrow.palette=option.palette;
+    style->drawPrimitive(QStyle::PE_IndicatorArrowDown,&arrow,painter,option.widget);
+}
+QWidget* NativePropertyDelegate::createEditor(QWidget* parent,const QStyleOptionViewItem&,const QModelIndex& index) const
+{
+    if (index.column()!=1 || (index.data(PropertyFieldPath).toStringList().isEmpty() && !index.data(PropertyTypeChoice).toBool())) return nullptr;
+    const auto choices=index.data(PropertyChoices).toStringList();
+    if (choices.isEmpty()) return new QLineEdit(parent);
+    auto* combo=new QComboBox(parent);
+    if (index.data(PropertyTypeChoice).toBool()) fillComponentChoices(combo,choices);
+    else combo->addItems(choices);
+    connect(combo,&QComboBox::activated,const_cast<NativePropertyDelegate*>(this),&NativePropertyDelegate::commitCombo);
+    // The original inspector opened the popup on the first click. Wait until
+    // Qt has installed and positioned the editor, without synthesizing events.
+    QTimer::singleShot(0,combo,&QComboBox::showPopup);
+    return combo;
+}
+void NativePropertyDelegate::setEditorData(QWidget* editor,const QModelIndex& index) const
+{
+    const auto value=index.data(PropertyRawValue).toString();
+    if (auto* combo=qobject_cast<QComboBox*>(editor)) {
+        if (index.data(PropertyTypeChoice).toBool()) selectComponentChoice(combo,value.toUtf8());
+        else { if (combo->findText(value)<0) combo->addItem(value); combo->setCurrentText(value); }
+    } else if (auto* line=qobject_cast<QLineEdit*>(editor)) {
+        line->setText(value);
+        line->selectAll();
+    }
+}
+void NativePropertyDelegate::setModelData(QWidget* editor,QAbstractItemModel* model,const QModelIndex& index) const
+{
+    QString value;
+    if (auto* combo=qobject_cast<QComboBox*>(editor)) value=index.data(PropertyTypeChoice).toBool()?combo->currentData().toString():combo->currentText();
+    else if (auto* line=qobject_cast<QLineEdit*>(editor)) value=line->text();
+    else return;
+    if (value!=index.data(PropertyRawValue).toString())
+        model->setData(index,value,PropertyPendingValue);
+}
+
+void NativePropertyDelegate::commitCombo()
+{
+    if (auto* editor=qobject_cast<QComboBox*>(sender())) {
+        emit commitData(editor);
+        emit closeEditor(editor);
     }
 }

@@ -329,11 +329,20 @@ int HeadlessCommandRunner::benchmark(const QStringList& args) const
 
 int HeadlessCommandRunner::runScript(const QStringList& args) const
 {
-    if (args.size() != 1)
-        return printUsageError("run-script requires exactly one script file path.");
-
+    if (args.isEmpty()) return printUsageError("run-script requires a script path.");
+    bool fromStdin=false;
+    QString input,base,output;
+    for (qsizetype i=1;i<args.size();++i) {
+        const auto option=args[i];
+        if (option=="--stdin" && !fromStdin) { fromStdin=true; continue; }
+        QString* target=option=="--scene-input"?&input:option=="--scene-base"?&base:option=="--scene-output"?&output:nullptr;
+        if (!target || !target->isEmpty() || ++i>=args.size() || args[i].isEmpty())
+            return printUsageError("Invalid run-script option: "+option);
+        *target=args[i];
+    }
+    if (input.isEmpty()!=base.isEmpty()) return printUsageError("Scene input requires an asset base directory.");
     HeadlessScriptHost host;
-    return host.runScript(args[0]);
+    return host.runScript(args.front(),fromStdin,input,base,output);
 }
 
 
@@ -490,7 +499,7 @@ void HeadlessCommandRunner::printUsage() const
     out << "  tonatiuhpp-cli list-surfaces <scene.tnhpp> --output FILE" << Qt::endl;
     out << "  tonatiuhpp-cli surface-power <job.json>" << Qt::endl;
     out << "  tonatiuhpp-cli benchmark <benchmark_config.json>" << Qt::endl;
-    out << "  tonatiuhpp-cli run-script <script.tnhpps>" << Qt::endl;
+    out << "  tonatiuhpp-cli run-script <script.tnhpps> [--stdin]" << Qt::endl;
     out << "  tonatiuhpp-cli check-updates" << Qt::endl;
     out << "  tonatiuhpp-cli update" << Qt::endl;
     out << Qt::endl;
@@ -500,7 +509,7 @@ void HeadlessCommandRunner::printUsage() const
     out << "  list-surfaces  Write the scene's optical surface URLs to a new JSON catalog." << Qt::endl;
     out << "  surface-power Run an oriented surface power analysis from a JSON job file." << Qt::endl;
     out << "  benchmark <benchmark_config.json>                  Run a headless benchmark and write JSON results." << Qt::endl;
-    out << "  run-script <script.tnhpps>                         Run a script through the limited true-headless API." << Qt::endl;
+    out << "  run-script <script.tnhpps>                         Run a script through the native scripting API; --stdin reads source from standard input." << Qt::endl;
     out << "  check-updates                                       Check the complete IFW installation (exit 10 if available)." << Qt::endl;
     out << "  update                                              Check and open MaintenanceTool if updates are available." << Qt::endl;
     out << "                                                      Does not silently install or restart running jobs." << Qt::endl;

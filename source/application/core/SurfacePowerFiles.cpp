@@ -264,7 +264,7 @@ QJsonObject integratedSurfacePowerJson(const RayTraceExecutorResult& result)
 }
 
 bool saveSurfacePowerResults(const QString& directory, const QString& scenePath,
-                             ulong seed, bool updateTrackers, bool photonExport,
+                             std::uint64_t seed, bool updateTrackers, bool photonExport,
                              const RayTraceExecutorResult& result, QString* error,
                              bool liveScene, bool inMemoryScene, const QString& sourceSceneFile)
 {
