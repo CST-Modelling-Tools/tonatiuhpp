@@ -43,10 +43,11 @@ jobs:
         shell: bash
         run: python -m unittest discover -s experiments/filament -p 'test_*.py' -v
 
-      - name: Install Qt (production baseline)
+      - name: Install Qt (same version as native CI)
         uses: jurplel/install-qt-action@v4
         with:
-          version: "6.6.3"
+          version: "6.10.1"
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || '' }}
           cache: true
 
       # The official Linux SDK requires glibc 2.43. Ubuntu 26.04 supplies

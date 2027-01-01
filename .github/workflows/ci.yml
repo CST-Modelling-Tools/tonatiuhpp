@@ -9,28 +9,59 @@ on:
 permissions:
   contents: read
 
+# Do not run redundant builds for superseded commits. Checkpoints may be
+# validated explicitly with workflow_dispatch without targeting master.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    name: build (${{ matrix.os }})
+    name: Native application + Filament (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-26.04
+            target: linux
+          - os: macos-26
+            target: mac
+          - os: windows-2022
+            target: windows
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      # Qt 6.6.3 linked QtGui against the obsolete AGL framework. Qt 6.10.1
+      # fixes that macOS SDK 26 incompatibility and matches the local Qt kit.
       - uses: jurplel/install-qt-action@v4
         with:
-          version: "6.6.3"
+          version: "6.10.1"
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || '' }}
           cache: true
-      - name: Install Linux numerical dependencies
+      - name: Resolve the shared Qt kit
+        shell: pwsh
+        run: |
+          if (-not $env:QT_ROOT_DIR) { throw 'Qt root not set by install-qt-action' }
+          $qt = (Resolve-Path $env:QT_ROOT_DIR).Path
+          if (-not (Test-Path (Join-Path $qt 'lib/cmake/Qt6/Qt6Config.cmake'))) {
+              throw "Qt CMake package not found: $qt"
+          }
+          "TONATIUH_CI_QT_PREFIX=$qt" | Out-File $env:GITHUB_ENV -Append
+      - name: Install build tools
+        run: python -m pip install cmake==3.31.6 ninja
+      - name: Install Linux numerical and Filament dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libeigen3-dev ninja-build libgl-dev libegl-dev
+          sudo apt-get install -y --no-install-recommends \
+            libeigen3-dev ninja-build clang-21 libc++-21-dev libc++abi-21-dev \
+            libgl-dev libglx-dev libegl-dev libx11-dev libxcb1-dev \
+            libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0
       - name: Install macOS numerical dependencies
         if: runner.os == 'macOS'
         run: brew install eigen ninja
@@ -48,22 +79,139 @@ jobs:
           $eigen = Join-Path $env:RUNNER_TEMP 'eigen-5.0.0'
           if (!(Test-Path (Join-Path $eigen 'Eigen/Core'))) { throw 'Eigen headers missing' }
           "EIGEN3_ROOT=$eigen" | Out-File $env:GITHUB_ENV -Append
-      - name: Configure native-only targets
+      # Reuse the official SDK and the existing verification script. Do not
+      # rebuild the Filament SDK or collect distribution notices for ordinary CI.
+      - name: Download and verify official Filament SDK
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python experiments/filament/prepare_ci_sdk.py --target "${{ matrix.target }}" --destination "$env:RUNNER_TEMP/filament-v1.82.0" --evidence filament-ci-evidence
+          if ($LASTEXITCODE -ne 0) { throw 'SDK preparation failed' }
+
+      - name: Configure Filament bridge and independent tests
         shell: pwsh
         run: |
-          python -m pip install cmake==3.31.6 ninja
-          if ($LASTEXITCODE -ne 0) { throw 'Build tools unavailable' }
-          cmake -S source -B build-native -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DTONATIUHPP_NATIVE_GUI=ON -DCMAKE_DISABLE_FIND_PACKAGE_Coin=ON -DCMAKE_DISABLE_FIND_PACKAGE_SoQt=ON
+          $arguments = @(
+              '-S', 'experiments/filament',
+              '-B', 'build-filament-ci',
+              '-G', 'Ninja',
+              '-DCMAKE_BUILD_TYPE=Release',
+              "-DFILAMENT_SDK=$env:FILAMENT_CI_SDK",
+              '-DTONATIUHPP_FILAMENT_EMBEDDED_MODULE=ON'
+          )
+          # The Linux SDK uses libc++; retain the native application's normal
+          # compiler/Qt ABI. Only the C ABI crosses the bridge boundary.
+          if ($env:RUNNER_OS -eq 'Linux') {
+              $arguments += '-DCMAKE_CXX_COMPILER=clang++-21'
+          }
+          if ($env:RUNNER_OS -eq 'macOS') {
+              $arguments += '-DCMAKE_OSX_ARCHITECTURES=arm64'
+          }
+          $arguments += "-DCMAKE_PREFIX_PATH=$env:TONATIUH_CI_QT_PREFIX"
+          $arguments += "-DQt6_DIR=$env:TONATIUH_CI_QT_PREFIX/lib/cmake/Qt6"
+          cmake @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Filament configuration failed' }
+      - name: Compile bridge, materials and independent renderer tests
+        run: cmake --build build-filament-ci --parallel 3
+      - name: Filament display-free regression suite
+        run: ctest --test-dir build-filament-ci --output-on-failure --parallel 3 --no-tests=error
+
+      - name: Configure native application with the actual Filament runtime
+        shell: pwsh
+        run: |
+          $runtime = (Resolve-Path build-filament-ci).Path
+          $arguments = @(
+              '-S', 'source', '-B', 'build-native', '-G', 'Ninja',
+              '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON',
+              '-DTONATIUHPP_NATIVE_GUI=ON',
+              '-DCMAKE_DISABLE_FIND_PACKAGE_Coin=ON',
+              '-DCMAKE_DISABLE_FIND_PACKAGE_SoQt=ON',
+              "-DTONATIUHPP_FILAMENT_RUNTIME_DIR=$runtime",
+              "-DCMAKE_PREFIX_PATH=$env:TONATIUH_CI_QT_PREFIX",
+              "-DQt6_DIR=$env:TONATIUH_CI_QT_PREFIX/lib/cmake/Qt6"
+          )
+          if ($env:RUNNER_OS -eq 'macOS') {
+              $arguments += '-DCMAKE_OSX_ARCHITECTURES=arm64'
+          }
+          cmake @arguments
           if ($LASTEXITCODE -ne 0) { throw 'Native configure failed' }
-      - name: Compile native library, CLI and GUI
+      - name: Compile native library, CLI and GUI and stage Filament
         run: cmake --build build-native --parallel 4
-      - name: Native regression suite (no legacy viewer)
+      - name: Native regression suite
         run: ctest --test-dir build-native --output-on-failure --parallel 4 --no-tests=error
-      - name: Retain native test evidence
+
+      - name: Verify the GUI's staged Filament runtime and bridge ABI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $suffix = if ($env:RUNNER_OS -eq 'Windows') { '.exe' } else { '' }
+          $bridgeName = switch ($env:RUNNER_OS) {
+              'Windows' { 'tonatiuhpp-filament-bridge.dll' }
+              'macOS' { 'libtonatiuhpp-filament-bridge.dylib' }
+              'Linux' { 'libtonatiuhpp-filament-bridge.so' }
+              default { throw 'Unsupported runner OS' }
+          }
+          $gui = @(Get-ChildItem build-native -Recurse -File -Filter "tonatiuhpp-gui$suffix")
+          if ($gui.Count -ne 1) { throw "Expected one native GUI, found $($gui.Count)" }
+          $staged = Join-Path $gui[0].Directory.FullName 'filament'
+          $files = @($bridgeName, 'heliostat.filamat', 'transparent.filamat',
+                     'grid.filamat', 'mirror.filamat', 'hud.filamat')
+          foreach ($name in $files) {
+              $original = Get-FileHash (Join-Path build-filament-ci $name) -Algorithm SHA256
+              $copy = Get-FileHash (Join-Path $staged $name) -Algorithm SHA256
+              if ($original.Hash -ne $copy.Hash) { throw "Staged runtime mismatch: $name" }
+              "$($copy.Hash)  $name" | Tee-Object -FilePath filament-ci-evidence/staged-sha256.txt -Append
+          }
+          $testExe = Join-Path (Resolve-Path build-filament-ci).Path "renderer-bridge-module-test$suffix"
+          & $testExe (Join-Path $staged $bridgeName)
+          if ($LASTEXITCODE -ne 0) { throw 'Staged bridge ABI test failed' }
+
+      - name: Inspect native runtime library dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $suffix = if ($env:RUNNER_OS -eq 'Windows') { '.exe' } else { '' }
+          $names = @("tonatiuhpp-gui$suffix", "tonatiuhpp-cli$suffix")
+          switch ($env:RUNNER_OS) {
+              'Windows' { $names += @('TonatiuhppLibraries.dll', 'tonatiuhpp-filament-bridge.dll') }
+              'macOS' { $names += @('libTonatiuhppLibraries.dylib', 'libtonatiuhpp-filament-bridge.dylib') }
+              'Linux' { $names += @('libTonatiuhppLibraries.so', 'libtonatiuhpp-filament-bridge.so') }
+          }
+          foreach ($name in $names) {
+              $files = @(Get-ChildItem build-native -Recurse -File -Filter $name)
+              if ($files.Count -ne 1) { throw "Expected one $name, found $($files.Count)" }
+              $file = $files[0].FullName
+              switch ($env:RUNNER_OS) {
+                  'Windows' { $dependencies = & dumpbin /dependents $file }
+                  'macOS' { $dependencies = & otool -L $file }
+                  'Linux' { $dependencies = & ldd $file }
+              }
+              if ($LASTEXITCODE -ne 0) { throw "Dependency inspection failed: $name" }
+              "Dependencies of $name" | Tee-Object -FilePath filament-ci-evidence/dependencies.txt -Append
+              $dependencies | Tee-Object -FilePath filament-ci-evidence/dependencies.txt -Append
+              if ($dependencies -match '(?i)(?:lib)?(?:coin(?:3d)?|soqt)[0-9._-]*(?:\.dll|\.dylib|\.so(?:\.[0-9]+)*)') {
+                  throw "Legacy Coin/SoQt dependency found: $name"
+              }
+              if ($env:RUNNER_OS -eq 'Linux' -and ($dependencies -match '=> not found')) {
+                  throw "Unresolved runtime dependency: $name"
+              }
+          }
+
+      - name: Retain native and Filament test evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: native-tests-${{ matrix.os }}
-          path: build-native/Testing/Temporary/
-      - name: Scope
-        run: echo "Native library, CLI and GUI compilation and display-free tests. Filament hardware visual and installation acceptance are separate."
+          name: native-filament-tests-${{ matrix.os }}
+          path: |
+            filament-ci-evidence/
+            build-filament-ci/Testing/Temporary/
+            build-native/Testing/Temporary/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Report validation scope
+        if: always()
+        shell: bash
+        run: |
+          echo 'Native library, CLI, GUI, Filament bridge and materials; display-free CTests, runtime staging, bridge ABI and binary dependencies.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'GPU rendering, interactive performance, full historical regression parity and installation/release acceptance are separate.' >> "$GITHUB_STEP_SUMMARY"

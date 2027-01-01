@@ -230,3 +230,17 @@ The full Windows build and native tests, direct visual checks, and cross-platfor
 CI remain required. Avoid repeated manual per-item rituals: use a consolidated
 end-to-end field editing, selection, trace, flux and script workflow with the
 existing external tests and exact scientific reference.
+
+### Cross-platform integration
+
+The ordinary CI builds the native application with the verified official Filament
+runtime on Windows, Ubuntu 26.04 and macOS 26 (arm64), using Qt 6.10.1 for both the application and bridge.
+The previous macOS failure was a Qt 6.6.3 AGL framework link dependency
+missing from the macOS 26 SDK, not a scientific computation failure.
+The newer Qt kit avoids the obsolete framework without changing the source
+or pinning an older Xcode SDK. It runs both existing
+display-free suites, checks that the staged bridge and all five materials match
+the build outputs, loads that staged bridge with the existing ABI test, and
+inspects binary dependencies for Coin/SoQt. This is not a GPU rendering or GUI
+acceptance test. Run the workflow explicitly on the development branch before
+merging; no installer publication is enabled by this change.
