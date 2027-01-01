@@ -620,8 +620,15 @@ int main(int argc,char** argv)
         throw std::runtime_error("Filament native window requires QT_QPA_PLATFORM=xcb");
 #endif
     Viewer viewer(options);
-    if (!options.output.isEmpty())
-        QTimer::singleShot(600000,&app,&QCoreApplication::quit);
+    // Use Qt's integer timer API: Qt 6.10 singleShot passes std::chrono
+    // types through the binary boundary, incompatible with the Linux
+    // Filament SDK's libc++ and the prebuilt Qt kit's libstdc++.
+    QTimer benchmarkTimeout;
+    if (!options.output.isEmpty()) {
+        benchmarkTimeout.setSingleShot(true);
+        QObject::connect(&benchmarkTimeout,&QTimer::timeout,&app,&QCoreApplication::quit);
+        benchmarkTimeout.start(600000);
+    }
     viewer.show();
     const int result = app.exec();
     // Closing a benchmark window or internal timeout without evidence is failure.

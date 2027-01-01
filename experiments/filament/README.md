@@ -277,7 +277,7 @@ were enabled. These are submission intervals, not GPU timings, and no
 universal backend preference is justified.
 
 The separate `Filament prototype CI` workflow builds the actual prototype
-against Qt 6.6.3 and the official Filament v1.82.0 desktop SDK on Windows
+against Qt 6.10.1 (originally 6.6.3) and the official Filament v1.82.0 desktop SDK on Windows
 2022 x64, Ubuntu 26.04 x64 (Clang/libc++ 21) and macOS 15 arm64.
 All platforms verify the published SDK asset SHA-256 and size. Windows
 also pins the maintainer's accepted archive hash; Linux pins the archive
@@ -295,6 +295,13 @@ could not resolve against the libstdc++ Qt binary. The report now uses
 Qt's native insert API, preserving all field names and values. This
 corrects the observed ABI boundary; it does not certify every possible
 future mixed-standard-library interface.
+
+With Qt 6.10.1, the integrated CI exposed a second mixed-library issue:
+QTimer::singleShot passes a std::chrono duration to the Qt binary.
+The standalone viewer uses a scoped QTimer with setSingleShot(true) and
+the integer start(milliseconds) API instead, retaining the same ten-minute
+benchmark deadline without changing the renderer, trace or report contract.
+Linux validation of this correction remains pending.
 
 To avoid recompiling Filament for routine CI, the experimental Linux job
 now targets Ubuntu 26.04 LTS (glibc 2.43). It uses the official SDK and

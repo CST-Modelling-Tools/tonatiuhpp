@@ -1305,7 +1305,7 @@ private:
             const int nv=QInputDialog::getInt(this,"Flux analysis","V divisions",100,2,1000,1,&ok);
             if (!ok) return;
             fluxCapture=std::make_shared<NativeFluxCapture>();
-            fluxCapture->id=OccurrenceId(std::distance(leaves.begin(),it))+2;
+            fluxCapture->id=static_cast<::OccurrenceId>(std::distance(leaves.begin(),it))+2;
             fluxCapture->front=side=="front"; fluxCapture->path=node.path; fluxCapture->shape=node.shape;
             QString error;
             if (!fluxCapture->grid.initialize(*node.shape,node.profile->getBox(),node.worldTransform,nu,nv,&error)) { warn(error); return; }
