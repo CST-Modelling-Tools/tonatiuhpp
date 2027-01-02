@@ -69,6 +69,19 @@ bool Document::WriteFile(const QString& fileName)
         return false;
     }
 
+    if (writeScene) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        QString message;
+        const bool ok = SceneLoader::writeFile(fileName, m_scene, true, false, &message);
+        QApplication::restoreOverrideCursor();
+        if (!ok) {
+            emit Warning(message);
+            return false;
+        }
+        m_isModified = false;
+        return true;
+    }
+
     SoWriteAction action;
     if (!action.getOutput()->openFile(fileName.toLatin1().constData() ) )
     {
@@ -82,10 +95,7 @@ bool Document::WriteFile(const QString& fileName)
     action.getOutput()->setFloatPrecision(6);
     // by default %.8g for floats and %.16lg for double
 
-    if (writeScene)
-        action.apply(m_scene);
-    else if (writeDebugScene)
-        action.apply(m_scene->m_graphicRoot->getRoot());
+    action.apply(m_scene->m_graphicRoot->getRoot());
 
     action.getOutput()->closeFile();
     QApplication::restoreOverrideCursor();

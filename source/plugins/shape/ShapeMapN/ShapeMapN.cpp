@@ -43,37 +43,8 @@ ShapeMapN::ShapeMapN()
 
 bool ShapeMapN::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, ProfileRT* profile) const
 {
-    // r0_z + d_z*t = 0
-    double t = -ray.origin.z*ray.invDirection().z;
-
-    if (t < ray.tMin + 1e-5 || t > ray.tMax) return false;
-
-    vec3d pHit = ray.point(t);
-    if (!profile->isInside(pHit.x, pHit.y)) return false;
-
-    if (tHit == 0 && dg == 0)
-        return true;
-    else if (tHit == 0 || dg == 0)
-        gcf::SevereError("ShapePlanar::intersect");
-
-    vec2d p(
-        m_gridX.toNormalized(pHit.x),
-        m_gridY.toNormalized(pHit.y)
-    );
-    vec3d vN = interpolateLinear<vec3d>(m_matrixNormals, p);
-    vN.normalize();
-    vec3d vU = vN.findOrthogonal().normalize();
-    vec3d vV = cross(vN, vU);
-
-    *tHit = t;
-    dg->point = pHit;
-    dg->uv = vec2d(pHit.x, pHit.y);
-    dg->dpdu = vU;
-    dg->dpdv = vV;
-    dg->normal = vN;
-    dg->shape = this;
-    dg->isFront = dot(vN, ray.direction()) <= 0.;
-    return true;
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return MapNSurfaceGeometry(m_matrixNormals, m_gridX, m_gridY).intersect(ray, tHit, dg, preparedProfile.get());
 }
 
 void ShapeMapN::updateShapeGL(TShapeKit* parent)
@@ -100,4 +71,9 @@ void ShapeMapN::onSensor(void* data, SoSensor*)
     SoMFVec3f& normals = shape->normals;
     for (int n = 0; n < normals.getNum(); ++n)
         matrix.data()[n] = tgf::makeVector3D(*normals.getValues(n));
+}
+
+std::shared_ptr<const SurfaceGeometry> ShapeMapN::prepareShape() const
+{
+    return std::make_shared<MapNSurfaceGeometry>(m_matrixNormals, m_gridX, m_gridY);
 }

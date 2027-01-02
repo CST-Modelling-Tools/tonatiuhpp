@@ -82,6 +82,11 @@ def parse_args() -> argparse.Namespace:
         help="Skip CMake install step and use an existing staged install tree.",
     )
     parser.add_argument(
+        "--require-filament",
+        action="store_true",
+        help="Require the complete release Filament runtime in the staged payload.",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Print detailed status messages.",
@@ -271,6 +276,12 @@ def deploy_windows(staged_exe: Path, windeployqt_path: str | None = None, verbos
 def deploy_macos(app_bundle: Path, verbose: bool = False) -> None:
     macdeployqt = resolve_tool("macdeployqt")
     cmd = [str(macdeployqt), str(app_bundle)]
+    filament = app_bundle / "Contents" / "MacOS" / "filament"
+    if filament.is_dir():
+        bridge = filament / "libtonatiuhpp-filament-bridge.dylib"
+        if not bridge.is_file():
+            raise SystemExit(f"Staged Filament bridge missing: {bridge}")
+        cmd.append(f"-executable={bridge}")
     if verbose:
         cmd.append("-verbose=1")
     run_command(cmd, verbose=verbose)
@@ -346,6 +357,13 @@ def verify_linux_qt_links(
     require_qt_dependency: bool = False,
 ) -> None:
     output = run_linux_ldd(path, lib_dir)
+    if path.name == "libtonatiuhpp-filament-bridge.so" and "not found" in output:
+        raise SystemExit(f"Filament bridge has unresolved runtime dependencies: {path}\n{output}")
+    if path.name == "libtonatiuhpp-filament-bridge.so":
+        for line in output.splitlines():
+            match = re.match(r"\s*(libc\+\+\.so\.1|libc\+\+abi\.so\.1|libunwind\.so\.1)\s+=>\s+(/\S+)", line)
+            if match and (lib_dir / match[1]).is_file():
+                require_relative_to(Path(match[2]), lib_dir, f"Filament C++ runtime for {path}")
     qt_dependency_seen = False
     for line in output.splitlines():
         if "libQt6" not in line:
@@ -496,6 +514,38 @@ def verify_linux_bundling(staging_dir: Path, verbose: bool = False) -> None:
         )
 
 
+def verify_filament_payload(staging_dir: Path) -> None:
+    """Fail release packaging if the private runtime was omitted."""
+    if sys.platform == "darwin":
+        runtime = find_macos_app_bundle(staging_dir) / "Contents" / "MacOS" / "filament"
+        bridge = "libtonatiuhpp-filament-bridge.dylib"
+    elif sys.platform.startswith("win"):
+        runtime = staging_dir / "bin" / "filament"
+        bridge = "tonatiuhpp-filament-bridge.dll"
+    else:
+        runtime = staging_dir / "bin" / "filament"
+        bridge = "libtonatiuhpp-filament-bridge.so"
+    files = [runtime / bridge, runtime / "notices" / "LICENSE",
+             runtime / "notices" / "UPSTREAM-NOTICES.txt"]
+    files.extend(runtime / f"{name}.filamat" for name in
+                 ("heliostat", "transparent", "grid", "mirror", "hud"))
+    if sys.platform.startswith("linux"):
+        files.extend(staging_dir / "lib" / name for name in
+                     ("libc++.so.1", "libc++abi.so.1"))
+    for path in files:
+        if not path.is_file() or not path.stat().st_size:
+            raise SystemExit(f"Missing Filament release payload: {path}")
+    if not any((runtime / "notices").glob("upstream-*")):
+        raise SystemExit(f"No vendored notice files in {runtime}")
+    # Native release payloads must not carry a dormant compatibility DLL
+    # or shared library from a stale installation/build tree.
+    legacy = re.compile(r"^(?:lib)?(?:coin(?:3d)?|soqt|simage)[0-9._-]*(?:\.dll|\.dylib|\.so(?:\.[0-9]+)*)$", re.IGNORECASE)
+    for path in staging_dir.rglob("*"):
+        if (path.is_file() or path.is_symlink()) and legacy.fullmatch(path.name):
+            raise SystemExit(f"Legacy runtime in native Filament payload: {path}")
+    print(f"Filament release payload present (no Coin/SoQt/simage binaries): {runtime}")
+
+
 def main() -> None:
     args = parse_args()
     repo_root = Path(__file__).resolve().parents[1]
@@ -575,6 +625,9 @@ def main() -> None:
         if args.verbose:
             print("Verifying Linux Qt runtime bundling in staged output")
         verify_linux_bundling(staging_dir, verbose=args.verbose)
+
+    if args.require_filament:
+        verify_filament_payload(staging_dir)
 
     copy_tree(staging_dir, package_data_dir, verbose=args.verbose)
 

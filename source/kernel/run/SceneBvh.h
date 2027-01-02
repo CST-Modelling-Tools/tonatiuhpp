@@ -1,57 +1,42 @@
 #pragma once
 
-#include <cstddef>
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
 #include "kernel/TonatiuhKernel.h"
 #include "kernel/run/InstanceNode.h"
-#include "libraries/math/3D/Box3D.h"
+#include "libraries/simulation/PreparedScene.h"
 
-class Ray;
+class SceneLayoutAdapter;
 
-// Immutable, per-prepared-trace spatial index. Leaves borrow the canonical
-// InstanceNode occurrences; neither their identity nor their ownership changes.
+// Authored-model adapter. Only this boundary knows InstanceNode identity;
+// the numerical scene owns its geometry/resources and performs all traversal.
 class TONATIUH_KERNEL SceneBvh
 {
 public:
     explicit SceneBvh(const InstanceNode* layoutRoot);
-
-    // A BVH is constructed even for a single shape; empty scenes have no hits.
-    bool isActive() const { return !m_nodes.empty(); }
-    std::size_t shapeCount() const { return m_leaves.size(); }
+    explicit SceneBvh(SceneLayoutAdapter& adapter);
+    ~SceneBvh();
+    SceneBvh(const SceneBvh&) = delete;
+    SceneBvh& operator=(const SceneBvh&) = delete;
+    bool isActive() const { return m_scene->isActive(); }
+    std::size_t shapeCount() const { return m_scene->shapeCount(); }
     bool findNearestHit(const Ray& ray, InstanceNode::Intersection& hit) const;
 
+    const PreparedScene& preparedScene() const { return *m_scene; }
+    InstanceNode* instanceFor(OccurrenceId id, InstanceNode* sun = nullptr) const;
+    OccurrenceId idFor(const InstanceNode* instance, const InstanceNode* sun = nullptr) const;
+
 private:
-    struct Leaf
+    struct Builder;
+    void initialize(SceneLayoutAdapter& adapter);
+    struct Identity
     {
-        const InstanceNode* instance = nullptr;
-        vec3d center;
-        std::size_t originalOrder = 0;
+        InstanceNode* instance;
+        MaterialRT* material;
     };
-
-    struct Node
-    {
-        Box3D box;
-        std::size_t begin = 0;
-        std::size_t end = 0;
-        int left = -1;
-        int right = -1;
-        bool isLeaf() const { return left < 0; }
-    };
-
-    struct CentroidLess
-    {
-        int axis = 0;
-        bool operator()(const Leaf& a, const Leaf& b) const;
-    };
-
-    bool collect(const InstanceNode* instance);
-    int buildNode(std::size_t begin, std::size_t end);
-    bool traverse(int nodeIndex, const Ray& ray,
-                  InstanceNode::Intersection& best,
-                  std::size_t& bestOrder) const;
-
-    const InstanceNode* m_layoutRoot = nullptr;
-    std::vector<Leaf> m_leaves;
-    std::vector<Node> m_nodes;
+    std::vector<Identity> m_identities; // ID = index + 2
+    std::unordered_map<const InstanceNode*, OccurrenceId> m_ids;
+    std::unique_ptr<PreparedScene> m_scene;
 };

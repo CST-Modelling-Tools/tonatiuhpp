@@ -221,7 +221,7 @@
       TIMEOUT 60
     )
 
-    set(_phase_timing_expected "${TONATIUHPP_ENABLE_PHASE_TIMING}")
+    set(_phase_timing_expected OFF)
     if(TONATIUHPP_TEST_EXECUTABLE)
       set(_phase_timing_expected "SKIP")
     endif()

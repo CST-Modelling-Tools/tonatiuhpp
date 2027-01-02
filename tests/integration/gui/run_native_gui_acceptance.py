@@ -517,6 +517,9 @@ def run_acceptance(args: argparse.Namespace) -> Path:
                      "TONATIUHPP_TEST_PHOTON_FILE_DATA_FAULT"):
             env.pop(name, None)
         env.update({
+            # These existing acceptance cases exercise the Coin/SoQt native
+            # widget. Use the same public compatibility override as users.
+            "TONATIUHPP_VIEWPORT": "coin",
             "TONATIUHPP_NATIVE_GUI_REPORT": str(root / "native_report.json"),
             "TONATIUHPP_NATIVE_GUI_MODE": args.mode,
             "TONATIUHPP_NATIVE_GUI_EXPORT_DIR": str(export_dir),

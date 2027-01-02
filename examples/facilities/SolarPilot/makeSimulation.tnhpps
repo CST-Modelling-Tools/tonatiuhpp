@@ -1,4 +1,9 @@
-var wMax = 70004*6.00*4.28*1000; // count*width*height*irradiance
+// Run on the scene produced by makeField, including the 100-mirror sample.
+var mirrorCount = tn.listSceneNodes().filter(function(node) {
+	return node.kind === "surface" && node.url.indexOf("//Node/Script/Heliostats/") === 0;
+}).length;
+if (mirrorCount === 0) throw new Error("Load the SolarPILOT field before simulation");
+var wMax = mirrorCount*6.00*4.28*1000; // count*width*height*irradiance
 
 print("azimuth [deg], elevation[deg], efficiency");
 for (var azimuth = 0; azimuth <= 360; azimuth += 10) {

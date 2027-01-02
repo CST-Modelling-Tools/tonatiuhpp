@@ -1,0 +1,68 @@
+#Inventor V2.1 ascii
+
+# Same diffuse/ambient display colors, different optical class hints.
+# Native viewer must not change any scientific material or authored pose.
+TSceneKit {
+  version "2020"
+  world WorldKit {
+    sun SunKit { position SunPosition { azimuth 180 elevation 55 } }
+    terrain TerrainKit { grid GridNode { min -14 -10 0 max 14 10 0 } }
+  }
+  group DEF Node TSeparatorKit {
+    group Group {
+      DEF PlanarMirror TSeparatorKit {
+        transform TTransform { translation -9 0 2 rotation 1 0 0 20 }
+        group Group {
+          DEF Shape TShapeKit {
+            shapeRT ShapePlanar {}
+            profileRT ProfileBox { uSize 4 vSize 4 }
+            materialRT MaterialSpecular { reflectivity 1 slope 0.0015 }
+            material DEF BlueGrey MaterialGL {
+              ambientColor 0.65 0.72 0.79
+              diffuseColor 0.05 0.05 0.05
+              specularColor 0.3 0.25 0.2
+              shininess 0.5
+            }
+          }
+        }
+      }
+      DEF CurvedMirror TSeparatorKit {
+        transform TTransform { translation -3 0 2 rotation 1 0 0 20 }
+        group Group {
+          DEF Shape TShapeKit {
+            shapeRT ShapeParabolic { fX 5 fY 5 }
+            profileRT ProfileBox { uSize 4 vSize 4 }
+            materialRT MaterialSpecular { reflectivity 0.8 slope 0.02 }
+            material USE BlueGrey
+          }
+        }
+      }
+      DEF MattePanel TSeparatorKit {
+        transform TTransform { translation 3 0 2 rotation 1 0 0 20 }
+        group Group {
+          DEF Shape TShapeKit {
+            shapeRT ShapePlanar {}
+            profileRT ProfileBox { uSize 4 vSize 4 }
+            materialRT MaterialAbsorber {}
+            material USE BlueGrey
+          }
+        }
+      }
+      DEF TranslucentPanel TSeparatorKit {
+        transform TTransform { translation 9 0 2 rotation 1 0 0 20 }
+        group Group {
+          DEF Shape TShapeKit {
+            shapeRT ShapePlanar {}
+            profileRT ProfileBox { uSize 4 vSize 4 }
+            materialRT MaterialSpecular {}
+            material MaterialGL {
+              ambientColor 0.65 0.72 0.79
+              diffuseColor 0.05 0.05 0.05
+              transparency 0.25
+            }
+          }
+        }
+      }
+    }
+  }
+}

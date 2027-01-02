@@ -1,5 +1,5 @@
 #include "SimulationSession.h"
-#include "core/PhaseTiming.h"
+
 
 #include <utility>
 
@@ -45,7 +45,6 @@ bool SimulationSession::beginPreparation(QString* error)
 
 bool SimulationSession::prepareGui(const GuiTracePreparationInput& input, QString* error)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "prepare_gui");
     if (!beginPreparation(error))
         return false;
     PreparedTraceContext prepared;
@@ -62,7 +61,6 @@ bool SimulationSession::prepareGui(const GuiTracePreparationInput& input, QStrin
 
 bool SimulationSession::prepareHeadless(const HeadlessTracePreparationInput& input, QString* error)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "prepare_headless");
     if (!beginPreparation(error))
         return false;
     PreparedTraceContext prepared;
@@ -110,7 +108,6 @@ bool SimulationSession::waitForFinished(QString* error)
 
     QString workerError;
     const bool workersSucceeded = m_executor.waitForFinished(m_execution.get(), &workerError);
-    TONATIUHPP_PHASE_SCOPE(finalize, "session_finalize");
     m_completedRays = m_execution->fullyCompletedRays;
     m_completedChunks = m_execution->fullyCompletedChunks;
     m_result.energyBudget = m_execution->energyBudget;

@@ -1,0 +1,67 @@
+material {
+    name : ViewportIndicators,
+    shadingModel : unlit,
+    blending : transparent,
+    culling : none,
+    depthWrite : false,
+    depthCulling : true,
+    variantFilter : [ fog ],
+    parameters : [
+        { type : float4, name : tint },
+        { type : float, name : skyMode },
+        { type : float3, name : angularForward },
+        { type : float3, name : angularRight },
+        { type : float3, name : angularUp },
+        { type : float3, name : sunDirection },
+        { type : float4, name : daylight }
+    ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        if (materialParams.skyMode < 0.5) {
+            material.baseColor = materialParams.tint;
+            return;
+        }
+        // Canonical +Z-up angular rays, independent of plant projection,
+        // camera location, and world clip planes. The compass uses the
+        // inverse of this same map in GeographicDirections.h.
+        highp vec2 p = 2.0 * getNormalizedViewportCoord().xy - 1.0;
+        highp vec3 d = normalize(materialParams.angularForward +
+            p.x * materialParams.angularRight + p.y * materialParams.angularUp);
+        highp float z = d.z;
+        highp float mu = clamp(dot(d, materialParams.sunDirection), -1.0, 1.0);
+        float day = materialParams.daylight.x;
+        float twilight = materialParams.daylight.y;
+        float warm = materialParams.daylight.z;
+        // Cool engineering palette: glacier-blue horizon (#B7D4EB),
+        // atmospheric-blue zenith (#457DB8). Display RGB targets only;
+        // never used for mirror IBL or optics.
+        const vec3 horizonSky = vec3(183.0, 212.0, 235.0) / 255.0;
+        const vec3 zenithSky = vec3(69.0, 125.0, 184.0) / 255.0;
+        vec3 upper = mix(horizonSky, zenithSky,
+            smoothstep(0.0, 0.87, max(z, 0.0)));
+        upper = mix(upper, vec3(0.91, 0.61, 0.40),
+            twilight * 0.55 * (1.0 - smoothstep(0.0, 0.35, max(z, 0.0))));
+        vec3 glow = mix(vec3(0.18, 0.15, 0.09), vec3(0.29, 0.12, 0.035), warm);
+        upper = mix(vec3(0.012, 0.020, 0.045),
+            clamp(upper + glow * pow(max(mu, 0.0), 16.0), 0.0, 1.0), day);
+        // Steel blue (#536C88) fades into midnight blue (#192B42).
+        // This stylized background is not authored terrain.
+        const vec3 horizonGround = vec3(83.0, 108.0, 136.0) / 255.0;
+        const vec3 nadirGround = vec3(25.0, 43.0, 66.0) / 255.0;
+        vec3 lower = mix(horizonGround, nadirGround,
+            smoothstep(0.0, 0.65, max(-z, 0.0)));
+        lower = mix(vec3(0.035, 0.061, 0.10), lower, day);
+        // Only a pixel-sized transition: the horizon is exactly z == 0.
+        highp float edge = max(fwidth(z) * 0.5, 0.000001);
+        vec3 color = mix(lower, upper, smoothstep(-edge, edge, z));
+        // One visual solar disc, at the same direction and angular radius
+        // as the SUN light. It is not part of the reflection cube.
+        if (materialParams.daylight.w > 0.5 && z > 0.0) {
+            float disc = smoothstep(0.9999872, 0.9999912, mu);
+            color = mix(color, vec3(1.0, 0.97, 0.85), disc);
+        }
+        material.baseColor = vec4(color, 1.0);
+    }
+}

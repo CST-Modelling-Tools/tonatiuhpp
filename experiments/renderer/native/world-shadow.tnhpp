@@ -1,0 +1,48 @@
+#Inventor V2.1 ascii
+
+# North Sun at 45 degrees: rays propagate south and down.
+# H0 ground shadow center (0,0,0), H0 projection onto the H1
+# plane is centered (0,2,2), overlapping H1 by 6*3.28 = 19.68 m2.
+TSceneKit {
+  version "2020"
+  world WorldKit {
+    camera TCameraKit { position 5 -25 25 rotation 0 -45 angle 45 perspective TRUE orthographicHeight 32 }
+    sun SunKit { position SunPosition { azimuth 0 elevation 45 } }
+    terrain TerrainKit {
+      grid GridNode {
+        min -15.7 -15.4 0
+        max 15.6 15.8 0
+        steps 1 1 1
+        divisions 5 5 5
+      }
+    }
+  }
+  group DEF Node TSeparatorKit {
+    group Group {
+      DEF H0 TSeparatorKit {
+        transform TTransform { translation 0 4 4 }
+        group Group {
+          DEF Panel TShapeKit {
+            shapeRT ShapePlanar {}
+            profileRT ProfileBox { uSize 6 vSize 4.28 }
+            materialRT MaterialAbsorber {}
+            material MaterialGL {
+              ambientColor 0.65 0.72 0.79
+              diffuseColor 0.05 0.05 0.05
+              specularColor 0.3 0.25 0.2
+              shininess 0.5
+            }
+          }
+        }
+      }
+      DEF H1 TSeparatorKit {
+        transform TTransform { translation 0 1 2 }
+        group Group { USE Panel }
+      }
+      DEF H2 TSeparatorKit {
+        transform TTransform { translation 10 2 2 }
+        group Group { USE Panel }
+      }
+    }
+  }
+}

@@ -30,17 +30,7 @@ SunShapePillbox::~SunShapePillbox()
 
 vec3d SunShapePillbox::generateRay(Random& rand) const
 {
-    double phi = gcf::TwoPi*rand.RandomDouble();
-    double sinTheta = m_sinThetaMax*sqrt(rand.RandomDouble());
-    double cosTheta = sqrt(1. - sinTheta*sinTheta);
-    double cosPhi = cos(phi);
-    double sinPhi = sin(phi);
-
-    return vec3d(
-        sinTheta*cosPhi,
-        sinTheta*sinPhi,
-        cosTheta
-    );
+    return PillboxDistribution(thetaMax.getValue(), m_sinThetaMax).generateRay(rand);
 }
 
 double SunShapePillbox::getThetaMax() const
@@ -50,9 +40,7 @@ double SunShapePillbox::getThetaMax() const
 
 double SunShapePillbox::shape(double theta) const
 {
-    if (std::abs(theta) > thetaMax.getValue())
-        return 0;
-    return 1.;
+    return PillboxDistribution(thetaMax.getValue(), m_sinThetaMax).shape(theta);
 }
 
 SoNode* SunShapePillbox::copy(SbBool copyConnections) const
@@ -68,4 +56,9 @@ void SunShapePillbox::onSensor(void* data, SoSensor*)
 {
     SunShapePillbox* sun = (SunShapePillbox*) data;
     sun->m_sinThetaMax = sin(sun->thetaMax.getValue());
+}
+
+std::unique_ptr<const SolarDistribution> SunShapePillbox::prepareDistribution() const
+{
+    return std::make_unique<PillboxDistribution>(thetaMax.getValue(), m_sinThetaMax);
 }

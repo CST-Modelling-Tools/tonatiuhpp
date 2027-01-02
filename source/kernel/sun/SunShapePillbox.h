@@ -15,6 +15,7 @@ public:
     vec3d generateRay(Random& rand) const;
     double getThetaMax() const;
     double shape(double theta) const;
+    std::unique_ptr<const SolarDistribution> prepareDistribution() const override;
 
     SoSFDouble thetaMax;
 

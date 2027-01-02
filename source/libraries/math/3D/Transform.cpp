@@ -3,6 +3,7 @@
 #include "math/gcf.h"
 #include "Ray.h"
 #include "Box3D.h"
+#include <stdexcept>
 
 const Transform Transform::Identity(new Matrix4x4);
 
@@ -59,6 +60,14 @@ Transform::Transform(const std::shared_ptr<Matrix4x4>& mdir, const std::shared_p
     m_minv(minv)
 {
 
+}
+
+Transform Transform::detached() const
+{
+    if (!m_mdir || !m_minv)
+        throw std::domain_error("Cannot copy an unresolved transform.");
+    return Transform(std::make_shared<Matrix4x4>(*m_mdir),
+                     std::make_shared<Matrix4x4>(*m_minv));
 }
 
 vec3d Transform::getScales() const

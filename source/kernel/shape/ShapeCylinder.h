@@ -17,6 +17,7 @@ public:
 
     static void initClass();
     ShapeCylinder();
+    std::shared_ptr<const SurfaceGeometry> prepareShape() const override;
 
     ProfileRT* getDefaultProfile() const;
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "core/PhaseTiming.h"
+
 
 #include <cmath>
 #include <limits>
@@ -29,9 +29,8 @@ inline bool fail(QString* error, const QString& message)
 
 inline bool write(const QString& fileName, const Matrix2D<double>& bins,
                   const Box2D& box, bool withCoords,
-                  QString* error = nullptr)
+                  QString* error = nullptr, const QString& uUnit = "m", const QString& vUnit = "m")
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "flux_tsv_write");
     if (error)
         error->clear();
     if (fileName.trimmed().isEmpty())
@@ -62,7 +61,7 @@ inline bool write(const QString& fileName, const Matrix2D<double>& bins,
     out.setRealNumberNotation(QTextStream::SmartNotation);
     out.setRealNumberPrecision(std::numeric_limits<double>::max_digits10);
     if (withCoords) {
-        out << "x(m)\ty(m)\tFlux(W/m2)\n";
+        out << "x(" << uUnit << ")\ty(" << vUnit << ")\tFlux(W/m2)\n";
         for (int r = 0; r < bins.rows(); ++r) {
             for (int c = 0; c < bins.cols(); ++c)
                 out << box.min().x + uStep * (r + 0.5) << "\t"

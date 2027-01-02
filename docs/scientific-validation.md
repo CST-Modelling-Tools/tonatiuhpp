@@ -1,5 +1,10 @@
 # Scientific validation of the current codebase
 
+## v0.2.0.0 native scientific acceptance
+
+The maintainer accepted a fresh 500-million-ray candidate against v0.1.8.32 and the intact historical reference. Cross-version grids intentionally differ after the native architecture migration; power and peak pass the established tolerances, and independent cellwise metrics plus exact within-version reproducibility are recorded in [the v0.2.0.0 acceptance record](release-acceptance-v0.2.0.0.md). Do not overwrite or regenerate either historical reference.
+
+
 ## What must remain stable
 
 Scientific refactoring must preserve the accepted scene interpretation, sun and tracker preparation, ray propagation, random-number streams, photon records, cancellation behavior, and flux/power normalization unless a separately approved physics change explicitly changes the reference.

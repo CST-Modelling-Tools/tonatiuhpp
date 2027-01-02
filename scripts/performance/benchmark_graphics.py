@@ -280,10 +280,8 @@ def run_case(gui, scene, folder, count, shadows, frames, timeout,
                TONATIUHPP_GRAPHICS_COUNT=str(count),
                TONATIUHPP_GRAPHICS_FRAMES=str(frames),
                TONATIUHPP_GRAPHICS_SHADOWS=shadows)
-    if diagnostics:
-        env["TONATIUHPP_CONSTRUCTION_DIAGNOSTICS"] = "1"
     if render_diagnostics:
-        env["TONATIUHPP_GRAPHICS_RENDER_DIAGNOSTICS"] = "1"
+        raise ValueError("Internal OpenGL action diagnostics were removed; use an external profiler")
     if instancing_probe:
         env["TONATIUHPP_GRAPHICS_INSTANCING_PROBE"] = "1"
         env["TONATIUHPP_GRAPHICS_PROBE_SURFACE"] = surface
@@ -361,6 +359,8 @@ def main():
     parser.add_argument("--instancing-probe", action="store_true",
                         help="Additional isolated GL submission experiment; requires shadows off")
     args = parser.parse_args()
+    if args.render_diagnostics:
+        parser.error("--render-diagnostics was retired; use an external graphics profiler")
     if args.instancing_probe and args.shadows != ["off"]:
         parser.error("--instancing-probe requires --shadows off")
     if (any(n < 1 or n > 100000 for n in args.counts) or len(set(args.counts)) != len(args.counts)

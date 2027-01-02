@@ -1,12 +1,17 @@
 #include "SceneLoader.h"
-#include "core/PhaseTiming.h"
+
 
 #include <Inventor/SoDB.h>
 #include <Inventor/SoInput.h>
+#include <Inventor/actions/SoWriteAction.h>
 #include <Inventor/fields/SoSFString.h>
 #include <Inventor/nodes/SoSeparator.h>
 
 #include <QFile>
+#include <QFileInfo>
+#include <QDir>
+#include <QTemporaryFile>
+#include "libraries/project/ProjectDocument.h"
 
 #include "kernel/scene/TSceneKit.h"
 
@@ -48,7 +53,6 @@ void LoadedScene::reset(TSceneKit* scene)
 
 bool SceneLoader::readFile(const QString& fileName, LoadedScene* scene, QString* errorMessage)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "scene_load");
     if (scene)
         scene->reset();
 
@@ -93,4 +97,38 @@ bool SceneLoader::readFile(const QString& fileName, LoadedScene* scene, QString*
     separator->removeChild(loadedScene);
     separator->unref();
     return true;
+}
+
+bool SceneLoader::writeFile(const QString& fileName, TSceneKit* scene,
+                            bool replaceExisting, bool verifyScene, QString* errorMessage)
+{
+    if (!scene)
+        return sceneLoadFail(errorMessage, "No active scene to save.");
+    const QFileInfo destination(fileName);
+    if (!replaceExisting && destination.exists())
+        return sceneLoadFail(errorMessage, "Destination already exists; refusing to overwrite.");
+    QTemporaryFile temporary(destination.absoluteDir().filePath(".tonatiuhpp-scene-XXXXXX.tnhpp"));
+    if (!temporary.open())
+        return sceneLoadFail(errorMessage, temporary.errorString());
+    const QString temporaryName = temporary.fileName();
+    temporary.close();
+
+    SoWriteAction action;
+    const QByteArray encoded = QFile::encodeName(temporaryName);
+    if (!action.getOutput()->openFile(encoded.constData()))
+        return sceneLoadFail(errorMessage, "Cannot open temporary scene for serialization.");
+    action.getOutput()->setBinary(false);
+    action.getOutput()->setFloatPrecision(6); // historical project precision
+    action.apply(scene);
+    action.getOutput()->closeFile();
+
+    ProjectDocument document;
+    if (!document.read(temporaryName, errorMessage))
+        return false;
+    if (verifyScene) {
+        LoadedScene verified;
+        if (!readFile(temporaryName, &verified, errorMessage))
+            return false;
+    }
+    return document.write(fileName, replaceExisting, errorMessage);
 }

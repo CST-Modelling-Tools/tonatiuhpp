@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "kernel/random/StandardRandom.h"
+#include "libraries/random/StandardRandom.h"
 
 #include <array>
 #include <cstdint>

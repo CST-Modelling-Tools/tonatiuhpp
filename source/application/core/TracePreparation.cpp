@@ -1,5 +1,5 @@
 #include "TracePreparation.h"
-#include "core/PhaseTiming.h"
+
 
 #include <stdexcept>
 #include <type_traits>
@@ -12,7 +12,9 @@
 #include "kernel/photons/PhotonsBuffer.h"
 #include "kernel/run/InstanceNode.h"
 #include "kernel/run/SceneBvh.h"
+#include "kernel/run/SceneLayoutAdapter.h"
 #include "kernel/scene/TSceneKit.h"
+#include "kernel/scene/TSeparatorKit.h"
 #include "kernel/scene/TShapeKit.h"
 #include "kernel/sun/SunAperture.h"
 #include "kernel/sun/SunKit.h"
@@ -107,12 +109,12 @@ PreparedTraceContext& PreparedTraceContext::operator=(PreparedTraceContext&&) no
 
 double PreparedTraceContext::sunApertureArea() const
 {
-    return m_sunAperture ? m_sunAperture->getArea() : 0.;
+    return m_illumination ? m_illumination->aperture.getArea() : 0.;
 }
 
 double PreparedTraceContext::irradiance() const
 {
-    return m_sunPosition ? m_sunPosition->irradiance.getValue() : 0.;
+    return m_illumination ? m_illumination->irradiance : 0.;
 }
 
 double PreparedTraceContext::powerPerRay() const
@@ -126,26 +128,42 @@ double PreparedTraceContext::powerPerRay() const
 // PreparedTraceContext; this method never creates an extra instance tree.
 bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
                                             SunKit* sunKit,
+                                            SunShape* sunShape,
+                                            AirTransmission* tracingAir,
+                                            SunAperture* sunAperture,
+                                            SunPosition* sunPosition,
                                             const SimulationConfig& configuration,
                                             const TracePreparationProgress& progress,
                                             const QString& invalidBoundsMessage,
                                             bool sunTransformBeforeSampling,
+                                            bool reuseLiveLayout,
                                             PreparedTraceContext* context,
                                             QString* errorMessage)
 {
     // The adapters validate the configuration and resolve the sun before
     // scene synchronization, preserving their original initialization order.
     reportProgress(progress, "Updating ray-tracing instance tree.");
-    TONATIUHPP_PHASE_SCOPE(transforms, "instance_transforms");
-    prepared.m_layoutRoot->updateTree(Transform::Identity);
-    TONATIUHPP_PHASE_END(transforms);
-    const Box3D& layoutBox = prepared.m_layoutRoot->getBox();
-    if (!layoutBox.isValid())
-        return fail(errorMessage, invalidBoundsMessage);
-
-    reportProgress(progress, "Sizing sun aperture.");
-    TONATIUHPP_PHASE_SCOPE(aperture, "sun_aperture");
-    sunKit->setBox(layoutBox);
+    std::shared_ptr<SceneLayoutAdapter> layout;
+    try {
+        if (reuseLiveLayout) {
+            reportProgress(progress, "Sizing sun aperture.");
+            layout = sunKit->sizeFromLiveLayout(*prepared.m_layoutRoot);
+            if (!layout)
+                return fail(errorMessage, invalidBoundsMessage);
+        } else {
+            // Headless callers retain a fresh, run-scoped scientific document.
+            layout = std::make_shared<SceneLayoutAdapter>(
+                prepared.m_layoutRoot, SceneLayoutAdapter::Placement::ResolveLocal);
+            layout->resolveAndProject(Transform::Identity);
+            const Box3D& layoutBox = layout->layout().bounds();
+            if (!layoutBox.isValid())
+                return fail(errorMessage, invalidBoundsMessage);
+            reportProgress(progress, "Sizing sun aperture.");
+            sunKit->setBox(layoutBox);
+        }
+    } catch (const std::exception& error) {
+        return fail(errorMessage, QString::fromUtf8(error.what()));
+    }
 
     // Preserve historical observable ordering: headless assigns the sun
     // transform before findTexture; GUI assigns it only after success.
@@ -155,32 +173,48 @@ bool TracePreparation::prepareResolvedTrace(PreparedTraceContext&& prepared,
     }
 
     reportProgress(progress, "Finding sun aperture cells.");
-    if (!sunKit->findTexture(configuration.sunWidthDivisions,
-                             configuration.sunHeightDivisions, prepared.m_layoutRoot))
+    ScientificWorld world;
+    world.worldToSun = sunKit->worldToSun();
+    world.irradiance = sunPosition->irradiance.getValue();
+    world.trackable = sunPosition->trackable.getValue();
+    world.disabledPaths = QString(sunAperture->disabledNodes.getValue().getString()).split(";", Qt::SkipEmptyParts);
+    world.solar = sunShape->prepareDistribution();
+    if (!world.solar) return fail(errorMessage, "Sun distribution preparation failed.");
+    if (tracingAir) {
+        world.air = tracingAir->prepareTransmission();
+        if (!world.air) return fail(errorMessage, "Atmospheric transmission preparation failed.");
+    }
+    try {
+        layout->document().setWorld(std::move(world));
+        prepared.m_illumination = layout->document().prepareResolvedIllumination(
+            configuration.sunWidthDivisions, configuration.sunHeightDivisions,
+            tgf::makeTransform(sunKit->m_transform));
+    } catch (const std::exception& error) {
+        return fail(errorMessage, QString::fromUtf8(error.what()));
+    }
+    if (!prepared.m_illumination)
         return fail(errorMessage, "There are no surfaces defined for ray tracing.");
+    // The Coin solar aperture is only a projection of the prepared value.
+    sunAperture->projectPrepared(prepared.m_illumination->aperture);
 
     if (!sunTransformBeforeSampling) {
         prepared.m_sunInstance->setNode(sunKit);
         prepared.m_sunInstance->setTransform(tgf::makeTransform(sunKit->m_transform));
     }
 
-    TONATIUHPP_PHASE_END(aperture);
 
     // Build once after final world transforms and tracker synchronization.
     // Invalid/nonconservative boxes are a preparation error, never a hidden
     // switch back to recursive authored-tree traversal.
-    TONATIUHPP_PHASE_SCOPE(bvh, "bvh_build");
     try {
-        prepared.m_sceneBvh = std::make_unique<SceneBvh>(prepared.m_layoutRoot);
+        prepared.m_sceneBvh = std::make_unique<SceneBvh>(*layout);
     } catch (const std::domain_error& error) {
         return fail(errorMessage, QString::fromUtf8(error.what()));
     }
-    TONATIUHPP_PHASE_END(bvh);
     if (!prepared.m_sceneBvh->isActive())
         return fail(errorMessage, "Scene BVH contains no traceable shape occurrences.");
 
     if (!configuration.surfacePowerTargets.empty()) {
-        TONATIUHPP_PHASE_SCOPE(selection, "surface_power_selection");
         QHash<QString, QPair<const InstanceNode*, int>> matches;
         for (const auto& target : configuration.surfacePowerTargets) {
             if (target.surfaceUrl.isEmpty())
@@ -231,30 +265,34 @@ bool TracePreparation::prepareGuiTrace(const GuiTracePreparationInput& input,
 
     PreparedTraceContext prepared;
     SunKit* sunKit = nullptr;
-    if (!resolveSun(input.scene, &sunKit, &prepared.m_sunShape, &prepared.m_sunAperture,
-                    &prepared.m_sunPosition, errorMessage))
+    SunShape* sunShape = nullptr;
+    SunAperture* sunAperture = nullptr;
+    SunPosition* sunPosition = nullptr;
+    if (!resolveSun(input.scene, &sunKit, &sunShape, &sunAperture,
+                    &sunPosition, errorMessage))
         return false;
+
+    if (input.layoutRoot->getNode() != input.scene->getLayout())
+        return fail(errorMessage, "GUI occurrence tree does not match the authored layout.");
 
     // GUI owns the tree and sun instance; synchronization updates its scene
     // before the one shared analytical preparation pipeline runs.
     if (input.synchronizeScene) {
-        TONATIUHPP_PHASE_SCOPE(sync, "gui_scene_sync");
         input.synchronizeScene();
     }
 
     prepared.m_scene = input.scene;
     prepared.m_layoutRoot = input.layoutRoot;
     prepared.m_sunInstance = input.sunInstance;
-    prepared.m_tracingAir = input.tracingAir;
     prepared.m_photonBuffer = input.photonBuffer;
     prepared.m_exportSurfaceList = input.exportSurfaceList;
     prepared.m_hitCallback = input.hitCallback;
     prepared.m_historyCallback = input.historyCallback;
 
-    return prepareResolvedTrace(std::move(prepared), sunKit, input.configuration,
+    return prepareResolvedTrace(std::move(prepared), sunKit, sunShape, input.tracingAir, sunAperture, sunPosition, input.configuration,
                                 TracePreparationProgress(),
                                 "GUI scene has no valid analytical ray-tracing bounds.",
-                                false, context, errorMessage);
+                                false, true, context, errorMessage);
 }
 
 bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput& input,
@@ -268,8 +306,11 @@ bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput&
 
     PreparedTraceContext prepared;
     SunKit* sunKit = nullptr;
-    if (!resolveSun(input.scene, &sunKit, &prepared.m_sunShape, &prepared.m_sunAperture,
-                    &prepared.m_sunPosition, errorMessage))
+    SunShape* sunShape = nullptr;
+    SunAperture* sunAperture = nullptr;
+    SunPosition* sunPosition = nullptr;
+    if (!resolveSun(input.scene, &sunKit, &sunShape, &sunAperture,
+                    &sunPosition, errorMessage))
         return false;
 
     reportProgress(input.progress, "Preparing scene.");
@@ -277,7 +318,6 @@ bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput&
     // whether to initialize trackers before building the instance tree.
     if (input.updateTrackers) {
         reportProgress(input.progress, "Updating solar trackers.");
-        TONATIUHPP_PHASE_SCOPE(trackers, "tracker_update");
         input.scene->updateParents();
         input.scene->updateTrackers();
     }
@@ -288,7 +328,6 @@ bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput&
     // keeps PhotonsFile's surface-pointer IDs stable across sessions.
     SceneInstanceTree* instanceTree = input.borrowedInstanceTree;
     if (!instanceTree) {
-        TONATIUHPP_PHASE_SCOPE(tree, "instance_tree_build");
         prepared.m_ownedInstanceTree = SceneInstanceBuilder::build(input.scene);
         instanceTree = &prepared.m_ownedInstanceTree;
     }
@@ -318,16 +357,16 @@ bool TracePreparation::prepareHeadlessTrace(const HeadlessTracePreparationInput&
     AirTransmission* air = static_cast<AirTransmission*>(
         input.scene->getPart("world.air.transmission", false));
     // Retain the original headless policy through the shared helper.
-    prepared.m_tracingAir = effectiveTracingAir(air);
+    AirTransmission* tracingAir = effectiveTracingAir(air);
 
     prepared.m_photonBuffer = input.photonBuffer;
     prepared.m_hitCallback = input.hitCallback;
     prepared.m_historyCallback = input.historyCallback;
 
-    return prepareResolvedTrace(std::move(prepared), sunKit, input.configuration,
+    return prepareResolvedTrace(std::move(prepared), sunKit, sunShape, tracingAir, sunAperture, sunPosition, input.configuration,
                                 input.progress,
                                 "Scene layout has no valid ray-tracing bounds. Check that it contains ray-traceable surfaces with shape and profile data.",
-                                true, context, errorMessage);
+                                true, false, context, errorMessage);
 }
 
 void TracePreparation::initializeResult(const PreparedTraceContext& context, RayTraceExecutorResult* result)

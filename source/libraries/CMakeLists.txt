@@ -14,13 +14,6 @@ set(HEADERS
     TonatiuhLibraries.h 
     auxiliary/tiny_obj_loader.h 
     auxiliary/Trace.h 
-    Coin3D/ContainerEditorMFVec2.h 
-    Coin3D/ContainerViewerMFVec2.h 
-    Coin3D/DoubleValuesDelegate.h 
-    Coin3D/FieldEditor.h 
-    Coin3D/MFVec2.h 
-    Coin3D/UserMField.h 
-    Coin3D/UserSField.h 
     DistMesh/PolygonMesh.h 
     DistMesh/constants.h 
     DistMesh/delaunator.h 
@@ -45,7 +38,37 @@ set(HEADERS
     math/3D/Transform3D.h
     math/3D/vec3d.h
     math/gcf.h
-    QCustomPlot/qcustomplot.h
+    geometry/DifferentialGeometry.h
+    geometry/ProfileGeometry.h
+    geometry/SurfaceGeometry.h
+    geometry/MeshTriangle.h
+    geometry/MeshBvh.h
+    geometry/TriangleMeshGeometry.h
+    optics/MaterialInteraction.h
+    optics/OpticalMaterial.h
+    random/RussianRoulette.h
+    optics/AtmosphericTransmission.h
+    optics/SolarDistribution.h
+    random/Random.h
+    random/StandardRandom.h
+    simulation/ScientificLayout.h
+    project/PhotonFileWriter.h
+    project/PhotonDataAppend.h
+    project/PhotonFileOptions.h
+    project/NativeProjectEditor.h
+    project/ProjectDocument.h
+    project/ScientificProjectReader.h
+    simulation/ScientificDocument.h
+    simulation/ScientificWorld.h
+    simulation/PreparedScene.h
+    simulation/ScientificRayTracer.h
+    simulation/ScientificTraceExecutor.h
+    simulation/SurfacePowerCounts.h
+    simulation/RayEnergyBudget.h
+    simulation/RayHistoryTermination.h
+    tracking/ArmatureJoint.h
+    tracking/TrackerSolvers.h
+    sun/PreparedSunAperture.h
     sun/sunpos.h
 )
 
@@ -53,12 +76,6 @@ set(HEADERS
 set(SOURCES 
     auxiliary/Trace.cpp
     auxiliary/tiny_obj_loader.cpp
-    Coin3D/ContainerEditorMFVec2.cpp
-    Coin3D/ContainerViewerMFVec2.cpp
-    Coin3D/DoubleValuesDelegate.cpp
-    Coin3D/MFVec2.cpp
-    Coin3D/UserMField.cpp
-    Coin3D/UserSField.cpp
     DistMesh/PolygonMesh.cpp
     DistMesh/distance_function.cpp
     DistMesh/distmesh.cpp
@@ -77,23 +94,30 @@ set(SOURCES
     math/3D/Transform3D.cpp
     math/3D/vec3d.cpp
     math/gcf.cpp
-    QCustomPlot/qcustomplot.cpp
+    geometry/DifferentialGeometry.cpp
+    geometry/ProfileGeometry.cpp
+    geometry/SurfaceGeometry.cpp
+    geometry/MeshTriangle.cpp
+    geometry/MeshBvh.cpp
+    geometry/TriangleMeshGeometry.cpp
+    optics/OpticalMaterial.cpp
+    optics/AtmosphericTransmission.cpp
+    optics/SolarDistribution.cpp
+    tracking/ArmatureJoint.cpp
+    tracking/TrackerSolvers.cpp
+    random/StandardRandom.cpp
+    simulation/ScientificLayout.cpp
+    project/PhotonFileWriter.cpp
+    project/NativeProjectEditor.cpp
+    project/ProjectDocument.cpp
+    project/ScientificProjectReader.cpp
+    simulation/ScientificDocument.cpp
+    simulation/PreparedScene.cpp
+    simulation/ScientificRayTracer.cpp
+    simulation/ScientificTraceExecutor.cpp
+    sun/PreparedSunAperture.cpp
     sun/sunpos.cpp
 )
-
-# Widget editors and plotting are implemented in the single GUI presentation
-# module, not in this scientific library.
-list(REMOVE_ITEM SOURCES
-    Coin3D/ContainerEditorMFVec2.cpp
-    Coin3D/ContainerViewerMFVec2.cpp
-    Coin3D/DoubleValuesDelegate.cpp
-    QCustomPlot/qcustomplot.cpp)
-list(REMOVE_ITEM HEADERS
-    Coin3D/ContainerEditorMFVec2.h
-    Coin3D/ContainerViewerMFVec2.h
-    Coin3D/DoubleValuesDelegate.h
-    Coin3D/FieldEditor.h
-    QCustomPlot/qcustomplot.h)
 
 # Define library target
 add_library(${ProjectName} SHARED ${SOURCES} ${HEADERS})
@@ -104,15 +128,14 @@ target_include_directories(${ProjectName}
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/..
-        ${COIN3D_INCLUDE_DIR}
 )
 
-# Link inherited libraries, including Eigen
+# Numerical/solar support; historical Coin fields are owned by the kernel.
 target_link_libraries(${ProjectName}
     PRIVATE
-        Coin::Coin
         Qt6::Core
         Qt6::Gui
+        Qt6::Qml
         Eigen3::Eigen
 )
 

@@ -19,6 +19,7 @@ public:
     SoMFVec2f points;
     const QPolygonF& getPolygon() const {return m_polygon;}
 
+    std::unique_ptr<const ProfileGeometry> prepareProfile() const override;
     Box2D getBox() const;
     void setBox(const Box2D& box);
 

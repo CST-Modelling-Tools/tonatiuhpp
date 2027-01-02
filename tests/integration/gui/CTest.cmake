@@ -1,6 +1,6 @@
 # Registration is opt-in until a genuine Qt/SoQt/OpenGL display is verified on
-# the intended runner. These exercise the REAL GUI executable, not a Qt stub.
-if(NOT TARGET tonatiuhpp-gui OR NOT TARGET tonatiuhpp-cli)
+# the intended runner. These exercise the real GUI code in a dedicated noninstalled host, not a Qt stub.
+if(NOT TARGET tonatiuhpp-gui-acceptance OR NOT TARGET tonatiuhpp-cli)
   message(FATAL_ERROR "Native GUI acceptance needs production GUI and CLI targets")
 endif()
 
@@ -21,13 +21,13 @@ foreach(_mode IN ITEMS interactive-file seeded-interception interactive-flux int
       "${Python3_EXECUTABLE}"
       "${TONATIUHPP_TESTS_ROOT}/integration/gui/run_native_gui_acceptance.py"
       --mode "${_mode}"
-      --gui "$<TARGET_FILE:tonatiuhpp-gui>"
+      --gui "$<TARGET_FILE:tonatiuhpp-gui-acceptance>"
       --cli "$<TARGET_FILE:tonatiuhpp-cli>"
       --source-root "${TONATIUHPP_TESTS_ROOT}/.."
       --output-root "${CMAKE_CURRENT_BINARY_DIR}/gui_native_acceptance")
   set_tests_properties("gui.native_${_short_name}" PROPERTIES
     LABELS "gui;scientific;system;regression"
-    WORKING_DIRECTORY "$<TARGET_FILE_DIR:tonatiuhpp-gui>"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:tonatiuhpp-gui-acceptance>"
     RUN_SERIAL TRUE
     TIMEOUT 180)
 endforeach()

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "libraries/TonatiuhLibraries.h"
+#include "kernel/TonatiuhKernel.h"
 #include <QStringList>
 #include <Inventor/fields/SoSubField.h>
 #include <Inventor/fields/SoSField.h>
@@ -8,7 +8,7 @@
 
 class FieldEditor;
 
-class TONATIUH_LIBRARIES UserSField: public SoSField
+class TONATIUH_KERNEL UserSField: public SoSField
 {
     typedef SoSField inherited;
 

@@ -1,5 +1,14 @@
 # Tonatiuh++ testing architecture
 
+## Current native v0.2.0.0 candidate
+
+The maintainer's native Windows Release suite passed 51/51 CTests, with staged Windows GUI/Christmas field acceptance. The native and Filament hosted matrix (53233515083) and three-platform nonpublishing v0.2.0.0 rehearsal (53233540607) passed at the final version/obsolete-build-tool cleanup commit `d38282bc`. Previous Coin-based CTest inventories in this document are historical, not the expected inventory for the native graph. See [developer setup](developer-setup.md) and [release acceptance](release-acceptance-v0.2.0.0.md).
+
+
+## Historical production/test boundary during the migration
+
+Build with `BUILD_TESTING=ON` for independent tests; `TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=ON` enables the separate, noninstalled GUI acceptance host. The production GUI and CLI no longer contain hidden test drivers or signature export switches. Exact traces and ray histories use the bounded scientific harness linked against the shared scientific services. Actual CLI process repeatability uses public trace completion and exact canonical photon-export records and power. Installed GUI acceptance now checks actual relocated startup/liveness externally; dialog-level acceptance runs against the separate build-tree host compiled from the same GUI sources. Photon append rollback is tested independently and with real file failures; the old synthetic fault environment switches have been removed. Renderer features are not conditional on BUILD_TESTING. Earlier milestone-specific instrumentation commands and evidence below are historical, not instructions for enabling removed hooks. Native candidate validation is pending.
+
 ## v0.1.8.32 release candidate
 
 Versioned normal Windows Release passed 229/229 CTests (144.88 s, four concurrent tests), 83 Python tooling tests and 68 subtests (six expected skips, 59.86 s), eight registration mocks and zero production lambda findings across 459 production C/C++ files. All optional instrumentation OFF. Fresh 500M exact previous-release equivalence and independent audit passed. Paired performance was inconclusive; the maintainer explicitly accepted the residual risk on 2026-12-24. Final candidate CI and package acceptance remain pending. The M5 forced-cache trial was reverted; no new tests or rendering behavior from that trial remain. Expected inventory remains 229 Windows / 228 Linux and macOS with native GUI. See [acceptance record](release-acceptance-v0.1.8.32.md).
@@ -773,3 +782,13 @@ checks establish only the scopes described above.
 ## Post-D2 native GUI scene-edit Undo/Redo regression (candidate)
 
 The opt-in fourth GUI CTest, `gui.native_scene_undo_redo`, uses the actual `Fresnel.tnhpps` example through the GUI Script Editor. It performs Cut, Insert/Rename, nested Paste, Copy/Paste, and translation, then three complete 7-command Undo/Redo cycles. It verifies scene-tree node counts, retained Coin3D identities and restored/translated values at every step, including selection invalidation. Failures and evidence are retained alongside existing native GUI reports. This does not change the standard build-tree CTest inventory (203 Windows / 202 Linux and macOS), scientific inputs, RNG, or the frozen 500M reference. The extra mode is test-build-only, not production behavior. Validate it on Windows Release and the native Windows/Linux/macOS GUI CI matrix before acceptance.
+
+## M3.7.4 — renderer selection
+
+The existing Coin/SoQt-specific native GUI acceptance runner launches with
+`TONATIUHPP_VIEWPORT=coin` using the public compatibility override. Its
+scientific and native picking regressions therefore remain unchanged in scope.
+Filament startup, preference persistence, large-field display and recoverable
+fallback need separate native visual acceptance; the existing renderer
+contract suite covers the platform-independent startup decision. See
+[renderer documentation](../experiments/renderer/README.md#m374--default-viewport-candidate).

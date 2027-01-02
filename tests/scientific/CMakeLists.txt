@@ -2,6 +2,7 @@ set(_tonatiuhpp_equivalence_core_dir "${CMAKE_SOURCE_DIR}/application/core")
 
 add_executable(tonatiuhpp_scientific_equivalence_tests
   TraceEquivalenceTests.cpp
+  NativeTraceSignature.cpp
   RayEnergyBudgetTests.cpp
   RussianRouletteTests.cpp
   ScriptHostTests.cpp
@@ -28,7 +29,7 @@ target_compile_definitions(tonatiuhpp_scientific_equivalence_tests PRIVATE
 )
 
 # The fixture uses the real MaterialSpecular scene factory plugin.
-add_dependencies(tonatiuhpp_scientific_equivalence_tests MaterialSpecular ShapeFunctionXYZ)
+add_dependencies(tonatiuhpp_scientific_equivalence_tests MaterialSpecular ShapeFunctionXYZ SunBuie)
 
 # TONATIUHPP_P1_CENTRAL_WIN_RUNTIME: Windows plugins already live under
 # build/bin/<config>/plugins. Do not place a second PhotonsFile DLL near tests.
@@ -126,4 +127,19 @@ if(TONATIUHPP_BUILD_GUI_SUN_DIAGNOSTIC)
   if(MSVC)
     target_compile_options(tonatiuhpp_gui_sun_diagnostic PRIVATE /permissive- /Zc:__cplusplus)
   endif()
+endif()
+
+
+# Independent exact-science observation; not installed or linked into the CLI.
+add_executable(tonatiuhpp_trace_harness
+  NativeTraceHarness.cpp NativeTraceSignature.cpp NativeRayHistorySignature.cpp)
+target_include_directories(tonatiuhpp_trace_harness PRIVATE
+  "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/application"
+  "${CMAKE_SOURCE_DIR}/libraries" "${COIN3D_INCLUDE_DIR}")
+target_link_libraries(tonatiuhpp_trace_harness PRIVATE
+  TonatiuhSimulation TonatiuhppKernel TonatiuhppLibraries Qt6::Core Qt6::Gui Coin::Coin)
+add_dependencies(tonatiuhpp_trace_harness PhotonsFile MaterialSpecular ShapeFunctionXYZ)
+if(NOT WIN32)
+  set_target_properties(tonatiuhpp_trace_harness PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/application")
 endif()

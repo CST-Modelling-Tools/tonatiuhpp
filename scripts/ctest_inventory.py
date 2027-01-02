@@ -38,6 +38,8 @@ def classify(test: dict[str, Any]) -> tuple[str, str, str]:
         level = "unit" if "unit" in raw_labels else "component"
     elif name.startswith("architecture."):
         level, interface = "system", "process-architecture"
+    elif "tonatiuhpp_trace_harness" in joined:
+        level, interface = "integration", "scientific-harness"
     elif name.startswith("headless."):
         level, interface = "integration", "cli"
     else:

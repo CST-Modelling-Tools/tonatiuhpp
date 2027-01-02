@@ -1,0 +1,169 @@
+name: Filament prototype CI
+
+# First execution works from the experiment branch even before the workflow
+# exists on master. Do not trigger on master pushes or production PRs.
+on:
+  push:
+    branches: [experiment/filament-ci, experiment/filament-linux-ci]
+    paths:
+      - 'experiments/filament/**'
+      - 'experiments/renderer/**'
+      - '.github/workflows/filament-prototype.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Filament compile/test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # The corrective branch runs only Linux; normal experiment pushes
+      # retain the full three-platform matrix.
+      matrix:
+        include: ${{ fromJSON(github.event_name == 'push' && github.ref_name == 'experiment/filament-linux-ci' && '[{"os":"ubuntu-26.04","target":"linux"}]' || '[{"os":"ubuntu-26.04","target":"linux"},{"os":"macos-15","target":"mac"},{"os":"windows-2022","target":"windows"}]') }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install standalone benchmark dependencies
+        shell: bash
+        run: python -m pip install -r experiments/filament/requirements-benchmark.txt
+
+      - name: Test independent tooling
+        shell: bash
+        run: python -m unittest discover -s experiments/filament -p 'test_*.py' -v
+
+      - name: Install Qt (same version as native CI)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.10.1"
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || '' }}
+          cache: true
+
+      # The official Linux SDK requires glibc 2.43. Ubuntu 26.04 supplies
+      # it; use the runner's Clang 21 with the matching libc++ development ABI.
+      - name: Install Linux compiler and link dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-21 libc++-21-dev libc++abi-21-dev ninja-build \
+            libgl-dev libglx-dev libegl-dev libx11-dev libxcb1-dev \
+            libx11-xcb-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0
+          python -m pip install cmake==3.31.6
+          echo "CC=clang-21" >> "$GITHUB_ENV"
+          echo "CXX=clang++-21" >> "$GITHUB_ENV"
+
+      - name: Set up MSVC x64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/setup_msvc_dev_environment.ps1
+
+      - name: Download and verify official Filament SDK
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python experiments/filament/prepare_ci_sdk.py --target "${{ matrix.target }}" --destination "$env:RUNNER_TEMP/filament-v1.82.0" --evidence filament-ci-evidence
+          if ($LASTEXITCODE -ne 0) { throw "SDK preparation failed" }
+
+      - name: Verify Linux SDK runtime and record toolchain
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          {
+            cat /etc/os-release
+            getconf GNU_LIBC_VERSION
+            clang++-21 --version
+            cmake --version
+            ls -lh "$FILAMENT_CI_SDK/lib/x86_64"
+            ldd "$FILAMENT_CI_SDK/bin/matc"
+            "$FILAMENT_CI_SDK/bin/matc" --version
+          } | tee filament-ci-evidence/linux-toolchain.txt
+
+      - name: Configure standalone native prototype
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:Qt6_DIR -and (Test-Path $env:Qt6_DIR)) {
+              $qt = (Resolve-Path (Join-Path $env:Qt6_DIR '../../..')).Path
+          } elseif ($env:QT_ROOT_DIR -and (Test-Path $env:QT_ROOT_DIR)) {
+              $qt = $env:QT_ROOT_DIR
+          } else {
+              throw "Qt prefix not found"
+          }
+          $arguments = @(
+              '-S', 'experiments/filament',
+              '-B', 'build-filament-ci',
+              '-G', 'Ninja',
+              '-DCMAKE_BUILD_TYPE=Release',
+              "-DCMAKE_PREFIX_PATH=$qt",
+              "-DFILAMENT_SDK=$env:FILAMENT_CI_SDK",
+              '-DTONATIUHPP_FILAMENT_EMBEDDED_MODULE=ON'
+          )
+          if ($env:RUNNER_OS -eq 'macOS') {
+              $arguments += '-DCMAKE_OSX_ARCHITECTURES=arm64'
+          }
+          cmake @arguments
+          if ($LASTEXITCODE -ne 0) { throw "Prototype configuration failed" }
+
+      - name: Compile/link viewer and SDK-matched material
+        shell: pwsh
+        run: |
+          cmake --build build-filament-ci --parallel 3
+          if ($LASTEXITCODE -ne 0) { throw "Prototype build failed" }
+
+      - name: Independent geometry and scene contract tests (display-free)
+        shell: pwsh
+        run: |
+          ctest --test-dir build-filament-ci --output-on-failure --no-tests=error --output-junit "${{ github.workspace }}/filament-ci-evidence/geometry.xml"
+          if ($LASTEXITCODE -ne 0) { throw "Geometry test failed" }
+
+      # Check Qt runtime startup and CLI parsing only; --help exits before
+      # the native viewer/Filament engine is created. No GPU is required.
+      - name: Display-free viewer startup
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $exe = if ($env:RUNNER_OS -eq 'Windows') {
+              './build-filament-ci/tonatiuhpp-filament.exe'
+          } else {
+              './build-filament-ci/tonatiuhpp-filament'
+          }
+          & $exe --help | Tee-Object -FilePath filament-ci-evidence/viewer-help.txt
+          if ($LASTEXITCODE -ne 0) { throw "Viewer startup failed" }
+          if (-not (Select-String -Quiet -Path filament-ci-evidence/viewer-help.txt -Pattern '--backend')) {
+              throw "Expected viewer help not found"
+          }
+
+      - name: Retain compile and display-free test evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: filament-compile-test-${{ matrix.target }}
+          path: |
+            filament-ci-evidence/
+            build-filament-ci/CMakeCache.txt
+            build-filament-ci/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Report validation scope
+        if: always()
+        shell: bash
+        run: |
+          echo 'Native compile/link, SDK provenance, geometry and tooling checks only.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Hardware rendering, shadow quality, GPU performance and scientific release acceptance: NOT ASSESSED.' >> "$GITHUB_STEP_SUMMARY"

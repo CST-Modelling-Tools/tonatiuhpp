@@ -40,9 +40,7 @@ AirPolynomial::~AirPolynomial()
 
 double AirPolynomial::transmission(double distance) const
 {
-    double d = distance/1000.;
-    double t = a0.getValue() + a1.getValue()*d + a2.getValue()*d*d + a3.getValue()*d*d*d;
-    return t;
+    return PolynomialTransmission(a0.getValue(), a1.getValue(), a2.getValue(), a3.getValue()).transmission(distance);
 }
 
 void AirPolynomial::update_coefficients(void* data, SoSensor*)
@@ -69,4 +67,9 @@ void AirPolynomial::update_coefficients(void* data, SoSensor*)
         air->a2 = 0.147887;
         air->a3 = -0.0153718;
     }
+}
+
+std::unique_ptr<const AtmosphericTransmission> AirPolynomial::prepareTransmission() const
+{
+    return std::make_unique<PolynomialTransmission>(a0.getValue(), a1.getValue(), a2.getValue(), a3.getValue());
 }

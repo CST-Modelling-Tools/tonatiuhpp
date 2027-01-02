@@ -68,16 +68,43 @@ TSeparatorKit* TSceneKit::getLayout()
     return (TSeparatorKit*) getPart("group", false);
 }
 
+void TSceneKit::ensureTrackersCurrent()
+{
+    auto* sp = static_cast<SunPosition*>(getPart("world.sun.position", false));
+    auto* layout = getLayout();
+    if (!sp || !layout || !sp->trackable.getValue()) {
+        m_trackingCurrent = false;
+        return;
+    }
+    if (m_trackingCurrent && m_trackedRevision == layout->getNodeId() &&
+        m_trackedAzimuth == sp->azimuth.getValue() &&
+        m_trackedElevation == sp->elevation.getValue())
+        return;
+    updateTrackers();
+}
+
 void TSceneKit::updateTrackers()
 {
-    SunPosition* sp = (SunPosition*) getPart("world.sun.position", false);
-    vec3d vSun = sp->getSunVector();
-    updateTrackers(getLayout(), Transform::Identity, vSun);
+    m_trackingCurrent = false;
+    auto* sp = static_cast<SunPosition*>(getPart("world.sun.position", false));
+    auto* layout = getLayout();
+    if (!sp || !layout || !sp->trackable.getValue()) return;
+    const double azimuth = sp->azimuth.getValue();
+    const double elevation = sp->elevation.getValue();
+    updateTrackers(layout, Transform::Identity, sp->getSunVector());
+    m_trackedRevision = layout->getNodeId();
+    m_trackedAzimuth = azimuth;
+    m_trackedElevation = elevation;
+    m_trackingCurrent = true;
 }
 
 void TSceneKit::updateParents(TSeparatorKit* parent)
 {
-    if (!parent) parent = getLayout();
+    if (!parent) {
+        // Explicit parent rebinding may follow load, copy or structural edit.
+        m_trackingCurrent = false;
+        parent = getLayout();
+    }
 
     SoGroup* nodes = (SoGroup*) parent->getPart("group", false);
     if (!nodes) return;

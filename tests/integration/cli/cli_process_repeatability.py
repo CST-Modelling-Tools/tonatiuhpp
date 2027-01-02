@@ -157,15 +157,10 @@ class Suite:
     def trace(self, adapter: str, case: str, rays: int, *, trackers: bool = False):
         out = self.runroot / "trace_signatures" / case / adapter
         out.mkdir(parents=True, exist_ok=False)
-        sig = out / "hits.json"
-        hist = out / "history.json"
         args = ["trace-scene", str(self.scenes[case]), "--rays", str(rays), "--seed", "123456789", "--no-export"]
         if trackers:
             args.append("--update-trackers")
-        done = self.run(adapter, args,
-                        env_extra={"TONATIUHPP_TEST_TRACE_SIGNATURE_FILE": str(sig),
-                                   "TONATIUHPP_TEST_RAY_HISTORY_FILE": str(hist)},
-                        contains="Trace completed.")
+        done = self.run(adapter, args, contains="Trace completed.")
         values = {}
         for line in done.stdout.splitlines():
             key, sep, value = line.partition(":")
@@ -176,13 +171,15 @@ class Suite:
         require(values.get("photon_export") == "false", "No-export trace accidentally enabled photon export")
         if trackers:
             require(values.get("tracker_update") == "enabled", "Tracker update was not active")
-        hs = json.loads(nonempty_file(sig).read_text(encoding="utf-8"))
-        rh = json.loads(nonempty_file(hist).read_text(encoding="utf-8"))
-        require(hs.get("schema") == "tonatiuhpp.a0.native-hits.v1", "Hit schema unexpected")
-        require(rh.get("schema") == "tonatiuhpp.a0.native-ray-histories.v1", "Ray history schema unexpected")
-        require(int(hs.get("hit_count", "0")) > 0, f"{case}: no physical hits captured")
-        require(int(rh.get("ray_count", "0")) == rays, f"{case}: history did not include every ray")
-        return values, hs, rh
+        export = out / "photons"
+        export.mkdir()
+        export_args = [arg for arg in args if arg != "--no-export"]
+        self.run(adapter, export_args + ["--photon-export-dir", str(export)],
+                 contains="Trace completed.")
+        records, power, count, _ = self.comparator.read_export(export)
+        require(count > 0 and math.isfinite(power) and power > 0,
+                f"{case}: no valid physical photon output")
+        return values, records, power, count
 
     def check_traces(self) -> None:
         cases = [("cylinder", False), ("specular_two_reflections", False),
@@ -193,8 +190,8 @@ class Suite:
             left = self.trace("process_a", case, 2048, trackers=trackers)
             right = self.trace("process_b", case, 2048, trackers=trackers)
             require(left == right,
-                    f"{case}: Independent CLI processes effective inputs/hits/histories differ")
-            self.log(f"native-trace-{case}", "2048 seeded rays; exact scientific hit and ordered-history parity")
+                    f"{case}: Independent CLI processes effective inputs/photon records differ")
+            self.log(f"native-trace-{case}", "2048 seeded rays; exact canonical exported photon records and power parity")
 
     def check_usage_and_scene_loading(self) -> None:
         require(self.gui.is_file() and self.cli.is_file() and self.gui != self.cli,

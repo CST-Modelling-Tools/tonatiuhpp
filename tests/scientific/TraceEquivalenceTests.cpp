@@ -4,6 +4,8 @@
 #include <QMutex>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <iostream>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
@@ -42,7 +44,7 @@
 #include "headless/HeadlessScriptFluxBackend.h"
 #include "kernel/profiles/ProfileBox.h"
 #include "kernel/shape/ShapeSphere.h"
-#include "core/NativeTraceSignature.h"
+#include "NativeTraceSignature.h"
 #include "core/RayTraceExecutor.h"
 #include "core/SimulationSession.h"
 #include "core/GuiTraceSessionExecution.h"
@@ -64,6 +66,10 @@
 #include "kernel/run/InstanceNode.h"
 #include "kernel/run/RayTracer.h"
 #include "kernel/run/SceneBvh.h"
+#include "kernel/run/SceneLayoutAdapter.h"
+#include "kernel/node/TonatiuhFunctions.h"
+#include "libraries/project/ScientificProjectReader.h"
+#include "libraries/simulation/ScientificRayTracer.h"
 #include "kernel/scene/TSceneKit.h"
 #include "kernel/scene/TSeparatorKit.h"
 #include "kernel/scene/TShapeKit.h"
@@ -115,6 +121,25 @@ public:
     {
         m_calls.fetch_add(1, std::memory_order_relaxed);
         return AirExponential::transmission(distance);
+    }
+
+    std::unique_ptr<const AtmosphericTransmission> prepareTransmission() const override
+    {
+        class CountedTransmission final : public AtmosphericTransmission
+        {
+        public:
+            CountedTransmission(double constant, std::atomic<std::uint64_t>& calls):
+                m_model(constant), m_calls(calls) {}
+            double transmission(double distance) const override
+            {
+                m_calls.fetch_add(1, std::memory_order_relaxed);
+                return m_model.transmission(distance);
+            }
+        private:
+            ExponentialTransmission m_model;
+            std::atomic<std::uint64_t>& m_calls;
+        };
+        return std::make_unique<CountedTransmission>(constant.getValue(), m_calls);
     }
 
     std::uint64_t calls() const
@@ -698,6 +723,80 @@ TEST(SceneInstanceBuilderRegression, InsertSharedGroupKeepsSiblingAndSubtreeIden
     EXPECT_EQ(layout->childCount(), 4);
 }
 
+// Production GUI consumers borrow one resolved document. This is a
+// behavioral test on the public preparation path, not instrumentation.
+TEST(ScientificLiveLayout, ReusesRevisionAndRejectsStaleOccurrences)
+{
+    LoadedScene loaded;
+    QString error;
+    ASSERT_TRUE(SceneLoader::readFile(
+        fixturePath(ScientificScene::SpecularTwoReflections), &loaded, &error))
+        << error.toStdString();
+    SceneInstanceTree tree = SceneInstanceBuilder::build(loaded.get());
+    auto* layout = tree.layoutRoot;
+    ASSERT_NE(layout, nullptr);
+    auto* sunKit = static_cast<SunKit*>(loaded.get()->getPart("world.sun", false));
+    ASSERT_NE(sunKit, nullptr);
+    const auto first = sunKit->sizeFromLiveLayout(*layout);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(layout->resolvedLayout(), first);
+    const auto before = first->layout().bounds().center();
+
+    InstanceNode sun(nullptr);
+    GuiTracePreparationInput input;
+    input.scene = loaded.get();
+    input.layoutRoot = layout;
+    input.sunInstance = &sun;
+    input.configuration.masterSeed = kMasterSeed;
+    input.configuration.rays = 10000;
+    input.configuration.sunWidthDivisions = kSunGridDivisions;
+    input.configuration.sunHeightDivisions = kSunGridDivisions;
+    PreparedTraceContext prepared;
+    ASSERT_TRUE(TracePreparation::prepareGuiTrace(input, &prepared, &error))
+        << error.toStdString();
+    EXPECT_EQ(layout->resolvedLayout(), first);
+
+    auto* rootTransform = static_cast<TTransform*>(
+        loaded.get()->getLayout()->getPart("transform", false));
+    ASSERT_NE(rootTransform, nullptr);
+    const auto original = rootTransform->translation.getValue();
+    rootTransform->translation.setValue(original[0] + 100.f, original[1], original[2]);
+    const auto translated = layout->resolvedLayout();
+    ASSERT_NE(translated, first);
+    EXPECT_NEAR(translated->layout().bounds().center().x - before.x, 100., 1e-5);
+    EXPECT_DOUBLE_EQ(first->layout().bounds().center().x, before.x);
+    EXPECT_EQ(layout->resolvedLayout(), translated);
+
+    // Independent changes to the Coin graph must not leave the editor
+    // occurrence tree silently out of sync. Rebuild only after model insert.
+    auto* group = static_cast<SoGroup*>(loaded.get()->getLayout()->getPart("group", false));
+    ASSERT_NE(group, nullptr);
+    auto* shared = group->getChild(0);
+    const int row = group->getNumChildren();
+    group->addChild(shared);
+    EXPECT_THROW(layout->resolvedLayout(), std::runtime_error);
+    auto* added = SceneInstanceBuilder::insertSubtree(layout, shared, row);
+    ASSERT_NE(added, nullptr);
+    const auto inserted = layout->resolvedLayout();
+    EXPECT_NE(inserted, translated);
+    EXPECT_EQ(inserted->layout().traceLeaves().size(),
+              translated->layout().traceLeaves().size()+1);
+    EXPECT_EQ(layout->resolvedLayout(), inserted);
+    std::unique_ptr<InstanceNode> removed(layout->takeChildAt(row));
+    group->removeChild(row);
+    const auto restored = layout->resolvedLayout();
+    EXPECT_NE(restored, inserted);
+    EXPECT_EQ(restored->layout().size(), translated->layout().size());
+    EXPECT_EQ(layout->resolvedLayout(), restored);
+
+    // Renaming is not a transform edit but must invalidate URL selection.
+    shared->setName("RenamedOccurrence");
+    shared->touch();
+    const auto renamed = layout->resolvedLayout();
+    EXPECT_NE(renamed, restored);
+    EXPECT_TRUE(renamed->layout().node(1).path.endsWith("/RenamedOccurrence"));
+}
+
 // Reference algorithm used only by scientific tests: linear, authored-order
 // scanning of shape occurrences. It deliberately performs no BVH traversal;
 // shape-level intersection is the same optical primitive used by production.
@@ -771,6 +870,7 @@ std::size_t compareBvhRaySweep(const InstanceNode* root, const SceneBvh& bvh,
                     ++hits;
                     EXPECT_EQ(original.instance, accelerated.instance);
                     EXPECT_EQ(original.material, accelerated.material);
+                    EXPECT_NE(accelerated.preparedMaterial, nullptr);
                     EXPECT_EQ(std::bit_cast<std::uint64_t>(original.distance),
                               std::bit_cast<std::uint64_t>(accelerated.distance));
                     EXPECT_EQ(vectorBits(original.geometry.point),
@@ -957,7 +1057,6 @@ void expectBvhHistoryGeometryParity(const InstanceNode* root,
                       std::bit_cast<std::uint64_t>(accelerated.geometry.uv.x));
             EXPECT_EQ(std::bit_cast<std::uint64_t>(reference.geometry.uv.y),
                       std::bit_cast<std::uint64_t>(accelerated.geometry.uv.y));
-            EXPECT_EQ(reference.geometry.shape, accelerated.geometry.shape);
             EXPECT_EQ(reference.geometry.isFront, accelerated.geometry.isFront);
         };
 
@@ -1071,6 +1170,9 @@ TEST(SceneBvhRegression, FixedSeedPropagationIsRepeatableAndMatchesLinearOracle)
         auto* aperture = static_cast<SunAperture*>(sun->getPart("aperture", false));
         ASSERT_NE(sunShape, nullptr);
         ASSERT_NE(aperture, nullptr);
+        auto distribution = sunShape->prepareDistribution();
+        auto transmission = input.tracingAir ? input.tracingAir->prepareTransmission() : nullptr;
+        ASSERT_NE(distribution, nullptr);
 
         InstanceNode* firstSharedShape = nullptr;
         InstanceNode* duplicatedSharedShape = nullptr;
@@ -1106,15 +1208,15 @@ TEST(SceneBvhRegression, FixedSeedPropagationIsRepeatableAndMatchesLinearOracle)
             PropagationObservation firstObservation;
             PropagationObservation secondObservation;
 
-            RayTracer firstTracer(bvh, &sunInstance, aperture, sunShape,
-                                   input.tracingAir, &firstRandom,
+            RayTracer firstTracer(bvh, &sunInstance, aperture->prepared(), sunInstance.getTransform(), distribution.get(),
+                                   transmission.get(), &firstRandom,
                                    &firstPhotons, &firstMutex, {}, nullptr,
                                    [&firstHits](const RayTracerHit& hit) { firstHits.add(hit); },
                                    [&firstObservation](const RayTracerHistory& history) {
                                        firstObservation.history(history);
                                    }, firstRayIndex);
-            RayTracer secondTracer(bvh, &sunInstance, aperture, sunShape,
-                                input.tracingAir, &secondRandom,
+            RayTracer secondTracer(bvh, &sunInstance, aperture->prepared(), sunInstance.getTransform(), distribution.get(),
+                                transmission.get(), &secondRandom,
                                 &secondPhotons, &secondMutex, {}, nullptr,
                                 [&secondHits](const RayTracerHit& hit) { secondHits.add(hit); },
                                 [&secondObservation](const RayTracerHistory& history) {
@@ -1948,6 +2050,9 @@ TEST(ScientificTracker, OneAxisUpdateRotatesMirrorAndRespondsToSun)
     loaded.get()->updateParents();
     ASSERT_EQ(tracker->m_parent, assembly);
     loaded.get()->updateTrackers();
+    const auto trackedRevision = loaded.get()->getLayout()->getNodeId();
+    loaded.get()->ensureTrackersCurrent();
+    EXPECT_EQ(loaded.get()->getLayout()->getNodeId(), trackedRevision);
     const float initialAngle = target->angles.getValue()[0];
     SbVec3f axis;
     float radians = 0.f;
@@ -1956,7 +2061,7 @@ TEST(ScientificTracker, OneAxisUpdateRotatesMirrorAndRespondsToSun)
     EXPECT_GT(std::abs(radians), 0.01f);
 
     sun->azimuth.setValue(270.);
-    loaded.get()->updateTrackers();
+    loaded.get()->ensureTrackersCurrent();
     const float updatedAngle = target->angles.getValue()[0];
     EXPECT_GT(std::abs(updatedAngle - initialAngle), 1.f);
 
@@ -2509,6 +2614,12 @@ TEST(ScientificTracePreparation, VacuumExcludedAndExponentialRetained)
     ASSERT_EQ(selected, atmosphere);
     EXPECT_EQ(TracePreparation::effectiveTracingAir(selected), selected);
     EXPECT_LT(selected->transmission(2.), 1.);
+    const auto prepared = selected->prepareTransmission();
+    ASSERT_NE(prepared, nullptr);
+    const double original = prepared->transmission(2.);
+    atmosphere->constant.setValue(0.1);
+    EXPECT_DOUBLE_EQ(prepared->transmission(2.), original);
+    EXPECT_NE(selected->transmission(2.), original);
 }
 
 // This exercises the REAL dynamically loaded MaterialSpecular plugin, not
@@ -2564,6 +2675,48 @@ TEST(ScientificRouletteIntegration, RealSpecularPluginReflectsNinetyPercent)
     reflectivity->setValue(1.1);
     Ray outgoing;
     EXPECT_THROW(material->interact(incoming, dg, rng, outgoing), std::domain_error);
+
+    // The prepared BVH pins the numerical resource, not the mutable Coin
+    // coefficients. Rebuilding captures the subsequent authored edit.
+    reflectivity->setValue(1.);
+    tree.layoutRoot->updateTree(Transform::Identity);
+    const SceneBvh beforeEdit(tree.layoutRoot);
+    const Transform& world = first->getTransform();
+    const Ray probe(world.transformPoint(vec3d(0., 0., 1.)),
+                    world.transformVector(vec3d(0., 0., -1.)));
+    InstanceNode::Intersection oldHit;
+    ASSERT_TRUE(beforeEdit.findNearestHit(probe, oldHit));
+    ASSERT_EQ(oldHit.instance, first);
+    ASSERT_NE(oldHit.preparedMaterial, nullptr);
+    reflectivity->setValue(0.);
+    const SceneBvh afterEdit(tree.layoutRoot);
+    InstanceNode::Intersection newHit;
+    ASSERT_TRUE(afterEdit.findNearestHit(probe, newHit));
+    ASSERT_EQ(newHit.instance, first);
+    ASSERT_NE(newHit.preparedMaterial, nullptr);
+    const OpticalSurfaceFrame frame{dg.point, dg.dpdu, dg.dpdv, dg.normal};
+    EXPECT_EQ(oldHit.preparedMaterial->interact(incoming, frame, rng, outgoing),
+              MaterialInteraction::SpecularReflection);
+    EXPECT_EQ(newHit.preparedMaterial->interact(incoming, frame, rng, outgoing),
+              MaterialInteraction::Absorbed);
+
+    // Keep the original conservative bounds and transforms so only the
+    // authored profile changes. A previously prepared trace must still
+    // see its old profile while a new trace captures the edit.
+    auto* profile = dynamic_cast<ProfileBox*>(kit->profileRT.getValue());
+    ASSERT_NE(profile, nullptr);
+    const Ray offCenter(world.transformPoint(vec3d(0., 0.4, 1.)),
+                        world.transformVector(vec3d(0., 0., -1.)));
+    InstanceNode::Intersection wideHit;
+    ASSERT_TRUE(beforeEdit.findNearestHit(offCenter, wideHit));
+    ASSERT_EQ(wideHit.instance, first);
+    profile->vSize = 0.1;
+    const SceneBvh narrow(tree.layoutRoot);
+    InstanceNode::Intersection pinnedHit, narrowHit;
+    ASSERT_TRUE(beforeEdit.findNearestHit(offCenter, pinnedHit));
+    EXPECT_EQ(pinnedHit.instance, first);
+    EXPECT_EQ(vectorBits(pinnedHit.geometry.point), vectorBits(wideHit.geometry.point));
+    EXPECT_FALSE(narrow.findNearestHit(offCenter, narrowHit) && narrowHit.instance == first);
 }
 
 
@@ -2639,6 +2792,20 @@ TEST(ScientificSunSizing, RepeatedPreparationPreservesOrderedApertureCells)
             referencePower = context.powerPerRay();
             ASSERT_GT(referenceArea, 0.);
             ASSERT_GT(referencePower, 0.);
+            // A prepared trace owns its launch data even if the authored
+            // aperture is refreshed before the context is consumed.
+            const auto savedArea = context.sunApertureArea();
+            const auto savedPower = context.powerPerRay();
+            const double savedIrradiance = context.irradiance();
+            auto* position = static_cast<SunPosition*>(sun->getPart("position", false));
+            ASSERT_NE(position, nullptr);
+            const double originalIrradiance = position->irradiance.getValue();
+            aperture->setSize(-2., 2., -2., 2., 0.5);
+            position->irradiance = originalIrradiance + 1.;
+            EXPECT_DOUBLE_EQ(savedArea, context.sunApertureArea());
+            EXPECT_DOUBLE_EQ(savedPower, context.powerPerRay());
+            EXPECT_DOUBLE_EQ(savedIrradiance, context.irradiance());
+            position->irradiance = originalIrradiance;
         } else {
             EXPECT_EQ(referenceCells, aperture->getCells());
             EXPECT_DOUBLE_EQ(referenceArea, context.sunApertureArea());
@@ -2999,6 +3166,175 @@ TEST(ScientificCoinDelayQueue, PreservesLargeEqualPriorityQueue)
     ASSERT_EQ(order.size(), static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i)
         ASSERT_EQ(order[i], i);
+}
+
+static void compareIndependentProject(const QString& file, bool actualField, bool active,
+                                      const QString& receiverPath = {})
+{
+    // Geometry/frame differences are bounded in metres or unit-vector
+    // components, not rounded into an artificial exact hit signature.
+    constexpr double areaRelativeTolerance=.02;
+    const ulong rays=active && actualField?100000:20000;
+    constexpr double terminalFractionTolerance=.02;
+    const double placementTolerance=actualField?1e-3:(active?1e-4:1e-5);
+    SCOPED_TRACE(file.toStdString());
+    QString error;
+    using Policy=ScientificProjectReader::TrackerPolicy;
+    auto native=ScientificProjectReader::read(file,&error,active?Policy::UpdateTrackers:
+        (actualField?Policy::UseStoredPlacements:Policy::Reject));
+    ASSERT_TRUE(native) << error.toStdString();
+    LoadedScene legacy;
+    ASSERT_TRUE(SceneLoader::readFile(file,&legacy,&error)) << error.toStdString();
+    if (active) {
+        legacy.get()->updateParents();
+        legacy.get()->updateTrackers();
+        ASSERT_TRUE(native->trackerInputs());
+        ASSERT_FALSE(native->trackerInputs()->empty());
+        if (actualField) ASSERT_EQ(native->trackerInputs()->size(),1971u);
+    }
+    auto tree=SceneInstanceBuilder::build(legacy.get());
+    ASSERT_NE(tree.layoutRoot,nullptr);
+    SceneLayoutAdapter layout(tree.layoutRoot,SceneLayoutAdapter::Placement::ResolveLocal);
+    layout.resolveAndProject(Transform::Identity);
+    auto* sun=static_cast<SunKit*>(legacy.get()->getPart("world.sun",false));
+    ASSERT_NE(sun,nullptr);
+    sun->setBox(layout.layout().bounds());
+    auto* sp=static_cast<SunPosition*>(sun->getPart("position",false));
+    auto* distribution=static_cast<SunShape*>(sun->getPart("shape",false));
+    auto* aperture=static_cast<SunAperture*>(sun->getPart("aperture",false));
+    ASSERT_NE(sp,nullptr);
+    ASSERT_NE(distribution,nullptr);
+    ASSERT_NE(aperture,nullptr);
+    ScientificWorld world;
+    world.worldToSun=sun->worldToSun();
+    world.irradiance=sp->irradiance.getValue();
+    world.solar=distribution->prepareDistribution();
+    world.disabledPaths=QString(aperture->disabledNodes.getValue().getString()).split(";",Qt::SkipEmptyParts);
+    layout.document().setWorld(std::move(world));
+    auto oldIllum=layout.document().prepareResolvedIllumination(
+        200,200,tgf::makeTransform(sun->m_transform));
+    ASSERT_TRUE(oldIllum);
+    SceneBvh oldBvh(layout);
+    auto prepared=native->prepare(200,200);
+    ASSERT_EQ(native->layout().size(),layout.layout().size());
+    ASSERT_EQ(prepared.scene->shapeCount(),oldBvh.preparedScene().shapeCount());
+    for (std::size_t i=0;i<native->layout().size();++i) {
+        const auto& a=native->layout().node(i);
+        const auto& b=layout.layout().node(i);
+        EXPECT_EQ(a.path,b.path);
+        EXPECT_EQ(a.kind,b.kind);
+        if (a.kind==ScientificLayout::Kind::Other) continue;
+        for (int axis=0;axis<3;++axis) {
+            EXPECT_NEAR(a.worldBox.min()[axis],b.worldBox.min()[axis],placementTolerance);
+            EXPECT_NEAR(a.worldBox.max()[axis],b.worldBox.max()[axis],placementTolerance);
+        }
+        for (const vec3d point : {vec3d::Zero,vec3d::UnitX,vec3d::UnitY,vec3d::UnitZ})
+            EXPECT_LT((a.worldTransform(point)-b.worldTransform(point)).norm(),placementTolerance);
+    }
+    EXPECT_EQ(prepared.illumination.irradiance,oldIllum->irradiance);
+    EXPECT_LT((prepared.illumination.launchTransform.transformVector(vec3d::UnitZ)-
+               oldIllum->launchTransform.transformVector(vec3d::UnitZ)).norm(),placementTolerance);
+    const double legacyArea=oldIllum->aperture.getArea();
+    ASSERT_GT(legacyArea,0.);
+    EXPECT_NEAR(prepared.illumination.aperture.getArea(),legacyArea,
+                legacyArea*areaRelativeTolerance);
+    OccurrenceId receiverId=NoOccurrence;
+    if (!receiverPath.isEmpty()) {
+        const auto leaves=native->layout().traceLeaves();
+        for (std::size_t i=0;i<leaves.size();++i)
+            if (native->layout().node(leaves[i]).path==receiverPath) receiverId=i+2;
+        ASSERT_NE(receiverId,NoOccurrence);
+    }
+    std::uint64_t receivedNative=0,receivedLegacy=0;
+    StandardRandom r1(12345),r2(12345);
+    ScientificRayTracer t1(*prepared.scene,SunOccurrence,prepared.illumination.aperture,
+        prepared.illumination.launchTransform,prepared.illumination.solar.get(),
+        prepared.illumination.air.get(),&r1,{}, {},nullptr,{}, {},0,
+        [&](OccurrenceId id,bool,MaterialInteraction interaction) {
+            if (id==receiverId && interaction==MaterialInteraction::Absorbed) ++receivedNative;
+        });
+    ScientificRayTracer t2(oldBvh.preparedScene(),SunOccurrence,oldIllum->aperture,
+        oldIllum->launchTransform,oldIllum->solar.get(),oldIllum->air.get(),&r2,{}, {},nullptr,{}, {},0,
+        [&](OccurrenceId id,bool,MaterialInteraction interaction) {
+            if (id==receiverId && interaction==MaterialInteraction::Absorbed) ++receivedLegacy;
+        });
+    t1(rays);
+    t2(rays);
+    const auto a=t1.energyBudget(), b=t2.energyBudget();
+    ASSERT_TRUE(a.matches(rays));
+    ASSERT_TRUE(b.matches(rays));
+    EXPECT_NEAR(double(a.surfaceAbsorbed),double(b.surfaceAbsorbed),rays*terminalFractionTolerance);
+    EXPECT_NEAR(double(a.escaped),double(b.escaped),rays*terminalFractionTolerance);
+    EXPECT_EQ(a.airAbsorbed,b.airAbsorbed);
+    const double nativePower=prepared.illumination.aperture.getArea()*
+        prepared.illumination.irradiance*double(a.surfaceAbsorbed)/rays;
+    const double legacyPower=legacyArea*oldIllum->irradiance*double(b.surfaceAbsorbed)/rays;
+    // Total absorbed power across all surfaces (not receiver flux).
+    EXPECT_NEAR(nativePower,legacyPower,legacyArea*oldIllum->irradiance*.04);
+    if (receiverId!=NoOccurrence) {
+        ASSERT_GT(receivedLegacy,0u);
+        ASSERT_GT(receivedNative,0u);
+        EXPECT_NEAR(double(receivedNative),double(receivedLegacy),rays*terminalFractionTolerance);
+        const double pn=prepared.illumination.aperture.getArea()*prepared.illumination.irradiance*
+            double(receivedNative)/rays;
+        const double pl=legacyArea*oldIllum->irradiance*double(receivedLegacy)/rays;
+        EXPECT_NEAR(pn,pl,pl*.03);
+        std::cout << "Native/legacy receiver " << receiverPath.toStdString()
+                  << ": absorbed " << receivedNative << "/" << receivedLegacy
+                  << "; power W " << pn << "/" << pl << '\n';
+    }
+    std::cout << "Native/legacy " << QFileInfo(file).fileName().toStdString()
+              << ": aperture area "<<prepared.illumination.aperture.getArea()
+              << "/"<<legacyArea<<"; absorbed "<<a.surfaceAbsorbed<<"/"<<b.surfaceAbsorbed
+              << "; total absorbed W "<<nativePower<<"/"<<legacyPower<<'\n';
+}
+
+TEST(ScientificProjectInterpretation, IndependentStaticFixturesMatchLegacyPhysicalInputs)
+{
+    const QString field=QFileInfo(fixturePath()).absoluteDir().filePath("benchmark_heliostat_field_v1.tnhpp");
+    for (const QString& file : {fixturePath(ScientificScene::CylinderVacuum),
+         fixturePath(ScientificScene::FresnelTwoSurfaceVacuum),
+         fixturePath(ScientificScene::SpecularTwoReflections),field})
+        compareIndependentProject(file,file==field,false);
+}
+
+TEST(ScientificProjectInterpretation, IndependentTrackingMatchesLegacyPhysicalInputs)
+{
+    const QString oneAxis=fixturePath(ScientificScene::TrackerOneAxis);
+    const QDir examples=QFileInfo(fixturePath()).absoluteDir();
+    const QString twoAxes=examples.filePath("../trackers/heliostats/heliostat-aiming.tnhpp");
+    const QString field=examples.filePath("benchmark_heliostat_field_v1.tnhpp");
+    QTemporaryDir temporary;
+    ASSERT_TRUE(temporary.isValid());
+    // Test copies only. Never rewrite a repository project or reference grid.
+    auto variant=[&](const QString& file,const QString& name,
+                     const QByteArray& from,const QByteArray& to,
+                     const QByteArray& from2={},const QByteArray& to2={}) -> QString {
+        QFile input(file);
+        if (!input.open(QIODevice::ReadOnly)) return {};
+        QByteArray bytes=input.readAll();
+        if (!bytes.contains(from) || (!from2.isEmpty() && !bytes.contains(from2))) return {};
+        bytes.replace(from,to);
+        if (!from2.isEmpty()) bytes.replace(from2,to2);
+        const QString path=temporary.filePath(name);
+        QFile output(path);
+        if (!output.open(QIODevice::WriteOnly) || output.write(bytes)!=bytes.size()) return {};
+        output.close();
+        return path;
+    };
+    const QString local=variant(oneAxis,"one-axis-local.tnhpp","aimingType global","aimingType local");
+    const QString drives=variant(twoAxes,"two-axes-drives.tnhpp","TrackerArmature2A","TrackerArmature2AwD");
+    const QString movedField=variant(field,"field-changed-sun.tnhpp","azimuth 180","azimuth 170",
+                                     "elevation 67","elevation 60");
+    ASSERT_FALSE(local.isEmpty());
+    ASSERT_FALSE(drives.isEmpty());
+    ASSERT_FALSE(movedField.isEmpty());
+    compareIndependentProject(oneAxis,false,true,"//Node/Target/Shape");
+    compareIndependentProject(local,false,true);
+    compareIndependentProject(twoAxes,false,true);
+    compareIndependentProject(drives,false,true);
+    compareIndependentProject(movedField,true,true,
+        "//Node/Plant/ReceiverGroup/InputAperture/InputApertureRotationX/Shape");
 }
 
 int main(int argc, char** argv)

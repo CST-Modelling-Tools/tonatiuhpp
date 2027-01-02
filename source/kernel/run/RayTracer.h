@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "kernel/run/RayEnergyBudget.h"
+#include "libraries/simulation/RayHistoryTermination.h"
 
 #include <QVector>
 #include <QMutex>
@@ -17,7 +18,7 @@
 #include "libraries/math/3D/Transform.h"
 #include "libraries/math/3D/vec3d.h"
 
-struct SurfacePowerTally;
+#include "kernel/run/SurfacePowerTally.h"
 class InstanceNode;
 class SceneBvh;
 struct Photon;
@@ -26,9 +27,9 @@ struct RayTracerPhoton;
 class QMutex;
 class QPoint;
 class PhotonsBuffer;
-class SunAperture;
-class SunShape;
-class AirTransmission;
+class PreparedSunAperture;
+class SolarDistribution;
+class AtmosphericTransmission;
 
 struct TONATIUH_KERNEL RayTracerHit
 {
@@ -40,7 +41,7 @@ struct TONATIUH_KERNEL RayTracerHit
 // A0-only observation data. Each entry describes one launched ray, including
 // misses, sequential interactions and the way propagation ended.
 // This is not the photon output/file format.
-enum class RayTracerHistoryTermination { Escaped, Surface, Air };
+using RayTracerHistoryTermination = RayHistoryTermination;
 
 struct TONATIUH_KERNEL RayTracerHistoryStep
 {
@@ -75,9 +76,10 @@ public:
 
     RayTracer(const SceneBvh& sceneBvh,
               InstanceNode* instanceSun,
-              SunAperture* sunAperture,
-              SunShape* sunShape,
-              AirTransmission* air,
+              const PreparedSunAperture& sunAperture,
+              const Transform& sunTransform,
+              const SolarDistribution* sunShape,
+              const AtmosphericTransmission* air,
               Random* rand,
               PhotonsBuffer* photonBuffer,
               QMutex* mutexPhotons,
@@ -94,17 +96,12 @@ public:
     RayEnergyBudget energyBudget() const { return m_energyBudget; }
 
 private:
-    template<bool CaptureHistory, bool CaptureSurfacePower>
-    void traceRays(ulong nRays);
-
-    bool NewPrimitiveRay(Ray* ray, Random& rand);
-
     const SceneBvh& m_sceneBvh;
     InstanceNode* m_instanceSun;
-    SunAperture* m_sunAperture;
-    SunShape* m_sunShape;
+    const PreparedSunAperture& m_sunAperture;
+    const SolarDistribution* m_sunShape;
     Transform m_sunTransform;
-    AirTransmission* m_air;
+    const AtmosphericTransmission* m_air;
     Random* m_rand;
     PhotonsBuffer* m_photonBuffer;
     QMutex* m_mutexPhotonsBuffer;
@@ -114,7 +111,6 @@ private:
     std::uint64_t m_firstRayIndex;
     QVector<InstanceNode*> m_exportSurfaceList;
 
-    const std::vector< QPair<int, int> >&  m_sunCells;
     RayEnergyBudget m_energyBudget;
     SurfacePowerTally* m_surfacePowerTally;
 };

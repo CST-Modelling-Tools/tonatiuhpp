@@ -10,6 +10,7 @@ class ShapeElliptic: public ShapeRT
 public:
     static void initClass();
     ShapeElliptic();
+    std::shared_ptr<const SurfaceGeometry> prepareShape() const override;
 
     vec3d getPoint(double u, double v) const;
     vec3d getNormal(double u, double v) const;

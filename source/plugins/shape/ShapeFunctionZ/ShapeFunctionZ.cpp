@@ -1,4 +1,5 @@
 #include "ShapeFunctionZ.h"
+#include <utility>
 
 #include <QJSEngine>
 
@@ -29,7 +30,6 @@ void ShapeFunctionZ::initClass()
 
 ShapeFunctionZ::ShapeFunctionZ()
 {  
-    m_bvh = 0;
     SO_NODE_CONSTRUCTOR(ShapeFunctionZ);
 
     SO_NODE_ADD_FIELD( functionZ, ("(x*x + y*y)/4") );
@@ -39,25 +39,13 @@ ShapeFunctionZ::ShapeFunctionZ()
 Box3D ShapeFunctionZ::getBox(ProfileRT* profile) const
 {
     Q_UNUSED(profile)
-    if (m_bvh) return m_bvh->box();
-    return Box3D();
+    return m_geometry ? m_geometry->getBox(nullptr) : Box3D();
 }
 
 bool ShapeFunctionZ::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, ProfileRT* profile) const
-{  
+{
     Q_UNUSED(profile)
-    if (!m_bvh) return false;
-    double tHitT = ray.tMax;
-    DifferentialGeometry dgT;
-    if (!m_bvh->intersect(ray, &tHitT, &dgT)) return false;
-
-    if (tHit == 0 && dg == 0) return true;
-    if (tHit == 0 || dg == 0) gcf::SevereError("ShapeMesh::intersect");
-
-    *tHit = tHitT;
-    *dg = dgT;
-    dg->shape = this;
-    return true;
+    return m_geometry && m_geometry->intersect(ray, tHit, dg, nullptr);
 }
 
 void ShapeFunctionZ::updateShapeGL(TShapeKit* parent)
@@ -82,12 +70,7 @@ void ShapeFunctionZ::updateShapeGL(TShapeKit* parent)
     shapeKit->setPart("shape", sMesh);
 }
 
-ShapeFunctionZ::~ShapeFunctionZ()
-{
-    delete m_bvh;
-    for (Triangle* t : m_triangles)
-        delete t;
-}
+ShapeFunctionZ::~ShapeFunctionZ() = default;
 
 #include "kernel/scene/MaterialGL.h"
 void ShapeFunctionZ::buildMesh(TShapeKit* parent)
@@ -186,21 +169,22 @@ void ShapeFunctionZ::buildMesh(TShapeKit* parent)
 
     // fill triangles
 
-    for (Triangle* t : m_triangles)
-        delete t;
-    m_triangles.clear();
+    std::vector<MeshTriangle> triangles;
 
     for (int n = 0; n < faces.size(); n += 4)
     {
         int iA = faces[n];
         int iB = faces[n + 1];
         int iC = faces[n + 2];
-        Triangle* triangle = new Triangle(
+        triangles.emplace_back(
             &vertices[iA][0], &vertices[iB][0], &vertices[iC][0],
             &normals[iA][0], &normals[iB][0], &normals[iC][0]);
-        m_triangles.push_back(triangle);
     }
 
-    if (m_bvh) delete m_bvh;
-    m_bvh = new BVH(&m_triangles);
+    m_geometry = std::make_shared<TriangleMeshGeometry>(std::move(triangles));
+}
+
+std::shared_ptr<const SurfaceGeometry> ShapeFunctionZ::prepareShape() const
+{
+    return m_geometry;
 }

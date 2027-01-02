@@ -1,5 +1,29 @@
 # Qt Installer Framework skeleton
 
+## Native Filament release payload (v0.2.0.0 candidate)
+
+When the native application is configured with
+`TONATIUHPP_FILAMENT_RUNTIME_DIR`, CMake packages only the separate bridge
+and five SDK-matched material packages, plus reviewed redistribution notices
+from `TONATIUHPP_FILAMENT_NOTICES_DIR`. The release workflow stages this runtime on Windows x64, Ubuntu 26.04 x64 and macOS arm64 using the pinned
+official Filament v1.82.0 archives verified by the existing SDK script.
+`prepare_filament_runtime.py` builds the bridge and matching materials with
+the release Qt kit, runs the existing bridge module contract test, and
+collects upstream notices from one pinned source archive without extracting
+the source tree or compiling Filament. An interrupted packaging run can reuse
+its existing bridge build with `--reuse-build` and a new notices directory.
+On Linux it also collects the resolved Clang C++ runtime and distribution
+copyright files; CMake installs these in the private lib directory. The
+release packaging steps reject a missing bridge, material or notice. The installed native GUI uses Filament without an SDK
+path in the environment. The existing IFW staging copies the install tree;
+macOS deployment includes the bridge in its runtime audit and Linux checks
+its dynamic dependencies. The approved Linux build and release baseline is
+Ubuntu 26.04 LTS; older Linux distributions are no longer guaranteed for the
+new release. The final versioned three-platform rehearsal passed at `d38282bc`; publication remains pending. The native release is Filament-only; Coin3D and SoQt are no longer
+production targets or required package runtimes. The release workflow permits
+nonpublishing manual rehearsal without publication. Actual publication requires a separately approved real version tag identifying current master, matching the source version and having release notes. See [source build instructions](../docs/developer-setup.md).
+
+
 This directory contains the minimal Qt Installer Framework (Qt IFW) foundation for Tonatiuh++.
 
 Files:

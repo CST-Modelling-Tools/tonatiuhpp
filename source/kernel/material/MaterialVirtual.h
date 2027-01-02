@@ -12,13 +12,10 @@ public:
     MaterialVirtual();
 
 
+    std::unique_ptr<const OpticalMaterial> prepareMaterial() const override;
+
     NAME_ICON_FUNCTIONS("Virtual", ":/material/MaterialVirtual.png")
 
 protected:
-    MaterialProbabilities probabilities(const Ray&, const DifferentialGeometry&,
-        Random&, MaterialInteractionState&) const override;
-    void scatter(MaterialInteraction, const Ray&, const DifferentialGeometry&,
-        Random&, const MaterialInteractionState&, Ray&) const override;
-
     ~MaterialVirtual() {}
 };

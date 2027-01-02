@@ -92,6 +92,13 @@ function findFocalDistance(x, y, z)
 	return 5*Math.round(d/5);
 }
 
+function layoutNumber(value, row)
+{
+	if (typeof value !== "string" || value.trim() === "" || !isFinite(Number(value)))
+		throw new Error("Invalid SolarPILOT coordinate at CSV row " + (row + 1));
+	return Number(value);
+}
+
 function makeField()
 {
 	var nodeRoot = new NodeObject;
@@ -102,22 +109,29 @@ function makeField()
 	nodeRoot.setParameter("translation", "0 0 " + zHeliostats);
 	
 	var nMax = file.rows();
+	if (nMax <= 2) throw new Error("SolarPILOT layout contains no heliostats");
 	var counter = 0;
-	for (var ng = 2; ng < nMax; ng += nSplit) 
+	for (var ng = 2; ng < nMax; ng += nSplit)
 	{
-		var nodeGroup = nodeHeliostats.createNode("H" + (ng - 1) + "-H" + (ng + nSplit - 2));	
-		for (var n = ng; n < ng + nSplit; n += nStep) 
+		var end = Math.min(ng + nSplit, nMax);
+		var nodeGroup = nodeHeliostats.createNode("H" + (ng - 1) + "-H" + (end - 2));
+		for (var n = ng; n < end; n += nStep)
 		{
-			name = "H" + (n - 1);
-			posX = file.array(n)[1];
-			posY = file.array(n)[2];
-			posZ = file.array(n)[3];
-			pos = "" + posX + " " + posY + " " + posZ;
-			aimX = file.array(n)[9];
-			aimY = file.array(n)[10];
-			aimZ = Number(file.array(n)[11]) + zHeliostats;
-			aim = "" + aimX + " " + aimY + " " + aimZ;
-			focus = findFocalDistance(aimX - posX, aimY - posY, aimZ - posZ);
+			// Full exports include Template; the distributed sample omits it.
+			var row = file.array(n);
+			if (row.length !== 11 && row.length !== 12)
+				throw new Error("Invalid SolarPILOT column count at CSV row " + (n + 1));
+			var offset = row.length - 11;
+			var name = "H" + (n - 1);
+			var posX = layoutNumber(row[offset], n);
+			var posY = layoutNumber(row[offset + 1], n);
+			var posZ = layoutNumber(row[offset + 2], n);
+			var pos = "" + posX + " " + posY + " " + posZ;
+			var aimX = layoutNumber(row[offset + 8], n);
+			var aimY = layoutNumber(row[offset + 9], n);
+			var aimZ = layoutNumber(row[offset + 10], n) + zHeliostats;
+			var aim = "" + aimX + " " + aimY + " " + aimZ;
+			var focus = findFocalDistance(aimX - posX, aimY - posY, aimZ - posZ);
 			makeHeliostat(nodeGroup, name, pos, aim, focus);
 			
 			counter++;
@@ -125,6 +139,8 @@ function makeField()
 				printTimed("Heliostats: " + counter);
 		}
 	}
+
+	printTimed("Total heliostats: " + counter);
 
 	var nodeTower = nodeRoot.createNode("Tower");
 	makeTower(nodeTower, zHeliostats + 240., 30., 40.);

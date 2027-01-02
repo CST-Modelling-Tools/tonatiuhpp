@@ -31,65 +31,30 @@ SunGaussian::~SunGaussian()
 SoNode* SunGaussian::copy(SbBool copyConnections) const
 {
     SunGaussian* sun = dynamic_cast<SunGaussian*>(SoNode::copy(copyConnections));
-    sun->m_thetaMax = m_thetaMax;
-    sun->m_h = m_h;
+    sun->m_distribution = m_distribution;
     return sun;
 }
 
 vec3d SunGaussian::generateRay(Random& rand) const
 {
-    double phi = gcf::TwoPi*rand.RandomDouble();
-    double theta = zenithAngle(rand);
-    double sinTheta = sin(theta);
-    double cosTheta = cos(theta);
-    double cosPhi = cos(phi);
-    double sinPhi = sin(phi);
-
-    return vec3d(
-        sinTheta*cosPhi,
-        sinTheta*sinPhi,
-        cosTheta
-    );
+    return m_distribution.withSigma(sigma.getValue()).generateRay(rand);
 }
 
 double SunGaussian::getThetaMax() const
 {
-    return m_thetaMax;
+    return m_distribution.withSigma(sigma.getValue()).getThetaMax();
 }
 
 double SunGaussian::shape(double theta) const
 {
-    double q = theta/sigma.getValue();
-    return exp(-q*q/2.);
+    return m_distribution.withSigma(sigma.getValue()).shape(theta);
 }
 
 void SunGaussian::updateSigma()
 {
-    double s = sigma.getValue();
-    m_thetaMax = 10.*s;
-    double xMax = s; // first-order approximation
-    m_h = 1.01*pdfTheta(xMax);
+    m_distribution.updateSigma(sigma.getValue());
 }
 
-double SunGaussian::zenithAngle(Random& rand) const
-{
-    double theta;
-    double value;
-
-    // acceptance-rejection method
-    // split in two rects like Buie
-    do {
-        theta = rand.RandomDouble()*m_thetaMax;
-        value = rand.RandomDouble()*m_h;
-    } while (value > pdfTheta(theta));
-
-    return theta;
-}
-
-double SunGaussian::pdfTheta(double theta) const
-{
-    return shape(theta)*sin(theta)*cos(theta);
-}
 
 void SunGaussian::onSensor(void* data, SoSensor*)
 {
@@ -99,5 +64,7 @@ void SunGaussian::onSensor(void* data, SoSensor*)
     sun->updateSigma();
 }
 
-// References:
-// F. J. Collado and J. Guallar, "Fast and reliable flux map on cylindrical receivers," Solar Energy 169, 556�564 (2018).
+std::unique_ptr<const SolarDistribution> SunGaussian::prepareDistribution() const
+{
+    return std::make_unique<GaussianDistribution>(m_distribution.withSigma(sigma.getValue()));
+}

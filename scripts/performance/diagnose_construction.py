@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare optional native construction timing using the same GUI/CLI fixture."""
+"""Compare script-level construction timing using the same GUI/CLI fixture."""
 import argparse
 import csv
 import json
@@ -104,12 +104,6 @@ def collect(folder, count, mode, require_coin_timing=False, require_gui_event_ti
                for _, stage, completed, _ in progress):
         raise ValueError(f"Missing final detached progress: {folder}")
     native = phases(folder)
-    if not any(re.fullmatch(r"construction_phase: script_insert_document end elapsed_ns=\d+", line)
-               for line in native):
-        raise ValueError(f"No native construction timing; enable the CMake option: {folder}")
-    if not any(re.fullmatch(r"construction_batch: script_insert_material calls=\d+ cumulative_ns=\d+", line)
-               for line in native):
-        raise ValueError(f"No native batch timings: {folder}")
     if require_coin_timing:
         needed = ["coin_delay_insert"]
         if mode == "gui":
@@ -151,7 +145,6 @@ def run_headless(cli, folder, count, timeout):
     script.write_text(fixture(count, True), encoding="utf-8")
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("TONATIUHPP_NATIVE_GUI_", "TONATIUHPP_GRAPHICS_"))}
-    env["TONATIUHPP_CONSTRUCTION_DIAGNOSTICS"] = "1"
     seen = set()
     started = time.monotonic()
     with (folder / "stdout.txt").open("wb") as out, (folder / "stderr.txt").open("wb") as err:

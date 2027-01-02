@@ -1,15 +1,19 @@
 #include "InstanceNode.h"
+#include "SceneLayoutAdapter.h"
+#include "libraries/simulation/PreparedScene.h"
 
 #include <iostream>
 #include <memory>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 #include <QDataStream>
 #include <QtAlgorithms>
 #include <QtGlobal>
 
 #include <Inventor/nodes/SoNode.h>
+#include <Inventor/nodes/SoGroup.h>
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
 
 #include "kernel/node/TonatiuhFunctions.h"
@@ -25,6 +29,13 @@
 #include "sun/SunKit.h"
 #include "trackers/TrackerArmature.h"
 
+struct InstanceNode::CachedLayout
+{
+    decltype(std::declval<SoNode&>().getNodeId()) revision;
+    QString rootPath;
+    std::shared_ptr<SceneLayoutAdapter> adapter;
+};
+
 InstanceNode::InstanceNode(SoNode* node)
     : m_node(node)
     , m_parent(nullptr)
@@ -33,7 +44,69 @@ InstanceNode::InstanceNode(SoNode* node)
 
 InstanceNode::~InstanceNode()
 {
+    m_resolvedLayout.reset();
     qDeleteAll(m_children);
+}
+
+void InstanceNode::setNode(SoNode* node)
+{
+    if (m_node == node) return;
+    invalidateResolvedLayout();
+    m_node = node;
+}
+
+void InstanceNode::invalidateResolvedLayout()
+{
+    // Structural model changes may precede or bypass Coin notifications.
+    // Drop any adapter that could hold a pointer to a removed occurrence.
+    for (auto* node = this; node; node = node->m_parent)
+        node->m_resolvedLayout.reset();
+}
+
+namespace
+{
+// Verify the editor topology before following any borrowed child pointer.
+// A direct legacy graph edit not yet reflected by the model must fail
+// closed, not publish or trace a stale/dangling occurrence.
+bool matchesAuthoredTopology(const InstanceNode& occurrence, SoNode* authored)
+{
+    if (!authored || occurrence.getNode() != authored) return false;
+    auto* kit = dynamic_cast<TSeparatorKit*>(authored);
+    auto* group = kit ? static_cast<SoGroup*>(kit->getPart("group", false)) : nullptr;
+    const int count = group ? group->getNumChildren() : 0;
+    if (occurrence.childCount() != count) return false;
+    for (int i = 0; i < count; ++i) {
+        const auto* child = occurrence.childAt(i);
+        if (!child || !matchesAuthoredTopology(*child, group->getChild(i)))
+            return false;
+    }
+    return true;
+}
+}
+
+std::shared_ptr<SceneLayoutAdapter> InstanceNode::resolvedLayout()
+{
+    if (!m_node)
+        throw std::invalid_argument("Scientific layout requires an authored root.");
+    const auto revision = m_node->getNodeId();
+    const QString path = getURL();
+    if (m_resolvedLayout && m_resolvedLayout->revision == revision &&
+        m_resolvedLayout->rootPath == path)
+        return m_resolvedLayout->adapter;
+
+    m_resolvedLayout.reset();
+    if (!matchesAuthoredTopology(*this, m_node))
+        throw std::runtime_error("Scientific occurrence tree does not match the authored layout.");
+    auto adapter = std::make_shared<SceneLayoutAdapter>(
+        this, SceneLayoutAdapter::Placement::ResolveLocal);
+    adapter->resolveAndProject(Transform::Identity);
+    // A lazily created node-kit part may have caused a notification during
+    // import. Use this freshly resolved result, but don't cache it under a
+    // different revision identifier.
+    if (m_node->getNodeId() == revision)
+        m_resolvedLayout = std::make_unique<CachedLayout>(
+            CachedLayout{revision, path, adapter});
+    return adapter;
 }
 
 bool InstanceNode::canAdopt(const InstanceNode* child) const
@@ -51,6 +124,8 @@ void InstanceNode::addChild(InstanceNode* child)
 {
     if (!canAdopt(child))
         throw std::invalid_argument("InstanceNode child must be unparented and acyclic.");
+    invalidateResolvedLayout();
+    child->m_resolvedLayout.reset();
     m_children << child;
     child->m_parent = this;
 }
@@ -63,6 +138,8 @@ void InstanceNode::insertChild(int row, InstanceNode* child)
         row = 0;
     if (row > m_children.size())
         row = m_children.size();
+    invalidateResolvedLayout();
+    child->m_resolvedLayout.reset();
     m_children.insert(row, child);
     child->m_parent = this;
 }
@@ -75,6 +152,8 @@ void InstanceNode::replaceChild(int row, InstanceNode* child)
         return;
     if (!canAdopt(child))
         throw std::invalid_argument("InstanceNode child must be unparented and acyclic.");
+    invalidateResolvedLayout();
+    child->m_resolvedLayout.reset();
     std::unique_ptr<InstanceNode> replaced(m_children[row]);
     m_children[row] = child;
     child->m_parent = this;
@@ -86,7 +165,9 @@ InstanceNode* InstanceNode::takeChildAt(int row)
 {
     if (row < 0 || row >= m_children.size())
         return nullptr;
+    invalidateResolvedLayout();
     InstanceNode* child = m_children.takeAt(row);
+    if (child) child->m_resolvedLayout.reset();
     if (child)
         child->m_parent = nullptr;
     return child;
@@ -130,40 +211,46 @@ bool InstanceNode::intersectShape(const Ray& rayIn, Intersection& best) const
 {
     if (!m_node || m_node->getTypeId() != TShapeKit::getClassTypeId())
         return false;
-
-    Ray boundedRay = rayIn;
-    boundedRay.tMax = best.distance;
-    if (!m_box.intersect(boundedRay))
-        return false;
-
     auto* kit = static_cast<TShapeKit*>(m_node);
     auto* material = static_cast<MaterialRT*>(kit->materialRT.getValue());
     if (!material || material->getTypeId() == MaterialTransparent::getClassTypeId())
         return false;
+    if (!intersectGeometry(rayIn, best))
+        return false;
+    best.material = material;
+    return true;
+}
+
+bool InstanceNode::intersectGeometry(const Ray& rayIn, Intersection& best) const
+{
+    if (!m_node || m_node->getTypeId() != TShapeKit::getClassTypeId())
+        return false;
+
+    auto* kit = static_cast<TShapeKit*>(m_node);
     auto* shape = static_cast<ShapeRT*>(kit->shapeRT.getValue());
     if (!shape)
         return false;
     auto* profile = static_cast<ProfileRT*>(kit->profileRT.getValue());
-
-    Ray rayLocal = m_transform.transformInverse(boundedRay);
-    double distance = 0.;
-    DifferentialGeometry geometry;
-    if (!shape->intersect(rayLocal, &distance, &geometry, profile))
+    const auto preparedShape = shape->prepareShape();
+    if (!preparedShape)
         return false;
-    if (!std::isfinite(distance) || distance < rayIn.tMin)
-        throw std::domain_error("Scientific integrity failure: invalid surface-intersection distance.");
-    if (distance >= best.distance)
-        return false;
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return intersectPreparedGeometry(rayIn, best, *preparedShape, preparedProfile.get());
+}
 
-    geometry.point = m_transform.transformPoint(geometry.point);
-    geometry.dpdu = m_transform.transformVector(geometry.dpdu);
-    geometry.dpdv = m_transform.transformVector(geometry.dpdv);
-    geometry.normal = m_transform.transformNormal(geometry.normal);
+bool InstanceNode::intersectPreparedGeometry(const Ray& rayIn, Intersection& best,
+    const SurfaceGeometry& shape, const ProfileGeometry* profile) const
+{
+    PreparedIntersection numerical;
+    numerical.distance = best.distance;
+    if (!intersectSurfaceGeometry(m_box, m_transform, rayIn, numerical, shape, profile))
+        return false;
 
     best.instance = const_cast<InstanceNode*>(this);
-    best.material = material;
-    best.geometry = geometry;
-    best.distance = distance;
+    best.material = nullptr;
+    best.preparedMaterial = nullptr;
+    best.geometry = numerical.geometry;
+    best.distance = numerical.distance;
     return true;
 }
 
@@ -188,47 +275,9 @@ void InstanceNode::extendBoxForLight(SbBox3f* extendedBox)
  */
 void InstanceNode::updateTree(const Transform& tParent)
 {
-    if (TSeparatorKit* separatorKit = dynamic_cast<TSeparatorKit*>(m_node))
-    {
-        TTransform* t = SO_GET_PART(separatorKit, "transform", TTransform);
-        m_transform = tParent * tgf::makeTransform(t);
-
-        Box3D box;
-        for (InstanceNode* child : m_children)
-        {
-            child->updateTree(m_transform);
-            box.expand(child->m_box);
-        }
-        m_box = box;
-    }
-    else if (TShapeKit* shapeKit = dynamic_cast<TShapeKit*>(m_node))
-    {
-        TShapeKit* kit = (TShapeKit*) m_node;
-
-        if (TTransform* t = (TTransform*) shapeKit->getPart("transform", false))
-            m_transform = tParent * tgf::makeTransform(t);
-        else
-            m_transform = tParent;
-
-        ShapeRT* shape = (ShapeRT*) kit->shapeRT.getValue();
-        ProfileRT* profile = (ProfileRT*) kit->profileRT.getValue();
-        m_box = m_transform(shape->getBox(profile));
-    }
-}
-
-void InstanceNode::collectShapeTransforms(QStringList disabledNodes, QVector<QPair<TShapeKit*, Transform>>& shapes)
-{
-    if (disabledNodes.contains(getURL())) return;
-
-    if (dynamic_cast<TSeparatorKit*>(m_node))
-    {
-        for (InstanceNode* child : m_children)
-            child->collectShapeTransforms(disabledNodes, shapes);
-    }
-    else if (TShapeKit* shape = dynamic_cast<TShapeKit*>(m_node))
-    {
-        shapes << QPair<TShapeKit*, Transform>(shape, m_transform);
-    }
+    invalidateResolvedLayout();
+    SceneLayoutAdapter adapter(this, SceneLayoutAdapter::Placement::ResolveLocal);
+    adapter.resolveAndProject(tParent);
 }
 
 // -----------------------------------------------------------------------------

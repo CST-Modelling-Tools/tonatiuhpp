@@ -24,5 +24,9 @@ private:
 class SceneLoader
 {
 public:
+    // Compatibility projection: Coin still materializes and serializes
+    // authored nodes. The independent project codec owns file publication.
+    static bool writeFile(const QString& fileName, TSceneKit* scene,
+                          bool replaceExisting, bool verifyScene, QString* errorMessage = nullptr);
     static bool readFile(const QString& fileName, LoadedScene* scene, QString* errorMessage = nullptr);
 };

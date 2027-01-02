@@ -1,6 +1,8 @@
 #pragma once
 
 #include "kernel/node/TNode.h"
+#include <memory>
+#include "libraries/geometry/SurfaceGeometry.h"
 
 struct vec2d;
 struct vec3d;
@@ -20,6 +22,7 @@ class TONATIUH_KERNEL ShapeRT: public TNode
 public:
     static void initClass();
 
+    virtual std::shared_ptr<const SurfaceGeometry> prepareShape() const = 0;
     virtual ProfileRT* getDefaultProfile() const;
 
     virtual vec3d getPoint(double u, double v) const;

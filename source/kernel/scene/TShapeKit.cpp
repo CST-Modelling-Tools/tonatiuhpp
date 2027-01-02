@@ -1,5 +1,5 @@
 #include "TShapeKit.h"
-#include "libraries/ConstructionTiming.h"
+
 
 #include <Inventor/nodekits/SoAppearanceKit.h>
 #include <Inventor/nodes/SoMaterial.h>
@@ -81,6 +81,14 @@ TShapeKit::TShapeKit()
 //    return kit;
 //}
 
+SoShapeKit* TShapeKit::displayShapeKit() const
+{
+    auto* group = dynamic_cast<SoGroup*>(topSeparator.getValue());
+    if (!group || group->getNumChildren() != 1)
+        return nullptr;
+    return dynamic_cast<SoShapeKit*>(group->getChild(0));
+}
+
 TShapeKit::~TShapeKit()
 {
     delete m_sensor_shapeRT;
@@ -101,7 +109,6 @@ void TShapeKit::onSensor(void* data, SoSensor*)
     }
 
     ShapeRT* shape = (ShapeRT*) kit->shapeRT.getValue();
-    TONATIUHPP_CONSTRUCTION_BATCH(timing, "shape_update_gl");
     shape->updateShapeGL(kit);
 }
 
@@ -118,7 +125,6 @@ void TShapeKit::onSensorShape(void* data, SoSensor*)
 //    kit->enableNotify(FALSE);
 //    kit->profileRT = shape->getDefaultProfile();
 //    kit->enableNotify(TRUE);
-    TONATIUHPP_CONSTRUCTION_BATCH(timing, "shape_update_gl_on_shape_change");
     shape->updateShapeGL(kit);
 }
 

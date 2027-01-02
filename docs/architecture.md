@@ -1,11 +1,199 @@
 # Current Tonatiuh++ architecture
 
-## Optional graphical performance baseline (v0.1.8.31)
+## Current architecture — v0.2.0.0 native application
 
-The test-only native GUI driver can be extended at configure time with `TONATIUHPP_ENABLE_GUI_BENCHMARK=ON` (default OFF, requires `BUILD_TESTING=ON`). It measures a deterministic field through the ordinary authored scene, scene tree and actual SoQt viewer; it changes shadow activation only in its disposable benchmark process. Timing and fixture support are excluded from ordinary GUI binaries by preprocessing and never enter the scientific kernel or ray loops. See [graphics benchmark](graphics-benchmark.md) for scope and interpretation.
+The active CMake graph builds `TonatiuhppLibraries` (Qt/Eigen scientific geometry, materials, trackers, project interpretation and prepared simulation), `TonatiuhNativeApplication` (shared scientific session, CLI/script and result services), `tonatiuhpp-cli` and `tonatiuhpp-gui` (Qt Widgets). The GUI uses the separate Filament C ABI bridge for GPU presentation; the optical model and the ray tracer do not use GPU render geometry or shadows. The native document is the authoritative authored state, with validated transactional editing, automatic tracker placement updates and one scientific execution implementation. A headless configuration does not require Filament.
+
+Coin3D and SoQt are not production dependencies. Legacy ASCII project interpretation does not require their libraries. The former third-party source bootstrap is retired; use [developer setup](developer-setup.md). Arbitrary legacy binary plugins and some specialized workflows are not supported; consult [GUI functionality parity](gui-functionality-parity.md) and the [accepted release evidence](release-acceptance-v0.2.0.0.md). Filament v1.82.0 and Qt 6.10.1 are the tested release kits. M4 is closed with reviewed scientific differences and an explicit performance uncertainty decision; publication is separate.
+
+## Historical architecture and migration records
+
+The sections below describe intermediate and previous-release implementations, not the current dependency graph or active target list. Their recorded conclusions and evidence remain historical.
 
 
-Construction diagnostics add a separate OFF-by-default CMake option, `TONATIUHPP_ENABLE_CONSTRUCTION_TIMING`, spanning shared script/scene services, kernel geometry callbacks and GUI model insertion. Native timers are excluded at preprocessing when OFF; the profiling runner alone enables collection in its isolated subprocesses. No change to scientific scene ownership or rendering logic is intended.
+## Optional relocatable Filament viewport (M3.7 candidate)
+
+The native GUI may stage the separate C ABI v5 bridge and its five precompiled
+materials beside the executable in a private `filament/` directory. They
+are located relative to the application, not the current directory or a
+developer's SDK. The scientific CLI, model, physical propagation and photon
+export do not depend on the bridge. Filament is the automatic startup candidate on supported native platforms with
+a configured runtime, with a remembered user choice and Coin3D fallback. Windows
+local acceptance passed; final cross-platform release acceptance remains pending. The approved Linux build and
+release baseline is Ubuntu 26.04 LTS; older Linux distribution compatibility
+is not guaranteed. The candidate release workflow builds and stages the
+standalone ABI module, matching materials and redistribution notices on all
+three desktop targets; the installed CLI and scientific kernel remain
+independent of Filament. Sky and atmospheric haze are independent visual-only controls through ABI v5; the scientific World Air transmission model and saved project schema remain unchanged. See the
+[renderer deployment instructions](../experiments/renderer/README.md).
+
+
+## Scientific architecture independence (M4)
+
+The M3 renderer boundary is presentation-only; the current scientific scene,
+optical class fields and legacy document services still depend on Coin. M4
+will retain the existing numerical algorithms and migrate their data and
+ownership boundaries. See the [audited dependency inventory and migration
+plan](scientific-coin-independence.md). M4.1 extracts the existing solar aperture rasterization and sampling into
+`PreparedSunAperture` in the numerical library. The Coin adapter resolves
+authored analytical bounds; the prepared trace owns the aperture, Sun
+transform and irradiance. The same numerical library can be built with
+`TONATIUHPP_NUMERICAL_ONLY=ON` (Qt Core/Gui and Eigen; no Coin or SoQt).
+M4.1 local Windows acceptance is complete (234/234 full regression and
+exact before/after signatures and histories). M4.2.1 extracts atmospheric
+transmission and solar direction distributions, including active plugins.
+The same prepared context owns the neutral models consumed by workers;
+the legacy nodes retain authored fields and notifications. M4.2.1 local
+Windows acceptance is complete (all native tests and exact comparisons).
+M4.2.2 moves material interactions into the numerical library, with one
+immutable model per authored material shared across BVH occurrences.
+The same nonvirtual roulette contract governs all models; transparent
+surfaces remain excluded during physical traversal. M4.2.2 local Windows acceptance is complete
+(234/234 native CTests and all 12 exact scientific comparisons).
+M4.2.3 moves scientific surface/profile algorithms and shared triangle BVH
+into the same numerical library. Prepared scene leaves borrow immutable
+geometry; authored identity and transform preparation still use Coin.
+Mesh/function generation and display construction remain in authored adapters.
+M4.2.3 local Windows acceptance is complete (234/234 native CTests,
+independent numerical CTest and all 24 exact scientific comparisons).
+Authored scene and document migration remain open; authored mesh generation
+still relies on legacy sensor notifications.
+M4.2.4 extracts one- and two-axis tracking calculations and armature geometry
+into the same numerical library. Solver values have no authored-node pointer;
+the two-axis drive variant uses the same solver. Target fields, notification,
+enabled/update policy, child transforms and display-only drive meshes remain
+owned by the Coin adapters. M4.2.4 local native acceptance passed (234/234 CTests and eight exact scientific comparisons). M4.2 is locally closed; M4.3 will decouple the scientific scene and propagation boundary.
+
+M4.3 moves the existing BVH and single propagation implementation
+into `TonatiuhppLibraries` as `PreparedScene` and `ScientificRayTracer`.
+Prepared occurrences carry independent transforms and shared immutable
+scientific resources. The numerical tracer uses occurrence IDs for hits,
+histories, photon paths and interaction events; the native adapters map those
+IDs to the legacy authored instances for existing GUI, CLI and output services.
+The library can execute a prepared simulation without Coin; ordinary project
+loading and preparation still use the authored Coin model. Windows local
+acceptance passed (independent numerical CTest, numerical DLL direct-import
+inspection, 13 scientific comparisons, exact field flux grid and 234 native
+CTests). Cross-platform verification remains pending.
+
+
+M4.4.1 introduces `ScientificLayout`, a transient typed occurrence hierarchy
+in the numerical library. The layout resolves placement and bounds, selects
+solar-aperture occurrences and supplies ordered leaves to the same prepared
+scene. A narrow Coin compatibility adapter extracts the legacy fields and
+projects placement back onto existing instance identities. It is not a second
+editable document, nor a new mathematical library. The persistent model,
+normal project I/O, tracker mutation, scripts and plugin registration still
+require migration. M4.4.1 local scientific acceptance passed (16 exact
+scientific comparisons, identical field flux grid and all 234 native CTests).
+The observed benchmark variation is documented in PROJECT_STATUS.md; final
+performance and cross-platform acceptance remain pending.
+
+M4.4.2 introduces the independently owned in-memory `ScientificDocument`
+and `ScientificWorld`. Native clients can construct or replace typed
+hierarchy and immutable optical resources, edit local placement and world
+inputs, and prepare the same BVH, aperture and tracer without Coin. The
+existing GUI/CLI legacy adapters populate this document for simulation;
+the prepared illumination value owns the numerical solar and atmospheric
+resources and the source geometry. Aperture sizing is shared with the legacy
+SunKit, and its exact historically rounded launch transform is preserved.
+The prepared scene and illumination remain independent of subsequent native
+document edits. The authored GUI tree and project persistence are still
+legacy Coin boundaries; no parallel editable GUI model is maintained.
+M4.4.2 local scientific acceptance passed (20 exact scientific comparisons,
+identical field flux grid and all 234 native CTests). The observed benchmark
+variation is documented in PROJECT_STATUS.md; final performance and
+cross-platform acceptance remain pending.
+
+M4.4.3 adds a neutral, lossless `ProjectDocument` for the existing Inventor
+ASCII authored file syntax. It owns source bytes and a structural block index,
+independently of Coin. Native consumers can read, replace a complete block,
+and atomically write without losing unknown fields or reformatting values.
+The normal application and script save paths share one file publication
+service; Coin still serializes its authored nodes to compatibility ASCII and
+performs semantic loading. The existing GUI editor, plugin registration,
+tracking mutation and conversion of persisted authored fields into typed
+scientific resources are not yet Coin-free. No new file format is required.
+M4.4.3 local scientific acceptance passed (26 exact scientific comparisons,
+including actual shared-node and tracker project save/reload, identical field
+flux grid and all 234 native CTests). The observed benchmark variation is
+documented in PROJECT_STATUS.md; final performance and cross-platform
+acceptance remain pending. M4.4.4 targets independent interpretation of
+persisted scientific fields.
+
+M4.4.4 introduces `ScientificProjectReader`, a typed interpreter of the
+supported existing ASCII project subset. It builds independently owned
+`ScientificDocument` resources, retaining shared resource identity and
+distinct occurrences, with analytical bounds and the same numerical
+implementations. Unsupported scientific fields or ambiguous references
+fail explicitly. A caller must explicitly permit stored tracker
+placements; no active aiming is performed by this reader. The default
+GUI/CLI loading path remains unchanged. Native double-precision placement
+and sun frames are compared to legacy float-derived frames using physical
+tolerances, while the established compatibility path must still pass exact
+before/after comparisons. Full native plugin/asset interpretation, tracking
+orchestration and editable application adoption remain open.
+Local M4.4.4 scientific acceptance passed: independent reader validation,
+26 exact compatibility-path comparisons, identical field flux grid and
+235 native CTests. The legacy-path benchmark variation is documented in
+PROJECT_STATUS.md. Direct receiver-specific native-path equivalence, final
+performance and cross-platform acceptance remain pending. M4.4.5 targets
+independent tracker interpretation and orchestration.
+
+M4.4.5 extends `ScientificProjectReader` with an explicit active-tracking
+policy. The independent `ScientificDocument` retains typed tracker inputs
+and applies the existing one- and two-axis solvers in authored traversal
+order. It preserves joint scale and the legacy target-angle storage
+precision, honors tracker and sun enable flags, and updates placements
+transactionally. A caller may change the solar frame and explicitly
+recalculate; a stored-only import cannot accidentally request active
+tracking. The scientific parts of the driven two-axis model use the same
+solver; hidden drive presentation meshes remain outside the scientific
+hierarchy. Unsupported shared mutable references or ambiguous tracker
+bindings fail explicitly. The existing GUI/CLI loading path is unchanged.
+Windows local M4.4.5 acceptance passed: independent numerical build and
+tracking checks, direct native/legacy receiver comparisons, 26 exact
+compatibility-path scientific comparisons, identical field flux grid and
+236 native CTests. The legacy-path performance variation is documented in
+PROJECT_STATUS.md. Native receiver flux-grid equivalence, consolidated
+performance assessment and cross-platform verification remain pending. The target application architecture has one authoritative
+scientific document and one tracking update. Filament consumes the resulting
+placements and display geometry, not an independently recalculated optical
+scene. Numerical acceleration structures and display meshes remain separate
+representations of the same authored state. M4.4.6 integrates a shared
+resolved ScientificDocument revision into the production editor occurrence
+tree: light preview, GUI ray preparation and embedded Filament share the
+same placements and analytical bounds. A revision is invalidated on
+authored layout notifications, topology changes and renaming. Tracker
+solutions are reused for unchanged automatic Sun notifications; explicit
+updates preserve the legacy solver and field projection. The prepared
+scientific BVH and renderer payload are separate immutable consumers.
+The editable scene, interactive field/factory adapter and ordinary CLI
+project import remain Coin-backed. Coin-related compatibility/regression
+tests remain relevant until their production paths are retired.
+Windows local M4.4.6 acceptance passed: 237 native CTests, 26 exact
+scientific comparisons, exact reduced-ray field flux grid and visual
+validation of edits, tracking, ray presentation, renderer switching and
+the actual large field. The compatibility-path timing variation is
+documented in PROJECT_STATUS.md; consolidated performance, remaining
+Coin dependency closure and cross-platform verification remain pending.
+
+M4.4.7 moves the existing parallel chunk executor to TonatiuhppLibraries.
+Both the compatibility session and a prepared native document use the
+same Qt Core worker pool, fixed chunk seeds and terminal accounting.
+The compatibility adapter still maps occurrence identities, photon
+exports and oriented surface selections. The native entry supports
+non-recording execution without Coin; ordinary CLI loading remains
+Coin-backed. Windows local M4.4.7 acceptance passed (independent
+numerical validation, 237 native CTests, 26 exact scientific comparisons
+and exact reduced-ray field flux grid). The measured compatibility-path
+performance variation is documented in PROJECT_STATUS.md. M4.4.8 targets
+ordinary CLI integration; consolidated performance, cross-platform and
+remaining dependency closure gates stay open.
+
+## Production and assessment boundary (v0.1.8.33 candidate)
+
+The production GUI, CLI and official plugins do not contain the native GUI acceptance driver, internal profiling instrumentation, test signature serializers or synthetic photon-export fault switches. Independent test executables under `tests/` use the shared scientific services and the same GUI source files; neither is installed. Exact scientific signatures are recorded in the bounded `tonatiuhpp_trace_harness`, and the ordinary CLI is independently checked through its public photon exports. The optional `tonatiuhpp-gui-acceptance` host links QtTest and the external automation; the installed GUI does not. Renderer feature options are independent of BUILD_TESTING. Public scientific and benchmarking interfaces remain available.
 
 ## Purpose and entry points
 
@@ -22,16 +210,12 @@ Both reuse the same physical scientific kernel, compiled services, and official 
 
 Desktop integration is presentation and installer functionality only. Windows file association and capability registration use individual reversible IFW GlobalConfig operations rather than RegisterFileType, which loses custom ProgIDs during persisted undo in IFW 4.7. Existing ProgIDs, registry scope, and UserChoice are preserved; association change notifications are best-effort. The GUI classifies project and script suffixes case-insensitively. Linux IFW uses a reversible per-user XDG registration helper and stable MIME names; each installation has a distinct desktop entry and MIME definition keyed by installation path. macOS declares document types and icon resources in the app bundle, and queues local QFileOpenEvents. Startup can reuse the first window; subsequent native desktop events launch independent GUI processes using the same positional-file path as Windows/Linux, so an active simulation or script cannot have its scene silently replaced by Finder. Explicit legacy GUI script execution with `-i` and true-headless CLI entry points retain their previous semantics. No scientific kernel or ray-tracing path changes. See [desktop integration](desktop-integration.md).
 
-### Diagnostic phase timing
-
-`TONATIUHPP_ENABLE_PHASE_TIMING` is a CMake option, OFF by default. In a separate profiling build, the shared application services use a monotonic steady clock at phase boundaries and report integer nanoseconds to stderr. The worker interval starts immediately before the first task submission and ends once, in the last worker or partial-start cleanup, before the future is finished; reduction is measured only after the join. This avoids conflating the worker interval with a late GUI wait. The option propagates from `TonatiuhSimulation` to consumers of the shared inline helpers; OFF builds contain neither timing state nor diagnostic clock calls. No scientific kernel, per-ray/per-chunk path, scheduling policy, random stream, result schema or existing elapsed-time definition is replaced. See [profiling usage and scope](headless-benchmark.md#optional-phase-timing).
-
 ## Build targets and dependencies
 
 | Target | Current responsibility |
 | --- | --- |
-| `TonatiuhppKernel` | Scientific and optical scene/ray-tracing types and algorithms |
-| `TonatiuhppLibraries` | Nonvisual utility and numerical support |
+| `TonatiuhppKernel` | Scientific and optical scene/ray-tracing types and algorithms; legacy Coin fields |
+| `TonatiuhppLibraries` | Coin-independent numerical support, solar aperture, atmosphere, solar distributions and optical materials |
 | `TonatiuhSimulation` | Shared preparation, execution, and simulation-session services |
 | `TonatiuhScriptRuntime` | GUI-independent script execution and shared runtime services |
 | `TonatiuhScripting` | Shared scene/document and scripting services |
@@ -111,3 +295,55 @@ The Windows desktop executable is linked for the GUI subsystem. The dedicated CL
 ## Shared installation update response
 
 The GUI and CLI share `IfwUpdateService`, which launches the discovered MaintenanceTool with `check-updates`. A successful process response is classified structurally with QtCore's XML reader: the `updates` root contains zero or more `update` records with nonempty component IDs and versions. Timestamped IFW log lines around XML are excluded from parsing but retained in displayed details. Explicit legacy status lines remain supported, including IFW 4.7's no-update message. Invalid, contradictory or unknown responses fail without fabricating an available/absent update; failed processes retain failure status even if output looks valid. Installer execution, discovery and the scientific kernel are unchanged.
+
+## Dependency minimization and reuse
+
+Use the C++ standard library, Qt and Eigen where suitable; inspect the
+existing project before adding functionality. Retain one implementation of
+CSP-specific physics. New dependencies need demonstrated benefit and
+portable maintenance; review redundant mathematical utilities separately
+from behavior-preserving migrations. See [AGENTS.md](../AGENTS.md).
+
+
+### Native file-based scientific CLI (M4.4.8 candidate)
+
+A separate CMake configuration, `TONATIUHPP_NATIVE_CLI_ONLY=ON`, builds the
+ordinary CLI target against the same numerical library without Coin or SoQt
+discovery. Its file-based session owns the prepared scientific document,
+dispatches the same parallel executor, resolves canonical paths to distinct
+scientific occurrences and writes the shared CLI and benchmark result formats.
+It does not load or traverse a renderer scene. Qt Qml still hosts scripts;
+native supported file-first operations do not require an editable Coin scene.
+The full compatibility build retains legacy authoring, photon export and
+plugin support. Native result metadata distinguishes the backend; this
+boundary is transitional, not a claim that the full GUI or all scripts
+are yet Coin independent. See [scientific migration](scientific-coin-independence.md).
+
+### M4.5 — native authored editing and shared File photon export (locally accepted)
+
+The native-only CLI retains one authored ASCII project with lossless bytes and
+its derived ScientificDocument revision. Each supported edit is interpreted
+and validated before publication; failure leaves the prior revision and
+authored bytes intact. An active trace pins a scientific snapshot, independent
+of future project saves. Native scripts can use `tn.loadScene(path)`,
+`tn.listSceneNodes()`, `tn.SetValue(groupURL, "translation", "x y z")`
+(or rotation in persisted degrees, or scale), `tn.replaceNodeBody(url, "{ ... }")`
+and `tn.saveScene(path)`. Omitting `scene` from native trace/analysis options
+uses the loaded document, rather than a temporary Coin file. Edits reject
+ambiguous occurrence paths and implicit changes to shared definitions; only
+the supported scientific grammar is accepted.
+
+Native `trace-scene --photon-export-dir ABSOLUTE_EMPTY_DIRECTORY` and
+synchronous `tn.traceScene({noExport:false, photonExportDir:directory, ...})`
+reuse the File plugin's serialization implementation, with session-scoped
+occurrence identifiers and canonical surface paths. The original binary
+record format and metadata remain unchanged. Optional File basename, segment
+size and occurrence filters are supported; completion is required before
+metadata is written. Asynchronous script traces still require no export.
+
+This is not final M4.5 dependency closure. The full GUI still uses its
+Coin-owned editing and presentation adapters. Native authoring covers the
+supported grammar rather than all NodeObject operations and plugin forms.
+Direct Filament rendering of the authoritative native editable document and
+remaining GUI/plugin migration must precede retirement of Coin and SoQt.
+Windows scientific validation passed for this scope; benchmark results and remaining release gates are recorded in PROJECT_STATUS.md.

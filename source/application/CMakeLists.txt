@@ -195,8 +195,6 @@ set(RESOURCES resources.qrc)
 # transitive link closure. The existing kernel, libraries and plugin ABI
 # still require GUI dependencies; M5.1B must remove those before M5 exit.
 set(TONATIUHPP_SIMULATION_SOURCES
-    core/NativeTraceSignature.cpp
-    core/NativeRayHistorySignature.cpp
     core/RayTraceExecutor.cpp
     core/SceneInstanceBuilder.cpp
     core/SceneLoader.cpp
@@ -206,27 +204,18 @@ set(TONATIUHPP_SIMULATION_SOURCES
     core/SurfacePowerFiles.cpp
 )
 set(TONATIUHPP_SIMULATION_HEADERS
-    core/NativeTraceSignature.h
-    core/NativeRayHistorySignature.h
     core/RayTraceExecutor.h
     core/SceneInstanceBuilder.h
     core/SceneLoader.h
     core/ScientificFactoryCatalog.h
     core/SimulationSession.h
     core/TracePreparation.h
-    core/PhaseTiming.h
     core/SurfacePowerFiles.h
 )
 add_library(TonatiuhSimulation STATIC
     ${TONATIUHPP_SIMULATION_SOURCES}
     ${TONATIUHPP_SIMULATION_HEADERS}
 )
-# PUBLIC so the shared inline flux helpers have one consistent definition
-# in all consumers (CLI, GUI, script services and scientific tests).
-if(TONATIUHPP_ENABLE_PHASE_TIMING)
-    target_compile_definitions(TonatiuhSimulation PUBLIC TONATIUHPP_PHASE_TIMING=1)
-    message(STATUS "Diagnostic phase timing enabled (not a release/performance build)")
-endif()
 target_include_directories(TonatiuhSimulation PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/..
@@ -558,28 +547,4 @@ if(UNIX AND NOT APPLE)
         DESTINATION share/tonatiuhpp/desktop)
     install(PROGRAMS desktop/register-linux-desktop.sh
         DESTINATION share/tonatiuhpp/desktop)
-endif()
-
-# Explicit opt-in; production/release and ordinary test builds contain no
-# graphics benchmark code or frame timers.
-option(TONATIUHPP_ENABLE_GUI_BENCHMARK "Compile the native GUI graphics benchmark" OFF)
-if(TONATIUHPP_ENABLE_GUI_BENCHMARK AND NOT BUILD_TESTING)
-    message(FATAL_ERROR "TONATIUHPP_ENABLE_GUI_BENCHMARK requires BUILD_TESTING=ON")
-endif()
-
-# M5 native GUI acceptance: optional test-only Qt driver for REAL GUI dialogs.
-# It is excluded from production builds configured with BUILD_TESTING=OFF.
-# The helper is inert in other test builds without the explicit test env vars.
-if(BUILD_TESTING)
-    target_link_libraries(tonatiuhpp-gui PRIVATE Qt6::Test)
-    target_sources(tonatiuhpp-gui PRIVATE
-        "${CMAKE_SOURCE_DIR}/../tests/integration/gui/NativeGuiAcceptance.cpp"
-        "${CMAKE_SOURCE_DIR}/../tests/integration/gui/NativeGuiAcceptance.h"
-        "${CMAKE_SOURCE_DIR}/../tests/integration/gui/NativeSceneUndoRegression.cpp"
-        "${CMAKE_SOURCE_DIR}/../tests/integration/gui/NativeSceneUndoRegression.h")
-    target_include_directories(tonatiuhpp-gui PRIVATE "${CMAKE_SOURCE_DIR}/../tests/integration/gui")
-    target_compile_definitions(tonatiuhpp-gui PRIVATE TONATIUHPP_NATIVE_GUI_TEST)
-    if(TONATIUHPP_ENABLE_GUI_BENCHMARK)
-        target_compile_definitions(tonatiuhpp-gui PRIVATE TONATIUHPP_GUI_BENCHMARK)
-    endif()
 endif()

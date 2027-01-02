@@ -4,7 +4,7 @@
 #include "libraries/Coin3D/UserMField.h"
 
 
-class TONATIUH_LIBRARIES MFVec2: public UserMField
+class TONATIUH_KERNEL MFVec2: public UserMField
 {
     typedef UserMField inherited;
 
@@ -27,4 +27,4 @@ private:
 
 // GUI adapter registration; core includes no QWidget and never constructs one.
 using TonatiuhMFVec2EditorCreator = FieldEditor* (*)(const QStringList&);
-TONATIUH_LIBRARIES void tonatiuhSetMFVec2EditorCreator(TonatiuhMFVec2EditorCreator);
+TONATIUH_KERNEL void tonatiuhSetMFVec2EditorCreator(TonatiuhMFVec2EditorCreator);

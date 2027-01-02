@@ -24,3 +24,8 @@ void ShapePlanar::updateShapeGL(TShapeKit* parent)
 {
     makeQuadMesh(parent, QSize(2, 2));
 }
+
+std::shared_ptr<const SurfaceGeometry> ShapePlanar::prepareShape() const
+{
+    return std::make_shared<SurfaceGeometry>();
+}

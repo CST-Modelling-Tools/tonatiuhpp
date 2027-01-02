@@ -5,7 +5,6 @@
 #include <qglobal.h>
 #include "core/SimulationConfig.h"
 
-class CorePluginRegistry;
 
 class HeadlessCommandRunner
 {
@@ -39,7 +38,6 @@ private:
     int surfacePowerJob(const QStringList& args) const;
     int benchmark(const QStringList& args) const;
     int runScript(const QStringList& args) const;
-    void initializeSceneServices(const QString& fileName, CorePluginRegistry* plugins) const;
     bool parseTraceSceneArguments(const QStringList& args, TraceSceneArguments* parsed, QString* errorMessage) const;
     bool parseUnsignedLongOption(const QString& optionName, const QString& value, bool allowZero, ulong* parsed, QString* errorMessage) const;
     void printUsage() const;

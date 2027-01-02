@@ -3,9 +3,6 @@
 #include <QProcess>
 #include <QTimer>
 #include "desktop/DesktopFileOpenRequests.h"
-#ifdef TONATIUHPP_CONSTRUCTION_TIMING
-#include "view/GuiEventTiming.h"
-#endif
 #include <QCoreApplication>
 #include <QStyleFactory>
 #include <QCommandLineParser>
@@ -23,9 +20,6 @@
 #include "script/ScriptHost.h"
 #include "script/GuiScriptSceneAdapter.h"
 #include "MainWindow.h"
-#ifdef TONATIUHPP_NATIVE_GUI_TEST
-#include "NativeGuiAcceptance.h"
-#endif
 #include "core/TonatiuhCore.h"
 #include "kernel/scene/TPerspectiveCamera.h"
 #include "kernel/node/TonatiuhDiagnostics.h"
@@ -58,33 +52,6 @@ QTextStream cerr(stderr);
 
 namespace
 {
-#ifdef TONATIUHPP_CONSTRUCTION_TIMING
-TonatiuhGuiEventTiming::Kind eventKind(QEvent::Type type)
-{
-    using Kind = TonatiuhGuiEventTiming::Kind;
-    switch (type) {
-    case QEvent::Paint: return Kind::Paint;
-    case QEvent::UpdateRequest:
-    case QEvent::UpdateLater: return Kind::Update;
-    case QEvent::Expose: return Kind::Expose;
-    case QEvent::Timer: return Kind::Timer;
-    case QEvent::DeferredDelete: return Kind::DeferredDelete;
-    case QEvent::MetaCall: return Kind::MetaCall;
-    case QEvent::LayoutRequest: return Kind::Layout;
-    case QEvent::Polish:
-    case QEvent::PolishRequest: return Kind::Polish;
-    case QEvent::Resize:
-    case QEvent::Move: return Kind::Geometry;
-    case QEvent::Show:
-    case QEvent::Hide: return Kind::Visibility;
-    case QEvent::ChildAdded:
-    case QEvent::ChildRemoved:
-    case QEvent::ChildPolished: return Kind::Child;
-    default: return Kind::Other;
-    }
-}
-
-#endif
 
 class DesktopApplication final : public QApplication
 {
@@ -110,16 +77,6 @@ public:
         scheduleFileOpenDispatch();
     }
 
-#ifdef TONATIUHPP_CONSTRUCTION_TIMING
-    bool notify(QObject* receiver, QEvent* event) override
-    {
-        if (!TonatiuhGuiEventTiming::active || !receiver || !event)
-            return QApplication::notify(receiver, event);
-        TonatiuhGuiEventTiming::EventSample sample(eventKind(event->type()),
-            static_cast<int>(event->type()), receiver->metaObject()->className());
-        return QApplication::notify(receiver, event);
-    }
-#endif
 
 protected:
     bool event(QEvent* event) override
@@ -219,18 +176,6 @@ int main(int argc, char** argv)
 
     // application
     DesktopApplication app(argc, argv);
-#ifdef TONATIUHPP_NATIVE_GUI_TEST
-    // The automated native-GUI harness must not write to a maintainer's
-    // real registry/preferences. All Tonatiuh/Cyprus settings constructors
-    // explicitly use defaultFormat(); the two-argument overload ignores it.
-    // This setting is inert in production builds.
-    const QString acceptanceSettings = qEnvironmentVariable("TONATIUHPP_NATIVE_GUI_SETTINGS_DIR");
-    if (!acceptanceSettings.isEmpty()) {
-        QSettings::setDefaultFormat(QSettings::IniFormat);
-        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, acceptanceSettings);
-        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, acceptanceSettings);
-    }
-#endif
     TonatiuhCore::setHeadlessPluginMode(false);
     initializePresentationBridges();
     app.setApplicationName("Tonatiuh");
@@ -254,11 +199,6 @@ int main(int argc, char** argv)
     );
     parser.addOption(optionInput);
 
-    QCommandLineOption optionTest( // -t
-        "t", "Test mode"
-    );
-    parser.addOption(optionTest);
-
     QCommandLineOption optionWindow( // -w
         "w", "Window mode"
     );
@@ -271,7 +211,6 @@ int main(int argc, char** argv)
 
     // processing
     parser.process(app);
-//    bool isTest = parser.isSet(optionTest);
 
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "Tonatiuh", "Cyprus");
     QString theme = settings.value("theme", "").toString();
@@ -322,9 +261,6 @@ int main(int argc, char** argv)
 
         MainWindow mw(fileName, &splash);
         mw.show();
-#ifdef TONATIUHPP_NATIVE_GUI_TEST
-        installNativeGuiAcceptance(&mw);
-#endif
         splash.setFinishWindow();
         if (!startupWarning.isEmpty())
             QMessageBox::warning(&mw, "Tonatiuh", startupWarning);

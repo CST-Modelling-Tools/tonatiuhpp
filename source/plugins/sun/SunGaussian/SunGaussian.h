@@ -15,6 +15,7 @@ public:
     vec3d generateRay(Random& rand) const;
     double getThetaMax() const;
     double shape(double theta) const;
+    std::unique_ptr<const SolarDistribution> prepareDistribution() const override;
 
     SoSFDouble sigma;
 
@@ -24,11 +25,7 @@ protected:
     ~SunGaussian();
 
     void updateSigma();
-    double zenithAngle(Random& rand) const;
-    double pdfTheta(double theta) const;
-
-    double m_thetaMax; // sun disk
-    double m_h; // maximum of pdf
+    GaussianDistribution m_distribution;
 
     SoNodeSensor* m_sensor;
     static void onSensor(void* data, SoSensor*);

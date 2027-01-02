@@ -5,6 +5,7 @@
 #include <QtGlobal>
 
 #include "kernel/photons/PhotonsAbstract.h"
+#include "libraries/project/PhotonFileWriter.h"
 
 class QFile;
 class Photon;
@@ -16,36 +17,19 @@ public:
     PhotonsFile();
     ~PhotonsFile();
 
-    static QStringList getParameterNames() {return {"ExportDirectory", "ExportFile", "FileSize"};}
+    static QStringList getParameterNames() {return PhotonFileWriter::getParameterNames();}
     void setParameter(QString name, QString value);
 
     bool startExport();
     ulong savePhotons(const std::vector<Photon>& photons);
-    void setPhotonPower(double p) {m_photonPower = p;}
+    void setPhotonPower(double p) {m_writer.setPhotonPower(p);}
     bool endExport();
-    bool hasExportError() const {return m_exportFailed;}
+    bool hasExportError() const {return m_writer.hasExportError();}
 
     NAME_ICON_FUNCTIONS("File", ":/PhotonsFile.png")
 
 private:
-    bool prepareDirectory();
-    bool closeCurrentFile();
-    bool openOutputFile(QString fileName);
-    ulong writePhotons(const std::vector<Photon>& photon, ulong nBegin, ulong nEnd);
-
-    QString m_dirName;
-    QString m_fileName;
-    QFile* m_file;
-    QString m_filePath;
-    bool m_exportFailed;
-    bool m_oneFile;
-    ulong m_nPhotonsPerFile;
-
-    quint64 m_fileCurrent;
-    quint64 m_exportedPhotons;
-    double m_photonPower;
-    QVector<InstanceNode*> m_surfaces; //? map
-	QVector<Transform> m_surfaceWorldToObject;
+    PhotonFileWriter m_writer;
 };
 
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QVector>
+#include <memory>
+#include "libraries/geometry/ProfileGeometry.h"
 #include <QSize>
 
 #include "kernel/node/TNode.h"
@@ -19,6 +21,7 @@ class TONATIUH_KERNEL ProfileRT: public TNode
 public:
     static void initClass();
 
+    virtual std::unique_ptr<const ProfileGeometry> prepareProfile() const = 0;
     virtual Box2D getBox() const {return Box2D::UnitCentered;}
     virtual void setBox(const Box2D& /*box*/) {}
 

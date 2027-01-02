@@ -1,5 +1,5 @@
 #include "SurfacePowerFiles.h"
-#include "core/PhaseTiming.h"
+
 
 #include <cmath>
 #include <limits>
@@ -11,9 +11,7 @@
 #include <QJsonDocument>
 #include <QStringList>
 
-#include "core/RayTraceExecutor.h"
-#include "kernel/run/InstanceNode.h"
-#include "kernel/scene/TShapeKit.h"
+#include "core/TraceResult.h"
 
 namespace SurfacePowerFiles
 {
@@ -25,15 +23,6 @@ bool failParse(QString* errorMessage, const QString& message)
     return false;
 }
 
-void collectSurfaceUrls(const InstanceNode* node, QMap<QString, int>& urls)
-{
-    if (!node || !node->getNode())
-        return;
-    if (node->getNode()->getTypeId() == TShapeKit::getClassTypeId())
-        ++urls[node->getURL()];
-    for (const InstanceNode* child : node->children())
-        collectSurfaceUrls(child, urls);
-}
 
 bool readJobObject(const QString& path, QJsonObject* job, QString* error)
 {
@@ -127,12 +116,6 @@ QJsonObject surfacePowerJson(const RayTraceExecutorResult& result,
 
 }
 
-QMap<QString, int> catalog(const InstanceNode* layoutRoot)
-{
-    QMap<QString, int> urls;
-    collectSurfaceUrls(layoutRoot, urls);
-    return urls;
-}
 
 bool parseAnalysisParameters(const QJsonObject& document, SimulationConfig* configuration,
                              bool* updateTrackers, QString* error)
@@ -270,20 +253,21 @@ QJsonObject integratedSurfacePowerJson(const RayTraceExecutorResult& result)
         row.insert("side", surface.isFront ? QStringLiteral("front") : QStringLiteral("back"));
         surfaces.append(row);
     }
-    return QJsonObject{
+    QJsonObject json{
         {"schema_version", 2},
         {"input_power_w", result.inputPowerWatts()},
         {"power_per_ray_w", result.powerPerRay},
         {"surfaces", surfaces}
     };
+    if (!result.scientificBackend.isEmpty()) json.insert("scientific_backend", result.scientificBackend);
+    return json;
 }
 
 bool saveSurfacePowerResults(const QString& directory, const QString& scenePath,
-                             ulong seed, bool updateTrackers, bool photonExport,
+                             std::uint64_t seed, bool updateTrackers, bool photonExport,
                              const RayTraceExecutorResult& result, QString* error,
                              bool liveScene, bool inMemoryScene, const QString& sourceSceneFile)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "surface_power_write");
     if (!validateNewResultDirectory(directory, error))
         return false;
     if (!QDir().mkdir(directory))

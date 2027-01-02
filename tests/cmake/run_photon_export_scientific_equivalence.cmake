@@ -1,4 +1,4 @@
-foreach(_key IN ITEMS TEST_EXECUTABLE TEST_WORKING_DIRECTORY SCENE_FILE OUTPUT_DIR PYTHON_EXECUTABLE SOURCE_DIR)
+foreach(_key IN ITEMS TEST_EXECUTABLE TEST_WORKING_DIRECTORY PUBLIC_CLI PUBLIC_CLI_WORKING_DIRECTORY SCENE_FILE OUTPUT_DIR PYTHON_EXECUTABLE SOURCE_DIR)
   if(NOT DEFINED ${_key} OR "${${_key}}" STREQUAL "")
     message(FATAL_ERROR "${_key} is required")
   endif()
@@ -64,3 +64,26 @@ if(NOT _match_a EQUAL 0 OR NOT _match_b EQUAL 0 OR NOT _match_c EQUAL 0)
   message(FATAL_ERROR "Photon export scientific mismatch:\n${_out_a}${_err_a}\n${_out_b}${_err_b}\n${_out_c}${_err_c}")
 endif()
 message(STATUS "${_out_a}${_out_b}${_out_c}")
+
+# Compare the actual public executable to the independent observation harness.
+file(MAKE_DIRECTORY "${OUTPUT_DIR}/public_cli")
+execute_process(
+  COMMAND "${PUBLIC_CLI}" trace-scene "${SCENE_FILE}" --rays 20001 --seed 123456789
+    --photon-export-dir "${OUTPUT_DIR}/public_cli" ${_tracker_args}
+  WORKING_DIRECTORY "${PUBLIC_CLI_WORKING_DIRECTORY}"
+  RESULT_VARIABLE _public_exit OUTPUT_VARIABLE _public_out ERROR_VARIABLE _public_err
+  TIMEOUT 120)
+if(NOT "${_public_exit}" STREQUAL "0")
+  message(FATAL_ERROR "Public CLI export failed: ${_public_out}
+${_public_err}")
+endif()
+execute_process(
+  COMMAND "${PYTHON_EXECUTABLE}" "${SOURCE_DIR}/scientific/compare_photon_exports.py"
+    "${OUTPUT_DIR}/first" "${OUTPUT_DIR}/public_cli"
+  RESULT_VARIABLE _public_match OUTPUT_VARIABLE _public_match_out ERROR_VARIABLE _public_match_err
+  TIMEOUT 30)
+if(NOT "${_public_match}" STREQUAL "0")
+  message(FATAL_ERROR "Public CLI differs from the scientific harness: ${_public_match_out}
+${_public_match_err}")
+endif()
+message(STATUS "${_public_match_out}")

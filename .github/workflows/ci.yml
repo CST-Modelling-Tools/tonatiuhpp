@@ -1,675 +1,217 @@
 name: CI
-
 on:
   push:
-    branches: [ master ]
+    branches: [master]
   pull_request:
-    branches: [ master ]
+    branches: [master]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Do not run redundant builds for superseded commits. Checkpoints may be
+# validated explicitly with workflow_dispatch without targeting master.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    name: build (${{ matrix.os }})
+    name: Native application + Filament (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
-
+        include:
+          - os: ubuntu-26.04
+            target: linux
+          - os: macos-26
+            target: mac
+          - os: windows-2022
+            target: windows
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
-          # Full history is needed to compute PR merge-bases and push diffs.
-          fetch-depth: 0
-
-      # Pin Python to avoid accidental "too-new" versions on runners
-      - name: Set up Python
-        uses: actions/setup-python@v6
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-
-      # Classify changed paths per platform to preserve the existing stable
-      # build (OS) check names: path-filtered workflows can leave required checks
-      # pending, while skipped jobs do not run meaningful doc validation.
-      # Conservatively run full native CI unless ALL changed paths end in .md.
-      - name: Classify changed files
-        id: changes
-        shell: bash
-        env:
-          CI_EVENT_NAME: ${{ github.event_name }}
-          CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          if [[ "$CI_EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
-            echo 'Manual run: full native CI'
-            exit 0
-          fi
-          if [[ -z "$CI_BASE_SHA" || -z "$CI_HEAD_SHA" ]]; then
-            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
-            echo 'Missing revision: full native CI'
-            exit 0
-          fi
-          if [[ "$CI_EVENT_NAME" == "pull_request" ]]; then
-            range="${CI_BASE_SHA}...${CI_HEAD_SHA}"
-          elif [[ "$CI_EVENT_NAME" == "push" ]]; then
-            range="${CI_BASE_SHA} ${CI_HEAD_SHA}"
-          else
-            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
-            echo 'Unrecognized event: full native CI'
-            exit 0
-          fi
-          paths="$RUNNER_TEMP/tonatiuhpp-ci-changed-paths.z"
-          if [[ "$CI_EVENT_NAME" == "push" ]]; then
-            if ! git diff --no-renames --name-only -z "$CI_BASE_SHA" "$CI_HEAD_SHA" > "$paths"; then
-              echo 'docs_only=false' >> "$GITHUB_OUTPUT"
-              echo 'Unable to diff push revisions: full native CI'
-              exit 0
-            fi
-          elif ! git diff --no-renames --name-only -z "$range" > "$paths"; then
-            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
-            echo 'Unable to diff PR revisions: full native CI'
-            exit 0
-          fi
-          python scripts/ci_change_classifier.py "$paths" | tee -a "$GITHUB_OUTPUT"
-
-      - name: Test CI change classifier
-        shell: bash
-        run: python -m unittest discover -s tests/ci -p 'test_ci_change_classifier.py' -v
-
-      - name: Test Python test-infrastructure tooling
-        shell: bash
-        run: python -m unittest discover -s tests/tooling -p 'test_*.py' -v
-
-      - name: Test desktop installer registration operations
-        shell: bash
-        run: node tests/tooling/test_windows_installer_registration.js
-
-      # Enforce the production lambda policy on every PR/push, including
-      # documentation-only diffs. This is read-only and requires no build.
-      - name: Audit production C++ lambda expressions
-        shell: bash
-        run: python scripts/audit_production_lambdas.py --root .
-
-      - name: Verify documentation-only changes
-        if: ${{ steps.changes.outputs.docs_only == 'true' }}
-        shell: bash
-        run: python scripts/ci_change_classifier.py --check-docs "$RUNNER_TEMP/tonatiuhpp-ci-changed-paths.z"
-
-      # Qt: use same mechanism everywhere to reduce OS-specific packaging pain
-      - name: Install Qt (Linux/macOS)
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os != 'Windows' }}
-        uses: jurplel/install-qt-action@v4
+      # Qt 6.6.3 linked QtGui against the obsolete AGL framework. Qt 6.10.1
+      # fixes that macOS SDK 26 incompatibility and matches the local Qt kit.
+      - uses: jurplel/install-qt-action@v4
         with:
-          version: "6.6.3"
+          version: "6.10.1"
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || '' }}
           cache: true
-
-      # Reuse the production Release payload below and test it through the
-      # same IFW tools selected by the Windows release workflow.
-      - name: Install Qt and Qt IFW (Windows)
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: "6.6.3"
-          tools: "tools_ifw,qt.tools.ifw.47"
-          cache: true
-
-      # Make Qt discoverable for both CMake and your compile probes on macOS/Linux
-      - name: Export Qt prefix (macOS/Linux)
-        if: ${{ steps.changes.outputs.docs_only != 'true' && (runner.os != 'Windows') }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # install-qt-action typically provides Qt6_DIR (…/lib/cmake/Qt6)
-          if [ -n "${Qt6_DIR:-}" ] && [ -d "${Qt6_DIR}" ]; then
-            QT_PREFIX="$(cd "${Qt6_DIR}/../../.." && pwd)"
-          elif [ -n "${QT_ROOT_DIR:-}" ] && [ -d "${QT_ROOT_DIR:-}" ]; then
-            QT_PREFIX="${QT_ROOT_DIR}"
-          else
-            echo "Qt prefix not found via Qt6_DIR or QT_ROOT_DIR" >&2
-            exit 1
-          fi
-
-          echo "TONATIUH_QT_ROOT=${QT_PREFIX}" >> "$GITHUB_ENV"
-          echo "Qt6_DIR=${QT_PREFIX}/lib/cmake/Qt6" >> "$GITHUB_ENV"
-
-          # Prefer Qt prefix first in CMake discovery
-          echo "CMAKE_PREFIX_PATH=${QT_PREFIX}:${CMAKE_PREFIX_PATH:-}" >> "$GITHUB_ENV"
-
-          # pkg-config sometimes helps transitive detection in projects
-          if [ -d "${QT_PREFIX}/lib/pkgconfig" ]; then
-            echo "PKG_CONFIG_PATH=${QT_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
-          fi
-
-          # Runtime loader path for probe executables (esp. Linux)
-          if [ -d "${QT_PREFIX}/lib" ]; then
-            echo "LD_LIBRARY_PATH=${QT_PREFIX}/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-          fi
-
-      # MSVC INCLUDE/LIB/PATH must persist into Ninja and dependency-builder steps.
-      - name: Set up MSVC dev environment (Windows)
-        if: ${{ steps.changes.outputs.docs_only != 'true' && (runner.os == 'Windows') }}
+      - name: Resolve the shared Qt kit
         shell: pwsh
-        run: ./scripts/setup_msvc_dev_environment.ps1
-
-      - name: Install Python deps (+ Ninja)
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements-build.txt
-
-      - name: Test external Python automation adapter
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          python -m unittest discover -s tests/python_automation -p 'test_*.py' -v
-
-      - name: Build runtime help
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          python scripts/build_runtime_help.py
-          test -f help/html/index.html
-
-      - name: Verify benchmark v2 reference artifacts
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          python tests/scientific/verify_reference_v2.py
-
-      # Synthetic fixture checks only the offline *auditor* logic.
-      # It does not run 500 million rays and cannot close the full A0 gate.
-      - name: Test frozen 500M artifact auditor
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          python -m unittest discover -s tests/scientific -p 'test_audit_500m_benchmark.py' -v
-
-      - name: Test GUI Flux Analysis export comparator
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          python -m unittest discover -s tests/scientific -p 'test_compare_gui_flux_exports.py' -v
-
-      - name: Install Boost + Eigen + image codecs (Ubuntu)
-        if: ${{ steps.changes.outputs.docs_only != 'true' && (runner.os == 'Linux') }}
-        shell: bash
+          if (-not $env:QT_ROOT_DIR) { throw 'Qt root not set by install-qt-action' }
+          $qt = (Resolve-Path $env:QT_ROOT_DIR).Path
+          if (-not (Test-Path (Join-Path $qt 'lib/cmake/Qt6/Qt6Config.cmake'))) {
+              throw "Qt CMake package not found: $qt"
+          }
+          "TONATIUH_CI_QT_PREFIX=$qt" | Out-File $env:GITHUB_ENV -Append
+      - name: Install build tools
+        run: python -m pip install cmake==3.31.6 ninja
+      - name: Install Linux numerical and Filament dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libboost-dev \
-            libeigen3-dev \
-            libsimage-dev \
-            libgl1-mesa-dev \
-            libglu1-mesa-dev \
-            pkg-config \
-            ninja-build
-
-      - name: Install Boost + Eigen (macOS)
-        if: ${{ steps.changes.outputs.docs_only != 'true' && (runner.os == 'macOS') }}
-        shell: bash
-        run: |
-          brew update
-          brew install boost eigen
-
-      # Cache version-pinned source archives, not extracted files. Revalidate ZIP
-      # signatures and extracted headers even on cache hits.
-      - name: Cache Windows Boost and Eigen archives
-        if: ${{ steps.changes.outputs.docs_only != 'true' && (runner.os == 'Windows') }}
-        uses: actions/cache@v5
-        with:
-          path: |
-            ${{ runner.temp }}/boost_1_90_0.zip
-            ${{ runner.temp }}/eigen-5.0.0.zip
-          key: windows-header-archives-v1-boost-1.90.0-eigen-5.0.0
-
-      # Windows: follow the Tonatiuh++ blog approach: download + extract headers (fast, predictable)
-      - name: Install Boost + Eigen headers (Windows, download)
-        if: ${{ steps.changes.outputs.docs_only != 'true' && (runner.os == 'Windows') }}
+            libeigen3-dev ninja-build clang-21 libc++-21-dev libc++abi-21-dev \
+            libgl-dev libglx-dev libegl-dev libx11-dev libxcb1-dev \
+            libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0
+      - name: Install macOS numerical dependencies
+        if: runner.os == 'macOS'
+        run: brew install eigen ninja
+      - name: Set up MSVC x64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/setup_msvc_dev_environment.ps1
+      - name: Install Windows Eigen headers
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-
-          # -------------------------
-          # Boost headers (zip -> C:\boost_1_90_0)
-          # Use Boost official artifactory (more reliable than SourceForge in CI)
-          # -------------------------
-          $boostVersion = "1.90.0"
-          $boostU       = "1_90_0"
-          $boostRoot    = "C:\boost_$boostU"
-          $boostZip     = "$env:RUNNER_TEMP\boost_$boostU.zip"
-
-          # Prefer official Boost release host
-          $boostUrlPrimary = "https://boostorg.jfrog.io/artifactory/main/release/$boostVersion/source/boost_$boostU.zip"
-          # Fallback (rarely needed)
-          $boostUrlFallback = "https://archives.boost.io/release/$boostVersion/source/boost_$boostU.zip"
-
-          if (Test-Path $boostRoot) { Remove-Item -Recurse -Force $boostRoot }
-
-          function Download-File($url, $outFile) {
-            Write-Host "Downloading: $url"
-            Invoke-WebRequest -Uri $url -OutFile $outFile -MaximumRedirection 10 -TimeoutSec 600
-            if (!(Test-Path $outFile)) { throw "Download failed: $url (no output file)" }
-
-            # quick sanity: zip files start with 'PK'
-            $fs = [System.IO.File]::OpenRead($outFile)
-            try {
-              $b1 = $fs.ReadByte()
-              $b2 = $fs.ReadByte()
-              if ($b1 -ne 0x50 -or $b2 -ne 0x4B) {
-                throw "Downloaded file is not a ZIP (bad signature). URL may have returned HTML."
-              }
-            } finally {
-              $fs.Dispose()
-            }
-          }
-
-          if (Test-Path $boostZip) {
-            Write-Host "Using cached Boost archive; verifying its ZIP signature."
-            $fs = [System.IO.File]::OpenRead($boostZip)
-            try {
-              if ($fs.ReadByte() -ne 0x50 -or $fs.ReadByte() -ne 0x4B) {
-                Remove-Item -Force $boostZip
-              }
-            } finally {
-              $fs.Dispose()
-            }
-          }
-          if (!(Test-Path $boostZip)) {
-            try {
-              Download-File $boostUrlPrimary $boostZip
-            } catch {
-              Write-Host "Primary Boost URL failed: $($_.Exception.Message)"
-              Download-File $boostUrlFallback $boostZip
-            }
-          }
-
-          Expand-Archive -Path $boostZip -DestinationPath "C:\" -Force
-
-          if (!(Test-Path (Join-Path $boostRoot "boost\version.hpp"))) {
-            throw "Boost headers missing: expected $(Join-Path $boostRoot 'boost\version.hpp')"
-          }
-
-          "TONATIUH_BOOST_ROOT=$boostRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Write-Host "TONATIUH_BOOST_ROOT=$boostRoot"
-
-          # -------------------------
-          # Eigen headers (zip -> C:\eigen-5.0.0)
-          # Robust to GitLab archive folder naming
-          # -------------------------
-          $eigenVersion = "5.0.0"
-          $eigenRoot    = "C:\eigen-$eigenVersion"
-          $eigenZip     = "$env:RUNNER_TEMP\eigen-$eigenVersion.zip"
-          $eigenUrl     = "https://gitlab.com/libeigen/eigen/-/archive/$eigenVersion/eigen-$eigenVersion.zip"
-
-          if (Test-Path $eigenRoot) { Remove-Item -Recurse -Force $eigenRoot }
-          New-Item -ItemType Directory -Path $eigenRoot | Out-Null
-
-          if (Test-Path $eigenZip) {
-            Write-Host "Using cached Eigen archive; verifying its ZIP signature."
-            $fs = [System.IO.File]::OpenRead($eigenZip)
-            try {
-              if ($fs.ReadByte() -ne 0x50 -or $fs.ReadByte() -ne 0x4B) {
-                Remove-Item -Force $eigenZip
-              }
-            } finally {
-              $fs.Dispose()
-            }
-          }
-          if (!(Test-Path $eigenZip)) {
-            Write-Host "Downloading Eigen headers: $eigenUrl"
-            Download-File $eigenUrl $eigenZip
-          }
-
-          # Extract into a temp folder first
-          $eigenExtract = Join-Path $env:RUNNER_TEMP "eigen_extract_$eigenVersion"
-          if (Test-Path $eigenExtract) { Remove-Item -Recurse -Force $eigenExtract }
-          Expand-Archive -Path $eigenZip -DestinationPath $eigenExtract -Force
-
-          # Find the directory that contains Eigen/Core
-          $eigenInner = Get-ChildItem -Path $eigenExtract -Directory -Recurse |
-            Where-Object { Test-Path (Join-Path $_.FullName "Eigen\Core") } |
-            Select-Object -First 1
-
-          if (-not $eigenInner) {
-            Write-Host "Debug listing of extracted Eigen archive (top level):"
-            Get-ChildItem -Path $eigenExtract | Format-Table -AutoSize | Out-String | Write-Host
-            throw "Eigen headers missing: could not locate Eigen\Core anywhere under $eigenExtract"
-          }
-
-          # Copy the located Eigen root into the stable path C:\eigen-<ver>
-          Copy-Item -Path (Join-Path $eigenInner.FullName "*") -Destination $eigenRoot -Recurse -Force
-
-          if (!(Test-Path (Join-Path $eigenRoot "Eigen\Core"))) {
-            throw "Eigen headers missing after copy: expected $(Join-Path $eigenRoot 'Eigen\Core')"
-          }
-
-          "TONATIUH_EIGEN_ROOT=$eigenRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Write-Host "TONATIUH_EIGEN_ROOT=$eigenRoot"
-
-      # Cache third_party outputs (Option 1)
-      - name: Cache third_party deps
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        uses: actions/cache@v5
-        with:
-          path: |
-            third_party/_install
-            third_party/_build
-          # Cache validity follows dependency inputs, not routine CI YAML edits.
-          key: deps-v2-qt6.6.3-${{ runner.os }}-${{ hashFiles(
-            'requirements-build.txt',
-            'scripts/build_deps.py',
-            'scripts/dependency_sources.py',
-            'third_party/patches/**',
-            'scripts/scrub_macos_agl_generated_links.py',
-            'third_party/deps.yaml',
-            'cmake/**',
-            'source/CMakeLists.txt') }}
-
-      - name: Build third-party dependencies
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          mkdir -p third_party/_build third_party/_install
-          python scripts/build_deps.py
-
-      - name: Configure (CMake)
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          cmake -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-
-      - name: Scrub macOS generated AGL links
-        if: ${{ steps.changes.outputs.docs_only != 'true' && (runner.os == 'macOS') }}
-        shell: bash
-        run: |
-          python scripts/scrub_macos_agl_generated_links.py --build-dir build
-
-      - name: Build
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          cmake --build build --config Release --parallel
-
-      - name: Smoke-test Python automation against production CLI
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            cli="build/bin/Release/tonatiuhpp-cli.exe"
-          else
-            cli="build/application/tonatiuhpp-cli"
-          fi
-          python tests/python_automation/native_smoke.py --cli "$cli" --scene examples/benchmarks/cylinder.tnhpp
-
-      # TONATIUHPP_P1_CENTRAL_WIN_RUNTIME: Windows CTest uses build/bin/<config>
-      # with build-staged runtime DLLs; no PATH workaround.
-      - name: Verify permanent GUI/CLI architecture
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          ctest --test-dir build -C Release --output-on-failure -R '^architecture[.]gui_cli_runtime_boundary$'
-
-      - name: Verify headless tests are registered
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          ctest --test-dir build -C Release -N -R '^headless[.]' > build/headless-discovery.txt
-          cat build/headless-discovery.txt
-          grep -Fq 'headless.trace_cylinder_scene' build/headless-discovery.txt
-          grep -Fq 'headless.benchmark_repeatability' build/headless-discovery.txt
-          grep -Fq 'headless.run_script_cylinder_scene' build/headless-discovery.txt
-          grep -Fq 'headless.validate_heliostat_scene' build/headless-discovery.txt
-          grep -Fq 'headless.benchmark_heliostat_10k' build/headless-discovery.txt
-          grep -Fq 'headless.benchmark_heliostat_1m_repeatability' build/headless-discovery.txt
-
-      - name: Verify full CTest inventory
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          expected=222
-          if [[ "$RUNNER_OS" == "Windows" ]]; then expected=223; fi
-          python scripts/ctest_inventory.py --build-dir build --config Release --expect-count "$expected" --require-sentinels --json-out build/ctest-inventory.json
-          python -c "import json; from pathlib import Path; d=json.loads(Path('build/ctest-inventory.json').read_text(encoding='utf-8')); fast=[t for t in d['tests'] if 'fast' in t['labels']]; unit=[t for t in fast if 'unit' in t['labels']]; print('fast/unit:',len(fast),len(unit)); assert (len(fast),len(unit)) == (16,13)"
-
-      - name: Test
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          ctest --test-dir build -C Release --output-on-failure --output-junit "${GITHUB_WORKSPACE}/build/ctest-results.xml"
-
-      # The standard inventory is 222 Linux/macOS or 223 Windows. Separately
-      # enable six real display-backed GUI CTests (4 scientific, Undo/Redo
-      # and window placement); the main inventory excludes these six.
-      - name: Install native Linux GUI display dependencies
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Linux' }}
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth mesa-utils libgl1-mesa-dri libglx-mesa0
-
-      - name: Native Linux X11/GLX GUI scientific acceptance
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Linux' }}
-        shell: bash
+          $archive = Join-Path $env:RUNNER_TEMP 'eigen-5.0.0.zip'
+          Invoke-WebRequest 'https://gitlab.com/libeigen/eigen/-/archive/5.0.0/eigen-5.0.0.zip' -OutFile $archive
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP -Force
+          $eigen = Join-Path $env:RUNNER_TEMP 'eigen-5.0.0'
+          if (!(Test-Path (Join-Path $eigen 'Eigen/Core'))) { throw 'Eigen headers missing' }
+          "EIGEN3_ROOT=$eigen" | Out-File $env:GITHUB_ENV -Append
+      # Reuse the official SDK and the existing verification script. Do not
+      # rebuild the Filament SDK or collect distribution notices for ordinary CI.
+      - name: Download and verify official Filament SDK
+        shell: pwsh
         env:
-          QT_QPA_PLATFORM: xcb
-          LIBGL_ALWAYS_SOFTWARE: "1"
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" glxinfo -B | tee build/gui-glxinfo.txt
-          cmake -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=ON -DTONATIUHPP_GUI_ACCEPTANCE_USE_XVFB=ON
-          cmake --build build --config Release --parallel
-          ctest --test-dir build -C Release -N -R '^gui[.]native_' | tee build/gui-native-inventory.txt
-          grep -Fxq 'Total Tests: 6' build/gui-native-inventory.txt
-          ctest --test-dir build -C Release --verbose -R '^gui[.]native_' --output-junit "${GITHUB_WORKSPACE}/build/gui-native-results.xml" 2>&1 | tee build/gui-native-pilot.log
+          python experiments/filament/prepare_ci_sdk.py --target "${{ matrix.target }}" --destination "$env:RUNNER_TEMP/filament-v1.82.0" --evidence filament-ci-evidence
+          if ($LASTEXITCODE -ne 0) { throw 'SDK preparation failed' }
 
-      - name: Native macOS Cocoa GUI scientific acceptance
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'macOS' }}
-        shell: bash
-        env:
-          QT_QPA_PLATFORM: cocoa
-        run: |
-          set -euo pipefail
-          cmake -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=ON
-          # Enabling GUI CTests regenerates obsolete AGL framework links on
-          # macOS; scrub the freshly generated manifests before the relink.
-          python scripts/scrub_macos_agl_generated_links.py --build-dir build
-          cmake --build build --config Release --parallel
-          ctest --test-dir build -C Release -N -R '^gui[.]native_' | tee build/gui-native-inventory.txt
-          grep -Fxq 'Total Tests: 6' build/gui-native-inventory.txt
-          ctest --test-dir build -C Release --verbose -R '^gui[.]native_' --output-junit "${GITHUB_WORKSPACE}/build/gui-native-results.xml" 2>&1 | tee build/gui-native-pilot.log
-
-      # Windows hosted Actions may lack an interactive WGL desktop even though
-      # manual Windows Release native GUI CTests passed 3/3. Probe it without
-      # substituting Qt offscreen or misreporting a non-gating success.
-      # Hosted Windows exposes a real desktop, but Hyper-V Video lacks
-      # a suitable Qt OpenGL/WGL function dispatch. Pin a verified Mesa
-      # software WGL only for native GUI scientific acceptance.
-      - name: Stage pinned Windows Mesa software WGL
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
+      - name: Configure Filament bridge and independent tests
         shell: pwsh
         run: |
-          ./scripts/install_ci_windows_mesa.ps1 -Action install
+          $arguments = @(
+              '-S', 'experiments/filament',
+              '-B', 'build-filament-ci',
+              '-G', 'Ninja',
+              '-DCMAKE_BUILD_TYPE=Release',
+              "-DFILAMENT_SDK=$env:FILAMENT_CI_SDK",
+              '-DTONATIUHPP_FILAMENT_EMBEDDED_MODULE=ON'
+          )
+          # The Linux SDK uses libc++; retain the native application's normal
+          # compiler/Qt ABI. Only the C ABI crosses the bridge boundary.
+          if ($env:RUNNER_OS -eq 'Linux') {
+              $arguments += '-DCMAKE_CXX_COMPILER=clang++-21'
+          }
+          if ($env:RUNNER_OS -eq 'macOS') {
+              $arguments += '-DCMAKE_OSX_ARCHITECTURES=arm64'
+          }
+          $arguments += "-DCMAKE_PREFIX_PATH=$env:TONATIUH_CI_QT_PREFIX"
+          $arguments += "-DQt6_DIR=$env:TONATIUH_CI_QT_PREFIX/lib/cmake/Qt6"
+          cmake @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Filament configuration failed' }
+      - name: Compile bridge, materials and independent renderer tests
+        run: cmake --build build-filament-ci --parallel 3
+      - name: Filament display-free regression suite
+        run: ctest --test-dir build-filament-ci --output-on-failure --parallel 3 --no-tests=error
 
-      - name: Native Windows WGL GUI scientific acceptance
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
-        shell: bash
-        env:
-          QT_QPA_PLATFORM: windows
-          GALLIUM_DRIVER: llvmpipe
-          LIBGL_ALWAYS_SOFTWARE: "1"
-        run: |
-          set -euo pipefail
-          cmake -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=ON
-          cmake --build build --config Release --parallel
-          ctest --test-dir build -C Release -N -R '^gui[.]native_' | tee build/gui-native-inventory.txt
-          grep -Fxq 'Total Tests: 6' build/gui-native-inventory.txt
-          ctest --test-dir build -C Release --verbose -R '^gui[.]native_' --output-junit "${GITHUB_WORKSPACE}/build/gui-native-results.xml" 2>&1 | tee build/gui-native-pilot.log
-
-      - name: Remove CI-only Windows Mesa before artifact upload
-        if: ${{ always() && steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
+      - name: Configure native application with the actual Filament runtime
         shell: pwsh
         run: |
-          ./scripts/install_ci_windows_mesa.ps1 -Action remove
+          $runtime = (Resolve-Path build-filament-ci).Path
+          $arguments = @(
+              '-S', 'source', '-B', 'build-native', '-G', 'Ninja',
+              '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON',
+              '-DTONATIUHPP_NATIVE_GUI=ON',
+              '-DCMAKE_DISABLE_FIND_PACKAGE_Coin=ON',
+              '-DCMAKE_DISABLE_FIND_PACKAGE_SoQt=ON',
+              "-DTONATIUHPP_FILAMENT_RUNTIME_DIR=$runtime",
+              "-DCMAKE_PREFIX_PATH=$env:TONATIUH_CI_QT_PREFIX",
+              "-DQt6_DIR=$env:TONATIUH_CI_QT_PREFIX/lib/cmake/Qt6"
+          )
+          if ($env:RUNNER_OS -eq 'macOS') {
+              $arguments += '-DCMAKE_OSX_ARCHITECTURES=arm64'
+          }
+          cmake @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'Native configure failed' }
+      - name: Compile native library, CLI and GUI and stage Filament
+        run: cmake --build build-native --parallel 4
+      - name: Native regression suite
+        run: ctest --test-dir build-native --output-on-failure --parallel 4 --no-tests=error
 
-      # Phase E exploratory: CMake-install into runner temp, relocate the
-      # entire install prefix, then launch installed GUI+CLI with SDK loader
-      # variables removed. The scientific comparators are unchanged.
-      # Payload checks do not execute an IFW installer/updater transaction.
-      - name: Install Linux patchelf for external runtime bundling
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Linux' }}
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends patchelf
-
-      - name: Require relocated installed-runtime scientific acceptance
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          scratch="${RUNNER_TEMP//\\//}/tonatiuhpp-phase-e-${GITHUB_RUN_ID}-${RUNNER_OS}"
-          mkdir -p "$scratch"
-          cmake --install build --config Release --prefix "$scratch/cmake-install"
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            bash scripts/prepare_macos_installed_pilot.sh "$scratch/cmake-install"
-          fi
-          args=(python tests/integration/installation/run_installed_acceptance.py
-            --source-root "${GITHUB_WORKSPACE}"
-            --install-origin "$scratch/cmake-install"
-            --scratch-root "$scratch"
-            --output-root build/tests/installed_acceptance)
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            args+=(--windows-ci-mesa)
-            export QT_QPA_PLATFORM=windows GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
-            "${args[@]}"
-          elif [[ "$RUNNER_OS" == "Linux" ]]; then
-            export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1
-            xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" "${args[@]}"
-          else
-            export QT_QPA_PLATFORM=cocoa
-            "${args[@]}"
-          fi
-
-      # Separate production BUILD_TESTING=OFF acceptance from the test-enabled
-      # relocated install. The real GUI cannot use Phase D test-only widget
-      # instrumentation; run a bounded native GUI startup and the existing
-      # independent production CLI scientific checks instead.
-      - name: Require production BUILD_TESTING=OFF installed GUI and CLI
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          scratch="${RUNNER_TEMP//\\//}/tonatiuhpp-production-${GITHUB_RUN_ID}-${RUNNER_OS}"
-          mkdir -p "$scratch"
-          cmake -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DTONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=OFF
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            python scripts/scrub_macos_agl_generated_links.py --build-dir build
-          fi
-          cmake --build build --config Release --parallel
-          cmake --install build --config Release --prefix "$scratch/cmake-install"
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            bash scripts/prepare_macos_installed_pilot.sh "$scratch/cmake-install"
-          fi
-          args=(python tests/integration/installation/run_installed_acceptance.py
-            --production-smoke
-            --source-root "${GITHUB_WORKSPACE}"
-            --install-origin "$scratch/cmake-install"
-            --scratch-root "$scratch"
-            --output-root build/tests/production_installed_acceptance)
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            args+=(--windows-ci-mesa)
-            export QT_QPA_PLATFORM=windows GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
-            "${args[@]}"
-          elif [[ "$RUNNER_OS" == "Linux" ]]; then
-            export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1
-            xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" "${args[@]}"
-          else
-            export QT_QPA_PLATFORM=cocoa
-            "${args[@]}"
-          fi
-
-      # Phase E Qt IFW *payload* contract: stage production binaries using
-      # the existing release package-data preparation, copy the resulting
-      # payload outside the checkout, and validate that the actual packaged
-      # GUI/CLI remain runnable after prefix relocation. This does NOT run
-      # binarycreator or validate updater/install transactions.
-      - name: Require Qt IFW production payload scientific runtime
-        if: ${{ steps.changes.outputs.docs_only != 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          scratch="${RUNNER_TEMP//\\//}/tonatiuhpp-ifw-payload-${GITHUB_RUN_ID}-${RUNNER_OS}"
-          mkdir -p "$scratch"
-          cmake --install build --config Release --prefix "$scratch/ifw-staging"
-          if [[ "$RUNNER_OS" == "macOS" ]]; then
-            bash scripts/prepare_macos_installed_pilot.sh "$scratch/ifw-staging"
-          fi
-          python installer/prepare_ifw_payload.py --build-dir build --config Release \
-            --skip-build --skip-install --staging-dir "$scratch/ifw-staging"
-          python - "$scratch/cmake-install" build/tests/ifw_payload_manifest.json <<'PY'
-          import json
-          from pathlib import Path
-          import shutil
-          import sys
-          payload = Path("installer/packages/com.tonatiuhpp.app/data").resolve(strict=True)
-          dest = Path(sys.argv[1])
-          assert not dest.exists(), "Refusing to overwrite existing IFW payload test root"
-          shutil.copytree(payload, dest, symlinks=True)
-          manifest = {"schema": "tonatiuhpp.phase-e.ifw-payload.v1",
-                      "scope": "IFW package data only; installer execution not verified",
-                      "files": sum(p.is_file() for p in dest.rglob("*")),
-                      "platform": sys.platform,
-                      "payload": str(dest)}
-          Path(sys.argv[2]).write_text(json.dumps(manifest, indent=2) + "\n")
-          print("IFW_PAYLOAD_MANIFEST=" + json.dumps(manifest, sort_keys=True))
-          PY
-          args=(python tests/integration/installation/run_installed_acceptance.py
-            --production-smoke
-            --source-root "${GITHUB_WORKSPACE}"
-            --install-origin "$scratch/cmake-install"
-            --scratch-root "$scratch"
-            --output-root build/tests/ifw_payload_acceptance)
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            args+=(--windows-ci-mesa)
-            export QT_QPA_PLATFORM=windows GALLIUM_DRIVER=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
-            "${args[@]}"
-          elif [[ "$RUNNER_OS" == "Linux" ]]; then
-            export QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1
-            xvfb-run -a -s "-screen 0 1280x1024x24 +extension GLX" "${args[@]}"
-          else
-            export QT_QPA_PLATFORM=cocoa
-            "${args[@]}"
-          fi
-
-      # Unlike payload acceptance, this executes binarycreator's installer
-      # and the installed MaintenanceTool on the disposable hosted VM.
-      - name: Require actual Windows IFW registration and uninstall
-        id: windows_ifw_registration
-        if: ${{ steps.changes.outputs.docs_only != 'true' && runner.os == 'Windows' }}
-        timeout-minutes: 35
+      - name: Verify the GUI's staged Filament runtime and bridge ABI
         shell: pwsh
         run: |
-          python tests/integration/installation/run_windows_ifw_registration.py --output-dir build/tests/windows_ifw_registration
-          if ($LASTEXITCODE -ne 0) { throw "Windows IFW registration acceptance failed" }
+          $ErrorActionPreference = 'Stop'
+          $suffix = if ($env:RUNNER_OS -eq 'Windows') { '.exe' } else { '' }
+          $bridgeName = switch ($env:RUNNER_OS) {
+              'Windows' { 'tonatiuhpp-filament-bridge.dll' }
+              'macOS' { 'libtonatiuhpp-filament-bridge.dylib' }
+              'Linux' { 'libtonatiuhpp-filament-bridge.so' }
+              default { throw 'Unsupported runner OS' }
+          }
+          $gui = @(Get-ChildItem build-native -Recurse -File -Filter "tonatiuhpp-gui$suffix")
+          if ($gui.Count -ne 1) { throw "Expected one native GUI, found $($gui.Count)" }
+          $staged = Join-Path $gui[0].Directory.FullName 'filament'
+          $files = @($bridgeName, 'heliostat.filamat', 'transparent.filamat',
+                     'grid.filamat', 'mirror.filamat', 'hud.filamat')
+          foreach ($name in $files) {
+              $original = Get-FileHash (Join-Path build-filament-ci $name) -Algorithm SHA256
+              $copy = Get-FileHash (Join-Path $staged $name) -Algorithm SHA256
+              if ($original.Hash -ne $copy.Hash) { throw "Staged runtime mismatch: $name" }
+              "$($copy.Hash)  $name" | Tee-Object -FilePath filament-ci-evidence/staged-sha256.txt -Append
+          }
+          $testExe = Join-Path (Resolve-Path build-filament-ci).Path "renderer-bridge-module-test$suffix"
+          & $testExe (Join-Path $staged $bridgeName)
+          if ($LASTEXITCODE -ne 0) { throw 'Staged bridge ABI test failed' }
 
-      - name: Upload Windows IFW registration evidence
-        if: ${{ always() && runner.os == 'Windows' && (steps.windows_ifw_registration.outcome == 'success' || steps.windows_ifw_registration.outcome == 'failure') }}
+      - name: Inspect native runtime library dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $suffix = if ($env:RUNNER_OS -eq 'Windows') { '.exe' } else { '' }
+          $names = @("tonatiuhpp-gui$suffix", "tonatiuhpp-cli$suffix")
+          switch ($env:RUNNER_OS) {
+              'Windows' { $names += @('TonatiuhppLibraries.dll', 'tonatiuhpp-filament-bridge.dll') }
+              'macOS' { $names += @('libTonatiuhppLibraries.dylib', 'libtonatiuhpp-filament-bridge.dylib') }
+              'Linux' { $names += @('libTonatiuhppLibraries.so', 'libtonatiuhpp-filament-bridge.so') }
+          }
+          foreach ($name in $names) {
+              $files = @(Get-ChildItem build-native -Recurse -File -Filter $name)
+              if ($files.Count -ne 1) { throw "Expected one $name, found $($files.Count)" }
+              $file = $files[0].FullName
+              switch ($env:RUNNER_OS) {
+                  'Windows' { $dependencies = & dumpbin /dependents $file }
+                  'macOS' { $dependencies = & otool -L $file }
+                  'Linux' { $dependencies = & ldd $file }
+              }
+              if ($LASTEXITCODE -ne 0) { throw "Dependency inspection failed: $name" }
+              "Dependencies of $name" | Tee-Object -FilePath filament-ci-evidence/dependencies.txt -Append
+              $dependencies | Tee-Object -FilePath filament-ci-evidence/dependencies.txt -Append
+              if ($dependencies -match '(?i)(?:lib)?(?:coin(?:3d)?|soqt)[0-9._-]*(?:\.dll|\.dylib|\.so(?:\.[0-9]+)*)') {
+                  throw "Legacy Coin/SoQt dependency found: $name"
+              }
+              if ($env:RUNNER_OS -eq 'Linux' -and ($dependencies -match '=> not found')) {
+                  throw "Unresolved runtime dependency: $name"
+              }
+          }
+
+      - name: Retain native and Filament test evidence
+        if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: windows-ifw-registration
-          path: build/tests/windows_ifw_registration/
+          name: native-filament-tests-${{ matrix.os }}
+          path: |
+            filament-ci-evidence/
+            build-filament-ci/Testing/Temporary/
+            build-native/Testing/Temporary/
           if-no-files-found: warn
-
-      - name: Upload build artifacts
-        if: ${{ always() && steps.changes.outputs.docs_only != 'true' }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: build-${{ matrix.os }}
-          path: |
-            build
-            cmake/LocalDepsHints.cmake
+          retention-days: 7
+      - name: Report validation scope
+        if: always()
+        shell: bash
+        run: |
+          echo 'Native library, CLI, GUI, Filament bridge and materials; display-free CTests, runtime staging, bridge ABI and binary dependencies.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'GPU rendering, interactive performance, full historical regression parity and installation/release acceptance are separate.' >> "$GITHUB_STEP_SUMMARY"

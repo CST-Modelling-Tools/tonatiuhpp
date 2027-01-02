@@ -29,28 +29,22 @@ void ShapeRT::initClass()
 
 vec3d ShapeRT::getPoint(double u, double v) const
 {
-    return vec3d(u, v, 0.);
+    return SurfaceGeometry().getPoint(u, v);
 }
 
 vec3d ShapeRT::getNormal(double u, double v) const
 {
-    Q_UNUSED(u)
-    Q_UNUSED(v)
-    return vec3d(0., 0., 1.);
+    return SurfaceGeometry().getNormal(u, v);
 }
 
 vec3d ShapeRT::getDerivativeU(double u, double v) const
 {
-    Q_UNUSED(u)
-    Q_UNUSED(v)
-    return vec3d(1., 0., 0.);
+    return SurfaceGeometry().getDerivativeU(u, v);
 }
 
 vec3d ShapeRT::getDerivativeV(double u, double v) const
 {
-    Q_UNUSED(u)
-    Q_UNUSED(v)
-    return vec3d(0., 1., 0.);
+    return SurfaceGeometry().getDerivativeV(u, v);
 }
 
 #include "libraries/math/3D/Transform.h"
@@ -60,14 +54,9 @@ vec3d ShapeRT::getDerivativeV(double u, double v) const
 */
 double ShapeRT::findArea(double u0, double v0, double u1, double v1, const Transform& t) const
 {
-    vec3d p00 = getPoint(u0, v0);
-    vec3d p01 = getPoint(u0, v1);
-    vec3d p10 = getPoint(u1, v0);
-    vec3d p11 = getPoint(u1, v1);
-
-    double a1 = cross(t.transformVector(p10 - p00), t.transformVector(p01 - p00)).norm();
-    double a2 = cross(t.transformVector(p10 - p11), t.transformVector(p01 - p11)).norm();
-    return (a1 + a2)/2;
+    const auto shape = prepareShape();
+    return shape ? shape->findArea(u0, v0, u1, v1, t)
+                 : SurfaceGeometry().findArea(u0, v0, u1, v1, t);
 }
 
 //double ShapeRT::getJacobian(double u, double v) const
@@ -79,24 +68,18 @@ double ShapeRT::findArea(double u0, double v0, double u1, double v1, const Trans
 
 vec2d ShapeRT::getUV(const vec3d& p) const
 {
-    return vec2d(p.x, p.y);
+    return SurfaceGeometry().getUV(p);
 }
 
 double ShapeRT::getStepHint(double u, double v) const
 {
-    Q_UNUSED(u)
-    Q_UNUSED(v)
-    return 1.; // use infinity
+    return SurfaceGeometry().getStepHint(u, v);
 }
 
 Box3D ShapeRT::getBox(ProfileRT* profile) const
 {
-    Box2D box = profile->getBox();
-    double zMax = 0.01*box.size().max();
-    return Box3D(
-        vec3d(box.min(), -zMax),
-        vec3d(box.max(), zMax)
-                );
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return SurfaceGeometry().getBox(preparedProfile.get());
 }
 
 ProfileRT* ShapeRT::getDefaultProfile() const
@@ -109,28 +92,8 @@ ProfileRT* ShapeRT::getDefaultProfile() const
 
 bool ShapeRT::intersect(const Ray& ray, double* tHit, DifferentialGeometry* dg, ProfileRT* profile) const
 {
-    // r0_z + d_z*t = 0
-    double t = -ray.origin.z*ray.invDirection().z;
-
-    if (t < ray.tMin + 1e-5 || t > ray.tMax) return false;
-
-    vec3d pHit = ray.point(t);
-    if (!profile->isInside(pHit.x, pHit.y)) return false;
-
-    if (tHit == 0 && dg == 0)
-        return true;
-    else if (tHit == 0 || dg == 0)
-        gcf::SevereError("ShapePlanar::intersect");
-
-    *tHit = t;
-    dg->point = pHit;
-    dg->uv = vec2d(pHit.x, pHit.y);
-    dg->dpdu = vec3d(1., 0., 0.);
-    dg->dpdv = vec3d(0., 1., 0.);
-    dg->normal = vec3d(0., 0., 1.);
-    dg->shape = this;
-    dg->isFront = dot(dg->normal, ray.direction()) <= 0.;
-    return true;
+    const auto preparedProfile = profile ? profile->prepareProfile() : nullptr;
+    return SurfaceGeometry().intersect(ray, tHit, dg, preparedProfile.get());
 }
 
 struct MeshDensityShape: public MeshDensity

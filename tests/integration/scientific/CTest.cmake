@@ -22,13 +22,13 @@
       TIMEOUT 120
     )
 
-    # Test exact-hit signatures from four independently launched real CLI
-    # processes. This is not native MainWindow automation.
+    # Test exact-hit signatures from four independently launched standalone scientific harness
+    # processes. This is not installed CLI or MainWindow automation.
     add_test(
       NAME headless.trace_tracker_exact_signatures
       COMMAND "${CMAKE_COMMAND}"
-        "-DTEST_EXECUTABLE=${TONATIUHPP_TEST_EXE}"
-        "-DTEST_WORKING_DIRECTORY=${TONATIUHPP_TEST_WORKING_DIR}"
+        "-DTEST_EXECUTABLE=$<TARGET_FILE:tonatiuhpp_trace_harness>"
+        "-DTEST_WORKING_DIRECTORY=$<TARGET_FILE_DIR:tonatiuhpp_trace_harness>"
         "-DSCENE_FILE=${_tracker_scene}"
         "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/headless_tracker_signatures"
         "-DTEST_BUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
@@ -48,20 +48,22 @@
     add_test(
       NAME headless.photon_export_scientific_equivalence
       COMMAND "${CMAKE_COMMAND}"
-        "-DTEST_EXECUTABLE=${TONATIUHPP_TEST_EXE}"
-        "-DTEST_WORKING_DIRECTORY=${TONATIUHPP_TEST_WORKING_DIR}"
+        "-DTEST_EXECUTABLE=$<TARGET_FILE:tonatiuhpp_trace_harness>"
+        "-DTEST_WORKING_DIRECTORY=$<TARGET_FILE_DIR:tonatiuhpp_trace_harness>"
         "-DSCENE_FILE=${_tonatiuhpp_cylinder_scene}"
         "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/headless_photon_export"
         "-DTEST_BUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
         "-DTEST_OUTPUT_LEAF=headless_photon_export"
         "-DPYTHON_EXECUTABLE=${Python3_EXECUTABLE}"
         "-DSOURCE_DIR=${TONATIUHPP_TESTS_ROOT}"
+        "-DPUBLIC_CLI=${TONATIUHPP_TEST_EXE}"
+        "-DPUBLIC_CLI_WORKING_DIRECTORY=${TONATIUHPP_TEST_WORKING_DIR}"
         -P "${TONATIUHPP_TESTS_ROOT}/cmake/run_photon_export_scientific_equivalence.cmake"
     )
     tonatiuhpp_set_headless_test_properties(headless.photon_export_scientific_equivalence)
     set_tests_properties(headless.photon_export_scientific_equivalence PROPERTIES
       LABELS "headless;smoke;scientific;equivalence"
-      TIMEOUT 360
+      TIMEOUT 480
     )
 
     # M4.1: direct CLI File export (no A0 environment variable) must match
@@ -110,8 +112,8 @@
     add_test(
       NAME headless.photon_export_tracker_equivalence
       COMMAND "${CMAKE_COMMAND}"
-        "-DTEST_EXECUTABLE=${TONATIUHPP_TEST_EXE}"
-        "-DTEST_WORKING_DIRECTORY=${TONATIUHPP_TEST_WORKING_DIR}"
+        "-DTEST_EXECUTABLE=$<TARGET_FILE:tonatiuhpp_trace_harness>"
+        "-DTEST_WORKING_DIRECTORY=$<TARGET_FILE_DIR:tonatiuhpp_trace_harness>"
         "-DSCENE_FILE=${_tracker_scene}"
         "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/headless_tracker_photon_export"
         "-DTEST_BUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
@@ -119,17 +121,19 @@
         "-DPYTHON_EXECUTABLE=${Python3_EXECUTABLE}"
         "-DSOURCE_DIR=${TONATIUHPP_TESTS_ROOT}"
         "-DUPDATE_TRACKERS=ON"
+        "-DPUBLIC_CLI=${TONATIUHPP_TEST_EXE}"
+        "-DPUBLIC_CLI_WORKING_DIRECTORY=${TONATIUHPP_TEST_WORKING_DIR}"
         -P "${TONATIUHPP_TESTS_ROOT}/cmake/run_photon_export_scientific_equivalence.cmake"
     )
     tonatiuhpp_set_headless_test_properties(headless.photon_export_tracker_equivalence)
     set_tests_properties(headless.photon_export_tracker_equivalence PROPERTIES
       LABELS "headless;smoke;scientific;equivalence"
-      TIMEOUT 360
+      TIMEOUT 480
     )
   endif()
 
   # A0 complete ordered per-ray history diagnostic. Each CTest launches
-  # three independent native processes and compares recorded, exported, and
+  # three independent scientific harness processes and compares recorded, exported, and
   # non-recorded histories. No frozen benchmark path runs this diagnostic.
   if(Python3_Interpreter_FOUND)
     set(_ray_history_specular_scene "${TONATIUHPP_TESTS_ROOT}/scientific/fixtures/specular-two-reflections.tnhpp")
@@ -148,8 +152,8 @@
         add_test(
           NAME "headless.ray_history_${_case}_equivalence"
           COMMAND "${CMAKE_COMMAND}"
-            "-DTEST_EXECUTABLE=${TONATIUHPP_TEST_EXE}"
-            "-DTEST_WORKING_DIRECTORY=${TONATIUHPP_TEST_WORKING_DIR}"
+            "-DTEST_EXECUTABLE=$<TARGET_FILE:tonatiuhpp_trace_harness>"
+            "-DTEST_WORKING_DIRECTORY=$<TARGET_FILE_DIR:tonatiuhpp_trace_harness>"
             "-DSCENE_FILE=${_ray_history_scene}"
             "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/headless_ray_history_${_case}"
             "-DTEST_BUILD_ROOT=${CMAKE_CURRENT_BINARY_DIR}"

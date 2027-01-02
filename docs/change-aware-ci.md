@@ -1,18 +1,7 @@
 # Continuous integration (current behavior)
 
-The workflow `.github/workflows/ci.yml` checks pull requests into `master`, pushes to `master`, and manually started runs. Its three jobs use Ubuntu, macOS, and Windows.
+The workflow `.github/workflows/ci.yml` runs on pull requests into `master`, pushes to `master` and manual dispatch. The current native matrix uses Ubuntu 26.04, macOS 26 and Windows 2022, each with Qt 6.10.1 and Eigen. It downloads the digest-verified official Filament v1.82.0 SDK, builds the bridge and independent tests, then builds the native GUI, CLI and shared scientific library, runs CTest, verifies bridge ABI/staging and inspects executable/library dependencies for obsolete Coin/SoQt links. No third-party Coin/SoQt builds, cache or patch scripts are needed. The numerical library and headless-only build do not require Filament.
 
-- **Only Markdown files added, modified, or deleted:** each CI job checks the changed documentation for valid UTF-8 and unresolved merge markers, and runs the CI change-classifier unit tests. The expensive native build and CTests are skipped.
-- **Any non-Markdown change:** all three jobs run the configured native build and tests. This includes changes to C++, CMake, Python, workflow YAML, scientific fixtures, benchmark reference files, and the benchmark JSON schema.
-- **Manually started workflow:** runs the complete native CI suite, even when the last commit changed only Markdown.
-- **Unknown or malformed change set:** falls back to full native validation or fails closed, rather than silently skipping relevant tests.
+The earlier Markdown-only change classifier is not used by the current workflow; the full matrix runs for its configured triggers. Checkpoint branches can be validated by manual workflow dispatch. The separate release workflow performs full package staging and nonpublishing rehearsal on all three platforms. The current source version is 0.2.0.0; use that version in the simulated tag. Manual workflow dispatch cannot publish. After explicit maintainer approval, the real version tag must resolve to the current master commit, match the source version and have release notes; the publish job depends on successful package jobs.
 
-The three existing job names remain `build (ubuntu-24.04)`, `build (macos-latest)`, and `build (windows-latest)` so required-status checks retain their identity. Full native CI does not automatically run a new 500-million-ray benchmark.
-
-Test the classifier locally without building Tonatiuh++:
-
-```powershell
-python -m unittest discover -s tests/ci -p test_ci_change_classifier.py -v
-```
-
-If Markdown files ever become inputs to application code generation or native tests, revise `scripts/ci_change_classifier.py` before relying on the Markdown-only shortcut. The separate release workflow is not covered by these rules.
+A CI or package rehearsal pass does not establish physical GPU/GUI behavior or a new 500-million-ray scientific acceptance. See [developer setup](developer-setup.md) and [release acceptance](release-acceptance-v0.2.0.0.md).

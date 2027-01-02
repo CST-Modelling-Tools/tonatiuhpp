@@ -3,9 +3,11 @@
 #include <QTimer>
 #include <QPainter>
 #include <QApplication>
+#include <QScreen>
 //#include <QDebug>
 
-CustomSplashScreen::CustomSplashScreen(const QPixmap& pLoaded)
+CustomSplashScreen::CustomSplashScreen(const QPixmap& pLoaded, QScreen* screen):
+    QSplashScreen(screen ? screen : QGuiApplication::primaryScreen())
 {
     m_readyTime = false;
     m_readyWindow = false;
@@ -15,7 +17,7 @@ CustomSplashScreen::CustomSplashScreen(const QPixmap& pLoaded)
 
     int q = fontMetrics().height();
 //    qDebug() << "pm " << q;
-    qreal r = qApp->devicePixelRatio(); // 2
+    qreal r = screen ? screen->devicePixelRatio() : qApp->devicePixelRatio(); // 2
 
     int hP = 11*q;
     double s = double(hP)/pLoaded.height();

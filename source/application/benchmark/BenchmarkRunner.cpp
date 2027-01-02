@@ -1,5 +1,5 @@
 #include "BenchmarkRunner.h"
-#include "core/PhaseTiming.h"
+
 
 #include <algorithm>
 #include <atomic>
@@ -25,10 +25,9 @@
 #include <QThreadPool>
 #include <QtEndian>
 
-#include "core/RayTraceExecutor.h"
-#include "core/SimulationSession.h"
-#include "core/TracePreparation.h"
-#include "kernel/run/RayTracer.h"
+#include "core/TraceResult.h"
+#include "core/NativeScientificSession.h"
+#include "libraries/simulation/ScientificTraceExecutor.h"
 #include "libraries/math/gcf.h"
 
 namespace
@@ -47,7 +46,7 @@ struct Bounds
     double yMax = 2.;
 };
 
-struct Grid
+struct BenchmarkGrid
 {
     int width = 100;
     int height = 100;
@@ -61,7 +60,7 @@ struct BenchmarkConfig
     ulong seed = 123456789;
     int targetSideId = 1;
     Bounds bounds;
-    Grid grid;
+    BenchmarkGrid grid;
     bool photonExport = false;
     QString outputFile = "benchmark_result.json";
     QString fluxGridOutputFile;
@@ -85,7 +84,7 @@ struct ReferenceConfig
     QString fluxGridSha256;
     QString fluxGridFile;
     QString fluxGridBinaryFile;
-    Grid grid;
+    BenchmarkGrid grid;
     double totalPowerTolerancePercent = 0.1;
     double maximumFluxTolerancePercent = 5.;
 };
@@ -396,7 +395,7 @@ QJsonObject boundsToJson(const Bounds& bounds)
     return object;
 }
 
-QJsonObject gridToJson(const Grid& grid)
+QJsonObject gridToJson(const BenchmarkGrid& grid)
 {
     QJsonObject object;
     object["width"] = grid.width;
@@ -441,7 +440,8 @@ public:
     {
     }
 
-    void onHit(const RayTracerHit& hit)
+    template<class Hit>
+    void onHit(const Hit& hit)
     {
         if (hit.isFront != m_targetSideIsFront)
             return;
@@ -558,7 +558,8 @@ public:
     {
     }
 
-    void operator()(const RayTracerHit& hit) const
+    template<class Hit>
+    void operator()(const Hit& hit) const
     {
         // Hits are accumulated per worker thread and merged after tracing.
         if (!m_state || !m_state->accumulators || m_state->accumulators->empty())
@@ -585,7 +586,6 @@ private:
 
 bool writeResult(const QString& outputFileName, const QJsonObject& result, QString* errorMessage)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "benchmark_json_write");
     QFileInfo info(outputFileName);
     QDir dir;
     if (!dir.mkpath(info.absolutePath()))
@@ -601,9 +601,8 @@ bool writeResult(const QString& outputFileName, const QJsonObject& result, QStri
     return true;
 }
 
-bool writeFluxGridCsv(const QString& outputFileName, const Grid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
+bool writeFluxGridCsv(const QString& outputFileName, const BenchmarkGrid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "benchmark_csv_write");
     const size_t expectedSize = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
     if (fluxGrid.size() != expectedSize)
         return fail(errorMessage, "Flux grid size does not match target_grid dimensions.");
@@ -636,9 +635,8 @@ bool writeFluxGridCsv(const QString& outputFileName, const Grid& grid, const std
     return true;
 }
 
-bool writeFluxGridBinary(const QString& outputFileName, const Grid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
+bool writeFluxGridBinary(const QString& outputFileName, const BenchmarkGrid& grid, const std::vector<double>& fluxGrid, QString* errorMessage)
 {
-    TONATIUHPP_PHASE_SCOPE(phaseTiming, "benchmark_binary_write");
     const size_t expectedSize = static_cast<size_t>(grid.width) * static_cast<size_t>(grid.height);
     if (fluxGrid.size() != expectedSize)
         return fail(errorMessage, "Flux grid size does not match target_grid dimensions.");
@@ -665,7 +663,7 @@ bool writeFluxGridBinary(const QString& outputFileName, const Grid& grid, const 
     return true;
 }
 
-bool readFluxGridCsv(const QString& fileName, const Grid& grid, std::vector<double>* fluxGrid, QString* errorMessage)
+bool readFluxGridCsv(const QString& fileName, const BenchmarkGrid& grid, std::vector<double>* fluxGrid, QString* errorMessage)
 {
     QFile file(fileName);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
@@ -707,7 +705,7 @@ bool readFluxGridCsv(const QString& fileName, const Grid& grid, std::vector<doub
     return true;
 }
 
-bool readFluxGridBinary(const QString& fileName, const Grid& grid, std::vector<double>* fluxGrid, QString* errorMessage)
+bool readFluxGridBinary(const QString& fileName, const BenchmarkGrid& grid, std::vector<double>* fluxGrid, QString* errorMessage)
 {
     const qint64 expectedValues = static_cast<qint64>(grid.width) * static_cast<qint64>(grid.height);
     const qint64 expectedBytes = expectedValues * static_cast<qint64>(sizeof(double));
@@ -759,7 +757,7 @@ FluxGridComparison compareFluxGrids(const std::vector<double>& actual, const std
 }
 }
 
-int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QString* errorMessage) const
+int BenchmarkRunner::run(const QString& configFileName, QString* errorMessage) const
 {
     QTextStream out(stdout);
 
@@ -768,10 +766,6 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
         return 1;
     if (config.benchmark != "benchmark_v1") {
         fail(errorMessage, QString("Unsupported benchmark: %1.").arg(config.benchmark));
-        return 1;
-    }
-    if (!scene) {
-        fail(errorMessage, "Scene is not loaded.");
         return 1;
     }
 
@@ -816,43 +810,32 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
         out << "flux_grid_binary_output_file: " << fluxGridBinaryOutputFileName << Qt::endl;
 
     std::vector<BenchmarkAccumulator> threadAccumulators;
-    const qulonglong taskCount = RayTraceExecutor::taskCountForRays(config.rays);
+    const qulonglong taskCount = ScientificTraceExecutor::taskCountForRays(config.rays);
     const qulonglong poolThreadCount = static_cast<qulonglong>(qMax(1, QThreadPool::globalInstance()->maxThreadCount()));
     const qulonglong accumulatorCount = qMax<qulonglong>(1, qMin(taskCount, poolThreadCount));
     threadAccumulators.reserve(static_cast<size_t>(accumulatorCount));
     for (qulonglong index = 0; index < accumulatorCount; ++index)
         threadAccumulators.emplace_back(config);
 
-    SimulationSession session;
+    NativeScientificSession session;
     QString traceError;
-    const std::shared_ptr<BenchmarkHitState> hitState = std::make_shared<BenchmarkHitState>(&threadAccumulators);
-    const BenchmarkHitCallback hitCallback(hitState);
-    const RayTraceExecutor::HitCallback traceHitCallback(hitCallback);
-    TextProgressReporter progress(&out);
-    HeadlessTracePreparationInput preparationInput;
-    preparationInput.scene = scene;
-    preparationInput.configuration.rays = config.rays;
-    preparationInput.configuration.masterSeed = config.seed;
-    preparationInput.hitCallback = traceHitCallback;
-    preparationInput.progress = progress;
-    if (!session.prepareHeadless(preparationInput, &traceError)) {
+    SimulationConfig nativeConfig;
+    nativeConfig.rays = config.rays;
+    nativeConfig.masterSeed = config.seed;
+    const auto hitState = std::make_shared<BenchmarkHitState>(&threadAccumulators);
+    const BenchmarkHitCallback callback(hitState);
+    if (!session.prepare(sceneFileName, nativeConfig, false, &traceError, callback)
+        || !session.start(&traceError) || !session.waitForFinished(&traceError))
         return fail(errorMessage, QString("Benchmark trace failed: %1").arg(traceError)), 1;
-    }
-    progress("Starting ray loop.");
-    if (!session.start(&traceError) || !session.waitForFinished(&traceError)) {
-        return fail(errorMessage, QString("Benchmark trace failed: %1").arg(traceError)), 1;
-    }
-    const RayTraceExecutorResult& traceResult = session.result();
+    const auto& traceResult = session.result();
     if (!std::isfinite(traceResult.powerPerRay) || traceResult.powerPerRay < 0.)
         return fail(errorMessage, "Benchmark trace produced invalid power-per-ray."), 1;
 
-    TONATIUHPP_PHASE_SCOPE(reduce, "benchmark_grid_reduce");
     BenchmarkAccumulator accumulator(config);
     for (const BenchmarkAccumulator& threadAccumulator : threadAccumulators)
         accumulator.merge(threadAccumulator);
 
     const BenchmarkMetrics metrics = accumulator.metrics(traceResult.powerPerRay);
-    TONATIUHPP_PHASE_END(reduce);
     if (!std::isfinite(metrics.totalPowerMw) ||
         !std::isfinite(metrics.minimumFluxMwM2) ||
         !std::isfinite(metrics.averageFluxMwM2) ||
@@ -869,7 +852,7 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
     FluxGridComparison fluxGridComparison;
     const bool hasReferenceGrid = reference.hasFluxGridBinaryFile || reference.hasFluxGridFile;
     const bool usingBinaryReferenceGrid = reference.hasFluxGridBinaryFile;
-    const Grid referenceGrid = reference.hasGrid ? reference.grid : config.grid;
+    const BenchmarkGrid referenceGrid = reference.hasGrid ? reference.grid : config.grid;
     if (hasReferenceGrid) {
         if (usingBinaryReferenceGrid) {
             if (!readFluxGridBinary(reference.fluxGridBinaryFile, referenceGrid, &referenceFluxGrid, errorMessage))
@@ -888,6 +871,7 @@ int BenchmarkRunner::run(const QString& configFileName, TSceneKit* scene, QStrin
 
     QJsonObject result;
     result["schema_version"] = 1;
+    if (!traceResult.scientificBackend.isEmpty()) result["scientific_backend"] = traceResult.scientificBackend;
     result["benchmark"] = config.benchmark;
     result["scene_file"] = sceneFileName;
     result["rays"] = static_cast<double>(config.rays);

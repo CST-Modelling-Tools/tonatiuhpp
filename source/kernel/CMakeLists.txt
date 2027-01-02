@@ -9,9 +9,12 @@ project(${ProjectName} VERSION ${ProjectVersion})
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
-# Header files
+# Header files (legacy Coin fields live here, not in the numerical library).
 set(HEADERS 
     TonatiuhKernel.h
+    ../libraries/Coin3D/MFVec2.h
+    ../libraries/Coin3D/UserMField.h
+    ../libraries/Coin3D/UserSField.h
     air/AirExponential.h
     air/AirKit.h
     air/AirPolynomial.h
@@ -49,6 +52,7 @@ set(HEADERS
     run/SurfacePowerTally.h
     run/RayTracer.h
     run/SceneBvh.h
+    run/SceneLayoutAdapter.h
     scene/GridNode.h
     scene/LocationNode.h
     scene/MaterialGL.h
@@ -78,20 +82,19 @@ set(HEADERS
     sun/SunPosition.h
     sun/SunShape.h
     sun/SunShapePillbox.h
-    trackers/ArmatureJoint.h
     trackers/TrackerArmature.h
     trackers/TrackerArmature1A.h
     trackers/TrackerArmature2A.h
     trackers/TrackerArmature2AwD.h
     trackers/TrackerKit.h
-    trackers/TrackerSolver.h
-    trackers/TrackerSolver1A.h
-    trackers/TrackerSolver2A.h
     trackers/TrackerTarget.h
 )
 
 # Source files
 set(SOURCES 
+    ../libraries/Coin3D/MFVec2.cpp
+    ../libraries/Coin3D/UserMField.cpp
+    ../libraries/Coin3D/UserSField.cpp
     air/AirExponential.cpp
     air/AirKit.cpp
     air/AirPolynomial.cpp
@@ -116,10 +119,10 @@ set(SOURCES
     profiles/ProfileRectangular.cpp
     profiles/ProfileRegular.cpp
     profiles/ProfileTriangle.cpp
-    random/StandardRandom.cpp
     run/InstanceNode.cpp
     run/RayTracer.cpp
     run/SceneBvh.cpp
+    run/SceneLayoutAdapter.cpp
     scene/GridNode.cpp
     scene/LocationNode.cpp
     scene/MaterialGL.cpp
@@ -136,7 +139,6 @@ set(SOURCES
     # scene/TVertexArrayIndexer.cpp
     scene/TerrainKit.cpp
     scene/WorldKit.cpp
-    shape/DifferentialGeometry.cpp
     shape/ShapeCone.cpp
     shape/ShapeCube.cpp
     shape/ShapeCylinder.cpp
@@ -149,16 +151,12 @@ set(SOURCES
     sun/SunPosition.cpp
     sun/SunShape.cpp
     sun/SunShapePillbox.cpp
-    trackers/ArmatureJoint.cpp
     trackers/TrackerArmature.cpp
     trackers/TrackerArmature1A.cpp
     trackers/TrackerArmature2A.cpp
     trackers/TrackerArmature2AwD.cpp
     trackers/TrackerKit.cpp
     node/TonatiuhDiagnostics.cpp
-    trackers/TrackerSolver.cpp
-    trackers/TrackerSolver1A.cpp
-    trackers/TrackerSolver2A.cpp
     trackers/TrackerTarget.cpp
 )
 
