@@ -20,10 +20,13 @@ jobs:
   native-release-gate:
     runs-on: ubuntu-26.04
     steps:
-      - name: Block premature release during native cutover
+      - name: Allow nonpublishing package rehearsal only
         run: |
-          echo "Native GUI feature parity, scientific regression migration and three-platform installation acceptance are pending."
-          exit 1
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            echo "Native release acceptance is pending. Tag-triggered publication remains blocked."
+            exit 1
+          fi
+          echo "Manual rehearsal: package artifacts only; publication disabled."
   build-and-package:
     needs: native-release-gate
     strategy:
@@ -35,7 +38,7 @@ jobs:
             asset_arch: x64
             macos_arch: ""
             macos_app_bundle: ""
-          - os: macos-latest
+          - os: macos-26
             ifw_platform: macos
             asset_arch: arm64
             macos_arch: arm64
@@ -50,8 +53,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
-        with:
-          submodules: recursive
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -61,7 +62,7 @@ jobs:
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: "6.6.3"
+          version: "6.10.1"
           tools: "tools_ifw,qt.tools.ifw.47"
           cache: true
 
@@ -160,7 +161,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-build.txt
 
-      - name: Install Boost + Eigen + image codecs (Ubuntu)
+      - name: Install Eigen and Filament runtime dependencies (Ubuntu)
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -172,10 +173,8 @@ jobs:
           getconf GNU_LIBC_VERSION
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libboost-dev \
             libeigen3-dev \
-            libsimage-dev \
-            libgl-dev libglx-dev libegl-dev libglu1-mesa-dev \
+            libgl-dev libglx-dev libegl-dev \
             libx11-dev libxcb1-dev libx11-xcb-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 \
             pkg-config \
@@ -183,12 +182,12 @@ jobs:
             clang-21 libc++-21-dev libc++abi-21-dev \
             patchelf
 
-      - name: Install Boost + Eigen (macOS)
+      - name: Install Eigen (macOS)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           brew update
-          brew install boost eigen
+          brew install eigen ninja
 
       - name: Export macOS target architecture
         if: runner.os == 'macOS'
@@ -214,29 +213,6 @@ jobs:
 
           echo "CMAKE_OSX_ARCHITECTURES=${TONATIUHPP_MACOS_ARCH}" >> "$GITHUB_ENV"
           echo "macOS release architecture: ${TONATIUHPP_MACOS_ARCH}"
-
-      - name: Cache third-party deps
-        uses: actions/cache@v5
-        with:
-          path: |
-            third_party/_install
-            third_party/_build
-          key: release-deps-${{ runner.os == 'Linux' && matrix.os || runner.os }}-${{ matrix.asset_arch }}-${{ hashFiles(
-            'requirements-build.txt',
-            'scripts/build_deps.py',
-            'scripts/dependency_sources.py',
-            'third_party/patches/**',
-            'scripts/scrub_macos_agl_generated_links.py',
-            'third_party/deps.yaml',
-            'cmake/**',
-            'source/CMakeLists.txt',
-            '.github/workflows/release.yml') }}
-
-      - name: Build third-party dependencies
-        shell: bash
-        run: |
-          mkdir -p third_party/_build third_party/_install
-          python scripts/build_deps.py
 
       - name: Prepare official Filament SDK
         shell: bash
@@ -266,7 +242,7 @@ jobs:
             -G Ninja
             -DCMAKE_BUILD_TYPE=Release
             -DBUILD_TESTING=OFF
-            -DTONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON
+            -DTONATIUHPP_NATIVE_GUI=ON
             "-DTONATIUHPP_FILAMENT_RUNTIME_DIR=$GITHUB_WORKSPACE/build-filament-release"
             "-DTONATIUHPP_FILAMENT_NOTICES_DIR=$GITHUB_WORKSPACE/filament-release-notices"
           )
@@ -275,9 +251,6 @@ jobs:
           fi
 
           cmake "${cmake_args[@]}"
-          if [ "$(uname -s)" = "Darwin" ]; then
-            python scripts/scrub_macos_agl_generated_links.py --build-dir build
-          fi
           cmake --build build --config Release --parallel
           python scripts/build_runtime_help.py
           test -f help/html/index.html
@@ -530,8 +503,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
-        with:
-          submodules: recursive
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -598,52 +569,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-build.txt
 
-      - name: Install Boost + Eigen headers (Windows, download)
+      - name: Install Eigen headers (Windows, download)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-
-          $boostVersion = "1.90.0"
-          $boostU = "1_90_0"
-          $boostRoot = "C:\boost_$boostU"
-          $boostZip = "$env:RUNNER_TEMP\boost_$boostU.zip"
-          $boostUrlPrimary = "https://boostorg.jfrog.io/artifactory/main/release/$boostVersion/source/boost_$boostU.zip"
-          $boostUrlFallback = "https://archives.boost.io/release/$boostVersion/source/boost_$boostU.zip"
-
-          if (Test-Path $boostRoot) { Remove-Item -Recurse -Force $boostRoot }
-          if (Test-Path $boostZip) { Remove-Item -Force $boostZip }
-
-          function Download-File($url, $outFile) {
-            Write-Host "Downloading: $url"
-            Invoke-WebRequest -Uri $url -OutFile $outFile -MaximumRedirection 10 -TimeoutSec 600
-            if (!(Test-Path $outFile)) { throw "Download failed: $url (no output file)" }
-
-            $fs = [System.IO.File]::OpenRead($outFile)
-            try {
-              $b1 = $fs.ReadByte()
-              $b2 = $fs.ReadByte()
-              if ($b1 -ne 0x50 -or $b2 -ne 0x4B) {
-                throw "Downloaded file is not a ZIP (bad signature). URL may have returned HTML."
-              }
-            } finally {
-              $fs.Dispose()
-            }
-          }
-
-          try {
-            Download-File $boostUrlPrimary $boostZip
-          } catch {
-            Write-Host "Primary Boost URL failed: $($_.Exception.Message)"
-            Download-File $boostUrlFallback $boostZip
-          }
-
-          Expand-Archive -Path $boostZip -DestinationPath "C:\" -Force
-
-          if (!(Test-Path (Join-Path $boostRoot "boost\version.hpp"))) {
-            throw "Boost headers missing: expected $(Join-Path $boostRoot 'boost\version.hpp')"
-          }
-
-          "TONATIUH_BOOST_ROOT=$boostRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
           $eigenVersion = "5.0.0"
           $eigenRoot = "C:\eigen-$eigenVersion"
@@ -675,29 +604,6 @@ jobs:
 
           "TONATIUH_EIGEN_ROOT=$eigenRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Cache third-party deps
-        uses: actions/cache@v5
-        with:
-          path: |
-            third_party/_install
-            third_party/_build
-          key: release-deps-windows-${{ hashFiles(
-            'requirements-build.txt',
-            'scripts/build_deps.py',
-            'scripts/dependency_sources.py',
-            'third_party/patches/**',
-            'scripts/scrub_macos_agl_generated_links.py',
-            'third_party/deps.yaml',
-            'cmake/**',
-            'source/CMakeLists.txt',
-            '.github/workflows/release.yml') }}
-
-      - name: Build third-party dependencies
-        shell: bash
-        run: |
-          mkdir -p third_party/_build third_party/_install
-          python scripts/build_deps.py
-
       - name: Prepare official Filament SDK
         shell: pwsh
         env:
@@ -717,7 +623,7 @@ jobs:
         shell: pwsh
         run: |
           cmake -S source -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=OFF `
-            -DTONATIUHPP_ENABLE_EMBEDDED_FILAMENT=ON `
+            -DTONATIUHPP_NATIVE_GUI=ON `
             "-DTONATIUHPP_FILAMENT_RUNTIME_DIR=$env:GITHUB_WORKSPACE/build-filament-release" `
             "-DTONATIUHPP_FILAMENT_NOTICES_DIR=$env:GITHUB_WORKSPACE/filament-release-notices"
 

@@ -25,7 +25,7 @@ int main(int argc,char** argv)
 TSceneKit {
  version "2020"
  world WorldKit {
-   sun SunKit { position SunPosition { azimuth 180 elevation 45 } }
+   sun DEF Sun SunKit { position DEF SolarPosition SunPosition { azimuth 180 elevation 45 } }
    terrain TerrainKit { grid GridNode { min -10 -10 0 max 10 10 0 } }
  }
  group DEF Node TSeparatorKit {
@@ -63,6 +63,30 @@ TSceneKit {
         require(!linked->project().bytes().contains("USE Shape") && linked->project().bytes().contains("DEF Independent TShapeKit"),
             "Independent surface must replace only the chosen USE reference");
         require(linked->scientific()->layout().traceLeaves().size()==2,"Unlink must preserve both scientific surfaces");
+        // A named component reused by USE is still protected, even if its
+        // owning surface itself has only one occurrence.
+        auto sharedOpticsBytes=fixture;
+        sharedOpticsBytes.replace("materialRT MaterialSpecular { reflectivity 1 }",
+            "materialRT DEF MirrorOptics MaterialSpecular { reflectivity 1 }");
+        sharedOpticsBytes.replace("material MaterialGL { diffuseColor 0.2 0.3 0.4 }\n         }",
+            "material MaterialGL { diffuseColor 0.2 0.3 0.4 }\n         }\n"
+            "         DEF Second TShapeKit { shapeRT ShapePlanar {} profileRT ProfileBox { uSize 1 vSize 1 } materialRT USE MirrorOptics }");
+        NativeProjectEditor sharedOptics;
+        require(sharedOptics.loadBytes(sharedOpticsBytes,&error),qPrintable(error));
+        auto sharedOpticsSnapshot=sharedOptics.snapshot(false,&error);
+        require(bool(sharedOpticsSnapshot),qPrintable(error));
+        auto& sharedOpticsLayout=sharedOpticsSnapshot->layout();
+        sharedOpticsLayout.resolvePlacements(Transform::Identity);
+        const auto sharedOpticsLeaves=sharedOpticsLayout.traceLeaves();
+        require(sharedOpticsLeaves.size()==2 &&
+            sharedOpticsLayout.node(sharedOpticsLeaves[0]).material==sharedOpticsLayout.node(sharedOpticsLeaves[1]).material,
+            "Shared optical fixture must contain two surfaces using the same optical material");
+        const auto sharedOpticsBefore=sharedOptics.project().bytes();
+        require(!sharedOptics.replaceComponent("//Node/Mirror/Shape","materialRT",
+            "MaterialSpecular { reflectivity 0.8 }",&error) &&
+            error.contains("shared definitions or references") &&
+            sharedOptics.project().bytes()==sharedOpticsBefore,
+            "Replacing genuinely shared optical material must not mutate the document");
         auto generatedField=editor.clone();
         require(generatedField->appendPlanarHeliostatField("//Node","Field",{{12,20,0},{22,20,0}},
             6.,4.,3.,.95,.002,{0,0,100},&error),qPrintable(error));
@@ -88,8 +112,23 @@ TSceneKit {
         require((autoNormal-vec3d(displayedNormal.x,displayedNormal.y,displayedNormal.z)).norm()<1e-6,
             "Displayed and scientific tracker placements differ");
         const auto originalBytes=reopenedField.project().bytes();
-        require(reopenedField.replaceComponent({},"sun",
-            "SunKit { position SunPosition { azimuth 95 elevation 30 } }",&error),qPrintable(error));
+        // The calculator and inspector edit component text without its DEF
+        // prefix, as in named Sun definitions in existing heliostat fields.
+        auto editedSun=automatic.metadata.worldComponents.value("sun").text(originalBytes);
+        const QMap<QByteArray,int> sunParts{{"position",-1},{"shape",-1},{"aperture",-1}};
+        QMap<QByteArray,QByteArray> authoredSunParts;
+        require(ScientificProjectReader::componentFields(editedSun,sunParts,authoredSunParts,&error),qPrintable(error));
+        auto editedPosition=authoredSunParts.value("position");
+        require(ScientificProjectReader::changeComponentFields(editedPosition,
+            {{"azimuth",1},{"elevation",1},{"irradiance",1},{"trackable",1}},
+            {{"azimuth","95"},{"elevation","30"}},&error),qPrintable(error));
+        require(ScientificProjectReader::changeComponentFields(editedSun,sunParts,
+            {{"position",editedPosition}},&error),qPrintable(error));
+        require(reopenedField.replaceComponent({},"sun",editedSun,&error),qPrintable(error));
+        auto expectedSunBytes=originalBytes;
+        expectedSunBytes.replace("azimuth 180 elevation 45","azimuth 95 elevation 30");
+        require(reopenedField.project().bytes()==expectedSunBytes,
+            "Sun editing must retain both named definitions and all unrelated authored bytes");
         const auto changedSun=makeNativePresentation(reopenedField);
         const auto changedNormal=changedSun.document->layout().node(mirrorIndex).worldTransform.transformVector({0,0,1});
         require((changedNormal-autoNormal).norm()>1e-4,"Changed sun did not update tracker");

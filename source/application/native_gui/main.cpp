@@ -59,6 +59,7 @@
 #include "core/SurfacePowerFiles.h"
 #include "core/NativeScientificSession.h"
 #include "core/ApplicationDataPaths.h"
+#include "desktop/DesktopFileOpenRequests.h"
 #include "widgets/AboutDialog.h"
 #include "updater/IfwUpdateService.h"
 #include "updater/UpdateDialog.h"
@@ -98,6 +99,64 @@
 #include <QWindow>
 
 namespace {
+class DesktopApplication final : public QApplication
+{
+public:
+    DesktopApplication(int& argc, char** argv) : QApplication(argc, argv) {}
+
+    QStringList takeFileOpenRequests() { return m_requests.takePending(); }
+
+    void openIndependentDocuments(const QStringList& files)
+    {
+        for (const QString& file : files) {
+            // A Finder open during processEvents() in a running trace or
+            // script must not replace the live scene. Match Windows/Linux
+            // shell opening: start an independent GUI with a positional file.
+            if (!QProcess::startDetached(applicationFilePath(), QStringList{file}))
+                qWarning("Cannot start Tonatiuh++ to open %s", qPrintable(file));
+        }
+    }
+
+    void enableDesktopFileOpening()
+    {
+        m_ready = true;
+        scheduleFileOpenDispatch();
+    }
+
+
+protected:
+    bool event(QEvent* event) override
+    {
+        if (event->type() == QEvent::FileOpen &&
+            m_requests.enqueue(*static_cast<QFileOpenEvent*>(event))) {
+            if (m_ready)
+                scheduleFileOpenDispatch();
+            event->accept();
+            return true;
+        }
+        return QApplication::event(event);
+    }
+
+private:
+    void scheduleFileOpenDispatch()
+    {
+        if (m_dispatchScheduled)
+            return;
+        m_dispatchScheduled = true;
+        QTimer::singleShot(0, this, &DesktopApplication::dispatchFileOpenRequests);
+    }
+
+    void dispatchFileOpenRequests()
+    {
+        m_dispatchScheduled = false;
+        openIndependentDocuments(takeFileOpenRequests());
+    }
+
+    DesktopFileOpenRequests m_requests;
+    bool m_ready = false;
+    bool m_dispatchScheduled = false;
+};
+
 using namespace visualization;
 // Rendering-only bounded sample of actual propagated rays. Only the first
 // worker chunk records histories; no scientific coordinates are recomputed
@@ -592,14 +651,15 @@ protected:
     void dragEnterEvent(QDragEnterEvent* e) override {
         const auto urls=e->mimeData()->urls();
         if (urls.size()==1 && urls.front().isLocalFile() &&
-            QFileInfo(urls.front().toLocalFile()).suffix().compare("tnhpp",Qt::CaseInsensitive)==0)
+            (DesktopFileOpenRequests::isProject(urls.front().toLocalFile()) ||
+             DesktopFileOpenRequests::isScript(urls.front().toLocalFile())))
             e->acceptProposedAction();
     }
     void dropEvent(QDropEvent* e) override {
         const auto urls=e->mimeData()->urls();
         if (urls.size()!=1 || !urls.front().isLocalFile()) return;
         const auto file=urls.front().toLocalFile();
-        if (QFileInfo(file).suffix().compare("tnhpp",Qt::CaseInsensitive)!=0) return;
+        if (!DesktopFileOpenRequests::isProject(file) && !DesktopFileOpenRequests::isScript(file)) return;
         e->acceptProposedAction();
         openPath(file);
     }
@@ -2330,7 +2390,14 @@ void ViewportWindow::keyPressEvent(QKeyEvent* e) {
 
 int main(int argc,char** argv)
 {
-    QApplication app(argc,argv);
+#if defined(Q_OS_LINUX)
+    // The Filament native window currently accepts X11 handles. On Wayland
+    // desktops use the available XWayland display unless the user explicitly
+    // selected a Qt platform. No scientific state depends on this choice.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && !qEnvironmentVariableIsEmpty("DISPLAY"))
+        qputenv("QT_QPA_PLATFORM","xcb");
+#endif
+    DesktopApplication app(argc,argv);
     app.setApplicationName("Tonatiuh++");
     app.setApplicationVersion(QString::fromLatin1(APP_VERSION));
     app.setWindowIcon(QIcon(":/images/about/Tonatiuh.ico"));
@@ -2353,6 +2420,20 @@ int main(int argc,char** argv)
     splash.move(window.frameGeometry().center()-splash.rect().center());
     splash.raise();
     splash.setFinishWindow();
-    if (argc>1) window.openPath(QString::fromLocal8Bit(argv[1]));
+    // QApplication supplies Unicode command-line paths on Windows.
+    // Finder can deliver FileOpen while the splash is processing events.
+    QStringList files;
+    const auto arguments=app.arguments();
+    for (qsizetype i=1;i<arguments.size();++i) {
+        const auto& path=arguments.at(i);
+        if (!DesktopFileOpenRequests::isProject(path) && !DesktopFileOpenRequests::isScript(path)) continue;
+        const auto absolute=QFileInfo(path).absoluteFilePath();
+        if (!files.contains(absolute)) files.append(absolute);
+    }
+    for (const auto& file:app.takeFileOpenRequests())
+        if (!files.contains(file)) files.append(file);
+    if (!files.isEmpty()) window.openPath(files.takeFirst());
+    app.openIndependentDocuments(files);
+    app.enableDesktopFileOpening();
     return app.exec();
 }

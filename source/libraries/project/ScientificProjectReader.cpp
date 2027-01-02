@@ -44,6 +44,7 @@ struct Node {
     QByteArray name;
     std::vector<Item> items;
     qsizetype begin = -1;
+    qsizetype typeBegin = -1;
     qsizetype nameBegin = -1, nameEnd = -1;
     qsizetype bodyBegin = -1;
     qsizetype bodyEnd = -1;
@@ -161,8 +162,12 @@ private:
             if (name.kind!=Kind::Word) reject("Expected DEF name.");
             n->name=name.value;
             n->nameBegin=name.begin; n->nameEnd=name.end;
+            n->typeBegin = peek().begin;
             n->type = word();
-        } else n->type = first.value;
+        } else {
+            n->typeBegin = first.begin;
+            n->type = first.value;
+        }
         const Token opening = take();
         if (opening.kind != Kind::Open)
             reject("Expected node opening brace for " + QString::fromUtf8(n->type));
@@ -1847,8 +1852,10 @@ bool ScientificProjectReader::changeComponentFields(QByteArray& text,const QMap<
                 int budget=4000000;
                 countReferences(node,counts,budget);
                 checkUniqueSubtree(child,counts);
-                if (!child->name.isEmpty()) reject("Named nested component cannot be replaced implicitly.");
-                edits.push_back({child->begin,child->bodyEnd,it.value()});
+                if (!child->name.isEmpty() && !checkSingle.child(it.key())->name.isEmpty())
+                    reject("A field replacement must preserve the existing definition name.");
+                // Keep the DEF prefix of a uniquely owned nested component.
+                edits.push_back({child->typeBegin,child->bodyEnd,it.value()});
             } else {
                 const auto [begin,end]=fields.scalarRange(it.key());
                 edits.push_back({begin,end,it.value()});
@@ -1901,8 +1908,9 @@ std::unique_ptr<ScientificDocument> ScientificProjectReader::replaceComponent(Pr
             int budget=4000000;
             countReferences(root,counts,budget);
             checkUniqueSubtree(selected.existing,counts);
-            if (!selected.existing->name.isEmpty()) reject("A named component must be made independent before replacement.");
-            bytes.replace(selected.existing->begin,selected.existing->bodyEnd-selected.existing->begin,text);
+            // A DEF is not necessarily shared. Keep its authored identity;
+            // the uniqueness check above still rejects shared USE subtrees.
+            bytes.replace(selected.existing->typeBegin,selected.existing->bodyEnd-selected.existing->typeBegin,text);
         } else if (selected.owner) bytes.insert(selected.owner->bodyEnd-1,"\n "+part+" "+text+"\n");
         else bytes.insert(root->bodyEnd-1,"\n world WorldKit { "+part+" "+text+" }\n");
         return commitEdit(project,std::move(bytes),error);

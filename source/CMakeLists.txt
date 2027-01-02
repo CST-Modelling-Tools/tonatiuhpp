@@ -238,7 +238,9 @@ if(NOT TONATIUHPP_NUMERICAL_ONLY)
     elseif(APPLE)
       target_sources(tonatiuhpp-gui PRIVATE application/desktop/Tonatiuh.icns)
       set_source_files_properties(application/desktop/Tonatiuh.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-      set_target_properties(tonatiuhpp-gui PROPERTIES MACOSX_BUNDLE_ICON_FILE "Tonatiuh.icns")
+      set_target_properties(tonatiuhpp-gui PROPERTIES
+        MACOSX_BUNDLE_ICON_FILE "Tonatiuh.icns"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/application/desktop/Info.plist.in")
     elseif(UNIX)
       install(FILES application/desktop/Tonatiuh.png application/desktop/tonatiuhpp-mime.xml
         DESTINATION "${CMAKE_INSTALL_DATADIR}/tonatiuhpp/desktop")
@@ -282,3 +284,6 @@ foreach(_data IN ITEMS examples help resources)
     install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../${_data}/" DESTINATION "${_data}")
   endif()
 endforeach()
+
+# Restore relocatable Qt/plugin and Filament ELF runtime deployment.
+include(cmake/StageLinuxRuntime.cmake)

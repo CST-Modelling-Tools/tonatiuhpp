@@ -16,13 +16,16 @@ the source tree or compiling Filament. An interrupted packaging run can reuse
 its existing bridge build with `--reuse-build` and a new notices directory.
 On Linux it also collects the resolved Clang C++ runtime and distribution
 copyright files; CMake installs these in the private lib directory. The
-release packaging steps reject a missing bridge, material or notice. The installed View menu can use Filament without an SDK
+release packaging steps reject a missing bridge, material or notice. The installed native GUI uses Filament without an SDK
 path in the environment. The existing IFW staging copies the install tree;
 macOS deployment includes the bridge in its runtime audit and Linux checks
 its dynamic dependencies. The approved Linux build and release baseline is
 Ubuntu 26.04 LTS; older Linux distributions are no longer guaranteed for the
 new release. Native package acceptance and licensing completeness remain
-pending; Coin3D remains the default renderer and fallback.
+pending. The native release is Filament-only; Coin3D and SoQt are no longer
+production targets or required package runtimes. The release workflow permits
+nonpublishing manual rehearsal, but actual tag-triggered publication remains blocked
+until the native release gates are accepted.
 
 
 This directory contains the minimal Qt Installer Framework (Qt IFW) foundation for Tonatiuh++.

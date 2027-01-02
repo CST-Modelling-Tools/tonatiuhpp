@@ -537,7 +537,13 @@ def verify_filament_payload(staging_dir: Path) -> None:
             raise SystemExit(f"Missing Filament release payload: {path}")
     if not any((runtime / "notices").glob("upstream-*")):
         raise SystemExit(f"No vendored notice files in {runtime}")
-    print(f"Filament release payload present: {runtime}")
+    # Native release payloads must not carry a dormant compatibility DLL
+    # or shared library from a stale installation/build tree.
+    legacy = re.compile(r"^(?:lib)?(?:coin(?:3d)?|soqt|simage)[0-9._-]*(?:\.dll|\.dylib|\.so(?:\.[0-9]+)*)$", re.IGNORECASE)
+    for path in staging_dir.rglob("*"):
+        if (path.is_file() or path.is_symlink()) and legacy.fullmatch(path.name):
+            raise SystemExit(f"Legacy runtime in native Filament payload: {path}")
+    print(f"Filament release payload present (no Coin/SoQt/simage binaries): {runtime}")
 
 
 def main() -> None:

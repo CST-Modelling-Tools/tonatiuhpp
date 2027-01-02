@@ -19,12 +19,6 @@ FRAMEWORKS_DIR="${APP_BUNDLE}/Contents/Frameworks"
 MACOS_DIR="${APP_BUNDLE}/Contents/MacOS"
 FILAMENT_DIR="${MACOS_DIR}/filament"
 FILAMENT_BRIDGE="${FILAMENT_DIR}/libtonatiuhpp-filament-bridge.dylib"
-if [ -d "$FILAMENT_DIR" ]; then
-  [ -f "$FILAMENT_BRIDGE" ] || { echo "Missing staged Filament bridge" >&2; exit 1; }
-  macdeployqt "$APP_BUNDLE" "-executable=$FILAMENT_BRIDGE" -verbose=1
-else
-  macdeployqt "$APP_BUNDLE" -verbose=1
-fi
 APP_RESOURCES_DIR="${APP_BUNDLE}/Contents/Resources"
 APP_PLUGINS_DIR="${MACOS_DIR}/plugins"
 if [ ! -x dist/bin/tonatiuhpp-cli ]; then
@@ -33,16 +27,7 @@ if [ ! -x dist/bin/tonatiuhpp-cli ]; then
 fi
 mv dist/bin/tonatiuhpp-cli "${MACOS_DIR}/tonatiuhpp-cli"
 chmod u+x "${MACOS_DIR}/tonatiuhpp-cli"
-mkdir -p "${FRAMEWORKS_DIR}"
-mkdir -p "${APP_RESOURCES_DIR}"
-mkdir -p "${APP_PLUGINS_DIR}"
-# Indirect SoQt QtOpenGL dependency can be absent from macdeployqt output.
-QT_FRAMEWORK_LIB_ROOT="${TONATIUH_QT_ROOT:-${QT_ROOT_DIR:-}}/lib"
-for fw in QtOpenGL QtOpenGLWidgets; do
-  if [ -d "${QT_FRAMEWORK_LIB_ROOT}/${fw}.framework" ] && [ ! -e "${FRAMEWORKS_DIR}/${fw}.framework" ]; then
-    ditto "${QT_FRAMEWORK_LIB_ROOT}/${fw}.framework" "${FRAMEWORKS_DIR}/${fw}.framework"
-  fi
-done
+mkdir -p "${FRAMEWORKS_DIR}" "${APP_RESOURCES_DIR}" "${APP_PLUGINS_DIR}"
 
 PRIVATE_DYLIBS=()
 while IFS= read -r dylib; do
@@ -58,14 +43,6 @@ done < <(
   done | sort -u
 )
 
-# Include Coin/SoQt runtime libraries, which CMake's macOS install did
-# not stage and which release packaging previously borrowed from build SDK.
-for src in "${GITHUB_WORKSPACE}/third_party/_install/lib"/libCoin*.dylib "${GITHUB_WORKSPACE}/third_party/_install/lib"/libSoQt*.dylib; do
-  [ -e "${src}" ] || continue
-  base="$(basename "${src}")"
-  cp -fL "${src}" "dist/bin/${base}"
-  PRIVATE_DYLIBS+=("${base}")
-done
 PRIVATE_DYLIBS=($(printf "%s\n" "${PRIVATE_DYLIBS[@]}" | sort -u))
 if [ "${#PRIVATE_DYLIBS[@]}" -eq 0 ]; then
   echo "No Tonatiuh private dylibs referenced by ${APP_EXEC}" >&2
@@ -124,15 +101,23 @@ for dylib in "${PRIVATE_DYLIBS[@]}"; do
   rm -f "dist/bin/${dylib}"
 done
 
-for plugin in dist/bin/*.dylib; do
-  [ -f "${plugin}" ] || continue
-  base="$(basename "${plugin}")"
-  dst="${APP_PLUGINS_DIR}/${base}"
-  mv "${plugin}" "${dst}"
-  chmod u+w "${dst}"
-  ensure_rpath "${dst}" "@loader_path/../../Frameworks"
-  rewrite_private_refs "${dst}"
+# There is no active scientific plugin runtime in the native build.
+# Do not accidentally copy stale legacy libraries from an old install.
+for unexpected in dist/bin/*.dylib; do
+  [ -f "$unexpected" ] || continue
+  echo "Unexpected unclaimed native runtime library: $unexpected" >&2
+  exit 1
 done
+
+# Stage the private library and CLI in their final locations first, so
+# macdeployqt rewrites the Qt dependencies in the actual installed files.
+CLI_EXEC="${MACOS_DIR}/tonatiuhpp-cli"
+if [ -d "$FILAMENT_DIR" ]; then
+  [ -f "$FILAMENT_BRIDGE" ] || { echo "Missing staged Filament bridge" >&2; exit 1; }
+  macdeployqt "$APP_BUNDLE" "-executable=$CLI_EXEC" "-executable=$FILAMENT_BRIDGE" -verbose=1
+else
+  macdeployqt "$APP_BUNDLE" "-executable=$CLI_EXEC" -verbose=1
+fi
 
 for data_dir in examples help resources; do
   if [ -d "dist/${data_dir}" ]; then
@@ -157,7 +142,7 @@ done
 
 
 # Native startup alone does not prove that Mach-O install names and RPATHs
-# are independent of the developer's Qt/SoQt/Coin SDK. Reject absolute
+# are independent of the developer's Qt SDK. Reject absolute
 # non-system runtime references in every bundled executable, dylib, and
 # framework Mach-O object, including Qt plugins.
 # Remove stale developer Qt/third-party absolute LC_RPATH entries from the

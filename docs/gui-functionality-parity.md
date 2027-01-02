@@ -2,7 +2,7 @@
 
 **Scope:** source-level comparison of the last Coin3D/SoQt desktop implementation
 retained in this repository against the Qt/Filament desktop candidate (after the
-script editor modeless correction and ordinary ray-tracing restoration). This is an
+automatic tracker and cumulative flux correction, with Windows staged installation and named-component editing accepted). This is an
 inventory of user-visible behavior and scientific contracts, not a count of
 classes or of tests. "Restored" means implemented in the candidate, not passed
 on Windows, Linux or macOS. "Partial" means a materially reduced or changed
@@ -24,7 +24,7 @@ are no longer active.
 | Open Recent shortcut | Restored, validation pending | Ctrl+Shift+O opens the recent-project menu; original icon, numbered entries and path tooltips. |
 | Project window modified marker | Available | Preserved. |
 | Open examples | Restored, validation pending | Both .tnhpp projects and .tnhpps scripts appear by default, using installed data paths; scripts open for editing without running automatically. File/Open uses the same filters and suffix dispatch. |
-| Drag file onto application window | Partial | Local .tnhpp drop onto Qt window with normal discard semantics; native viewport and script drops still unverified/unimplemented. |
+| Drag file onto application window | Partial | Project and script drops onto Qt window now share File/Open dispatch; native viewport drops remain unverified. |
 | Window size, dock/splitter settings, startup preferences | Partial | Geometry and both splitter states persisted in native QSettings; dock and other startup preferences remain. |
 | Exit, unsaved edits warning | Available | Standard quit shortcut and icon; also blocks exit while tracing/scripting. |
 | App icon, project branding, About, documentation | Available | Original Qt assets; installed help must be present. |
@@ -69,7 +69,7 @@ The main menu restores the compact File, Edit, Run and Help entries, with title-
 | Cut | Restored | Single occurrence, validates removal before changing internal clipboard. |
 | Copy independent occurrence | Available | Unique subtree only; shared subtrees rejected. |
 | Paste independent occurrence | Implemented, validation pending | Copy into a selected group, automatically retain source name or choose a sibling-unique suffix; relative OBJ assets must retain their source directory. |
-| Paste Link / shared occurrence | Missing | Reader understands supported DEF/USE; editing and generating links safely remains outstanding. |
+| Paste Link / shared occurrence | Partial | Paste Surface Link and Make Linked Surface Independent support named surface definitions; general shared group/definition editing remains outstanding. |
 | Delete occurrence | Implemented, validation pending | Confirmation; shared or ambiguous references rejected; removed occurrence exclusions deleted transactionally. |
 | Undo and redo | Available | Bounded authored revisions rather than QUndoStack commands; scientific and presentation state reconstructed. |
 | Named undo history | Implemented, validation pending | History chooser restores a selected authored revision using the same bounded undo/redo stacks. History resets on opening/new project. |
@@ -94,9 +94,9 @@ Sources: `SceneTreeView.cpp`, `SceneTreeModel.cpp`, `SceneFilter.cpp`,
 |---|---|---|
 | Geographic latitude/longitude/name | Available | Native world fields, typed dialog. |
 | Solar position azimuth/elevation/DNI | Available | Shared authored SunPosition. |
-| Solar calculator date/time/location | Partial | Existing sunpos calculation and explicit UTC; old world map, graphical sun positions and time controls not restored. |
+| Solar calculator date/time/location | Available with differences | Existing sunpos calculation, world map, UTC controls and horizontal/equatorial plots; historical interactive 3D diagrams not reproduced. |
 | Sunshape pillbox, Gaussian, Buie | Available in supported native grammar | Same numerical models; verify UI fields against fixtures. |
-| Sun aperture exclusions | Partial | Authored excluded paths via form; rename, move and delete keep paths consistent. Old interactive selection workflow remains. |
+| Sun aperture exclusions | Available | Tree-based Add/Remove and authored paths; rename, move and delete keep paths consistent. |
 | Air vacuum, exponential, Mirval, polynomial | Available in supported grammar | Scientific attenuation distinct from illustrative Filament haze. |
 | Terrain grid size, subdivisions, fill, grid | Available | Display-only terrain; scientific ground requires authored optical surface. |
 | File-backed terrain | Missing | Native GUI currently rejects external terrain. Restore loading, scale and orientation; do not invent terrain geometry. |
@@ -166,7 +166,7 @@ candidate `main.cpp`, `experiments/renderer/embedded/Navigation.h`,
 | Flux target surface and side | Implemented for supported shapes | Select eligible surface from tree or preselected scene occurrence; explicit front/back. |
 | Flux grid resolution, calculations and heatmap | Available for supported rectangular profiles | Uses actual hits and existing cell-area routine; compares incident count prior to publication. |
 | Flux sphere/cylinder and nonrectangular profiles | Partial | Rectangular spherical and uncapped cylindrical UV domains use the existing faceted areas with angular cells at most 30 degrees. Clipped and capped domains remain unsupported. |
-| Flux cumulative append | Missing | Requires exact ray/power weighting semantics, not averaging heatmaps. |
+| Flux cumulative append | Windows visual and automated acceptance passed | Appends raw compatible UV counts, normalizes by total primary rays, advances to unused seeds and resets incompatible series. |
 | Flux min/max, integrated power, grid-average | Available | Same grid statistics; faceted cell areas explicitly retained. |
 | Max flux coordinate, U/V slice graphs, zoomable chart | Implemented, validation pending | Peak cell center, U/V slice curves with crosshairs, heatmap zoom and pan. |
 | Flux TSV matrix | Available | Same writer, full precision rows. |
@@ -256,7 +256,9 @@ scientific algorithm, renderer ABI or test framework.
 
 **Current consolidated patch (validation pending):** independent rename, move to group, sibling order, component exchange and safe clipboard asset base; project-file drop, persisted window/splitters and ray/seed/aperture-grid settings. Moves preserve local transforms, not world placement across different parents. Move rather than cut/paste to preserve existing aperture exclusions. The existing native presentation test exercises the authored transactions without additional production instrumentation. Three-platform CI passed the preceding revision; it does not validate this patch.
 
-**Consolidated follow-up (Windows automated acceptance passed; desktop correction pending):** Windows reported 51/51 active native CTests passed after the prior patch and include correction. This patch implements bounded linked surface insertion and unlink, single-node drag/drop, independent optical arrays, planar heliostat field generation, Screen ray sample append, cumulative flux for compatible runs, angular UV units and solar coordinate diagrams. The maintainer confirmed the Release build, all 51 CTests and exact native ten-million-ray grid. Visual review found repeated flux Run did not append: Append was initially unchecked and a repeated fixed seed was rejected. The correction enables Append after a successful run, advances to unused seeds, displays cumulative rays/hits and the last actual seed, and disables incompatible append when the target/side/grid changes. Desktop verification of the correction remains pending. No claim of full application parity is made.
+**Consolidated follow-up (Windows automated acceptance passed; desktop correction pending):** Windows reported 51/51 active native CTests passed after the prior patch and include correction. This patch implements bounded linked surface insertion and unlink, single-node drag/drop, independent optical arrays, planar heliostat field generation, Screen ray sample append, cumulative flux for compatible runs, angular UV units and solar coordinate diagrams. The maintainer confirmed the Release build, all 51 CTests and exact native ten-million-ray grid. Visual review found repeated flux Run did not append: Append was initially unchecked and a repeated fixed seed was rejected. The correction enables Append after a successful run, advances to unused seeds, displays cumulative rays/hits and the last actual seed, and disables incompatible append when the target/side/grid changes. Maintainer confirmed all 51 CTests and the consolidated visual checks, including the flux correction and automatic tracker changes. No claim of full application parity is made.
+
+**Staged installation follow-up:** editing a uniquely owned named (DEF) Sun must preserve its definition name and update the trackers automatically, without forcing a project rewrite or unlink. Named nested fields (such as SunPosition) retain their identity too. Components actually shared via USE remain protected. The existing native presentation regression covers these cases. All 51 Windows CTests, the staged installation's exact native ten-million-ray benchmark and the Christmas field visual validation passed. Same-revision Linux and macOS package validation remains pending.
 
 **Remaining consolidated product work:**
 
@@ -295,3 +297,30 @@ the build outputs, loads that staged bridge with the existing ABI test, and
 inspects binary dependencies for Coin/SoQt. This is not a GPU rendering or GUI
 acceptance test. Run the workflow explicitly on the development branch before
 merging; no installer publication is enabled by this change.
+
+
+### M4.5 completion review
+
+The latest Windows local acceptance covers automatic tracking and cumulative
+flux. The active application and bridge build Qt/Eigen/Filament without
+Coin3D/SoQt. A review of production packaging revealed that the older release
+workflow still built compatibility dependencies, selected Qt 6.6.3 on Unix,
+and blocked even manual package rehearsal; Linux Qt deployment and the macOS
+file-open event/Info.plist integration were absent from the native target.
+The corrective patch restores Qt-only relocatable ELF packaging, uses the
+same Qt 6.10.1 and macOS 26 baseline as ordinary CI, consolidates only native
+macOS runtime libraries with the existing bundle deployment tools, restores
+native document-open dispatch (including script edit, not execution), and
+uses X11/XWayland if available on Linux. Pure Wayland native-window support
+remains outstanding. Package checks reject legacy runtime binaries; the
+manual release workflow can build artifacts without publishing, while actual
+tag-triggered publication remains blocked. These corrections require local
+Windows and then same-revision Linux/macOS package validation.
+
+The remaining product gaps above are real differences, not evidence that the
+scientific solver should be duplicated or that all historical tools must
+be ported. Full parity, actual large-field responsiveness, cross-platform
+packaging, and scientific release acceptance remain open. The maintainer
+must explicitly accept any deferred user-facing functionality before closing
+M4.5. The 51 native CTests and previous exact native 10M reference demonstrate
+their covered contracts, not all historical scientific model combinations.
