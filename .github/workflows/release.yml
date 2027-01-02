@@ -22,7 +22,8 @@ jobs:
     steps:
       - name: Confirm nonpublishing package rehearsal
         if: github.event_name == 'workflow_dispatch'
-        run: echo "Manual rehearsal: package artifacts only; publication disabled."
+        run: |
+          echo "Manual rehearsal: package artifacts only; publication disabled."
       - name: Checkout explicitly tagged release
         if: github.event_name == 'push'
         uses: actions/checkout@v5
