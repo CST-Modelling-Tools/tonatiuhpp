@@ -1,5 +1,8 @@
 # M4 — Scientific architecture independence from Coin3D
 
+**Final acceptance:** M4.1–M4.6 are closed. The ordinary GUI/CLI, native document, scientific preparation/execution and Filament presentation no longer build or load Coin3D or SoQt. See [the v0.2.0.0 acceptance record](release-acceptance-v0.2.0.0.md) for the fresh 500M numerical/spatial review, repeatability, Windows validation, three-platform rehearsal and explicitly accepted inconclusive performance verdict. The following sections preserve the migration history, not active dependency requirements. The build process is described in [developer setup](developer-setup.md).
+
+
 ## Decision and audited baseline
 
 Source archive `tonatiuhpp-v0.1.8.33-m4-baseline-46f989b4.zip`, embedded Git archive commit `46f989b4442fe7d893ab45dd0228c830aca17b80`. Archive CRC verification passed. This is the locally accepted M3 baseline, not a published release. Review scope: active scientific kernel, numerical library, simulation, headless and scripting services, official plugins and the native/Filament presentation boundary. This is a source review, not a runtime dependency measurement or validation of a new implementation.

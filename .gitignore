@@ -117,20 +117,6 @@ ui_*.h
 *.db-wal
 *.db-shm
 
-# --- Third-party builder outputs ---
-third_party/_build/
-third_party/_install/
-third_party/*/.ok
-# If you mirror whole repos under _build/src, ignore their VCS/docs/extras:
-third_party/*/src/*/.git
-third_party/*/src/*/.github/
-third_party/*/src/*/docs/
-third_party/*/src/*/examples/
-third_party/*/src/*/tests/
-
-# --- Auto-written hints (from build_deps.py) ---
-cmake/LocalDepsHints.cmake
-
 installer/packages/com.tonatiuhpp.app/data/
 installer/output/
 installer/repositories/

@@ -1,5 +1,16 @@
 # Current Tonatiuh++ architecture
 
+## Current architecture — v0.2.0.0 native application
+
+The active CMake graph builds `TonatiuhppLibraries` (Qt/Eigen scientific geometry, materials, trackers, project interpretation and prepared simulation), `TonatiuhNativeApplication` (shared scientific session, CLI/script and result services), `tonatiuhpp-cli` and `tonatiuhpp-gui` (Qt Widgets). The GUI uses the separate Filament C ABI bridge for GPU presentation; the optical model and the ray tracer do not use GPU render geometry or shadows. The native document is the authoritative authored state, with validated transactional editing, automatic tracker placement updates and one scientific execution implementation. A headless configuration does not require Filament.
+
+Coin3D and SoQt are not production dependencies. Legacy ASCII project interpretation does not require their libraries. The former third-party source bootstrap is retired; use [developer setup](developer-setup.md). Arbitrary legacy binary plugins and some specialized workflows are not supported; consult [GUI functionality parity](gui-functionality-parity.md) and the [accepted release evidence](release-acceptance-v0.2.0.0.md). Filament v1.82.0 and Qt 6.10.1 are the tested release kits. M4 is closed with reviewed scientific differences and an explicit performance uncertainty decision; publication is separate.
+
+## Historical architecture and migration records
+
+The sections below describe intermediate and previous-release implementations, not the current dependency graph or active target list. Their recorded conclusions and evidence remain historical.
+
+
 ## Optional relocatable Filament viewport (M3.7 candidate)
 
 The native GUI may stage the separate C ABI v5 bridge and its five precompiled

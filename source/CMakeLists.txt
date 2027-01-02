@@ -1,6 +1,6 @@
 # Component build files already require 3.28; declare the real minimum here.
 cmake_minimum_required(VERSION 3.28)
-project(TonatiuhPP VERSION 0.1.8.32 LANGUAGES CXX)
+project(TonatiuhPP VERSION 0.2.0.0 LANGUAGES CXX)
 
 # Name of the main GUI target (used for install-time deployment; logical target name)
 set(MAIN_APP_TARGET "tonatiuhpp-gui")
@@ -107,7 +107,7 @@ endif()
 # ----------------------------
 set(CMAKE_FIND_PACKAGE_PREFER_CONFIG TRUE)
 
-# If LocalDepsHints.cmake defined Qt6_DIR, backfill component dirs
+# If a user supplies Qt6_DIR, backfill component dirs
 if(DEFINED Qt6_DIR)
   get_filename_component(_qt_libcmake "${Qt6_DIR}" DIRECTORY)     # …/lib/cmake
   get_filename_component(_qt_lib     "${_qt_libcmake}" DIRECTORY) # …/lib

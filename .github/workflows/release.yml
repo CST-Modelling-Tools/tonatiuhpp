@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       fake_tag:
-        description: "Simulated tag (e.g., v0.1.8.16)"
+        description: "Simulated tag (e.g., v0.2.0.0)"
         required: true
         type: string
 

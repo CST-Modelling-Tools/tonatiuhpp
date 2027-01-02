@@ -56,7 +56,7 @@ else()
 endif()
 install(FILES ${_filament_runtime_files} DESTINATION "${_filament_install_dir}")
 # Release packaging collects the resolved Clang runtime as real SONAME
-# files. Install privately next to the existing Qt/Coin libraries, where
+# files. Install privately next to the Qt libraries, where
 # the Linux install-time RUNPATH relocation will find them.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   foreach(_name IN ITEMS libc++.so.1 libc++abi.so.1 libunwind.so.1)

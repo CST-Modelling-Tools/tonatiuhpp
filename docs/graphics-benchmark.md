@@ -1,5 +1,8 @@
 # Native graphical performance benchmark (M3)
 
+> Historical graphics measurements from the Coin/SoQt-based releases. Their dependency bootstrap, patches and instrumentation are no longer part of v0.2.0.0's source-build workflow; consult Git history to reproduce those old releases. See [current developer setup](developer-setup.md).
+
+
 **Current boundary:** optional graphics measurements run against the separate, noninstalled `tonatiuhpp-gui-acceptance` test host, built with `BUILD_TESTING=ON` and `TONATIUHPP_ENABLE_GUI_BENCHMARK=ON`. Internal render-action and construction diagnostics have been removed; old diagnostic commands and recorded results below are historical. The normal application is not instrumented for benchmarks.
 
 The benchmark is intended for engineering comparisons of Coin/SoQt visualization, not scientific acceptance. It is not a new viewer or a new ray tracer. Configure the GUI with `BUILD_TESTING=ON` and `TONATIUHPP_ENABLE_GUI_BENCHMARK=ON`; the latter option defaults to OFF. The instrumentation is preprocessed out of ordinary GUI builds. The scientific kernel, script runtime and CLI are unmodified. Do not enable the benchmark in release packaging.
@@ -283,9 +286,9 @@ explicit rendering-call times of 53.747 ms and 74.396 ms respectively.
 These are development experiments, not controlled cross-version release
 speed or scientific acceptance verdicts.
 
-The dependency manifest pins SoQt to commit
+At the time of this experiment, the dependency manifest pinned SoQt to commit
 cfc4fee34d003aa454aa55159828081fc7cbbe38 (v1.6.4). The combined patch
-is maintained under third_party/patches; no SoQt fork is required.
+was maintained under third_party/patches; it is now retired from the current source tree.
 The dependency builder validates exact patched Git tree identity and
 includes patch bytes and pinned revisions in managed dependency cache
 markers. It rejects unexpected modifications and mismatched revisions

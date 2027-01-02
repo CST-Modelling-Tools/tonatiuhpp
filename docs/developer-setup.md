@@ -1,59 +1,77 @@
-# Developer setup and tests
+# Build Tonatiuh++ from source
 
-## Prerequisites and configuration
+Tonatiuh++ v0.2.0.0 uses C++20, CMake 3.28 or newer, Qt 6, Eigen and, for the graphical application, Google Filament. Coin3D, SoQt, simage and Boost are not required. There is no project-local third-party source build or dependency bootstrap manifest. Obtain Qt and Eigen through the normal SDK/package-manager installation; the Filament bridge is built separately against the official verified Filament SDK.
 
-Tonatiuh++ uses CMake and C++20, Qt 6, Coin3D, SoQt, Eigen, and other dependencies configured by the repository. The source of truth for exact dependencies and versions is `source/CMakeLists.txt`, `scripts/build_deps.py`, and `.github/workflows/ci.yml`.
+## Supported release configurations
 
-Doxygen is **not** a prerequisite for building Tonatiuh++, generating `third_party` dependencies, running tests, or building the Sphinx runtime help. The dependency manifest `third_party/deps.yaml` intentionally disables optional documentation generation in simage, Coin, and SoQt; retain those `*_BUILD_DOCUMENTATION=OFF` settings when bootstrapping dependencies. Runtime help is generated separately with `python scripts/build_runtime_help.py` (see `help/README.md`).
+| Platform | Architecture | Toolchain |
+|---|---|---|
+| Windows | x64 | MSVC, Windows SDK, Qt 6.10.1 MSVC x64 |
+| Ubuntu 26.04 LTS | x64 | C++20 compiler for the application; Clang/libc++ 21 for the official Filament SDK; Qt 6.10.1 |
+| macOS 26 | arm64 | Xcode command-line tools, Qt 6.10.1 |
 
-Keep personal SDK locations and installation directories outside tracked `.vscode/settings.json`: use a local, untracked `CMakeUserPresets.json` or CMake command-line cache arguments instead. Do not edit third-party dependencies or the scientific reference files just to get a build to pass.
+Use Eigen 3-compatible headers (CI downloads Eigen 5.0.0 on Windows; system Eigen packages on Linux/macOS). The official Filament v1.82.0 SDK is selected and digest-verified by `experiments/filament/prepare_ci_sdk.py`. Do not mix runtime material packages from a different SDK or a different Qt kit. The GUI does not require the SDK at runtime. Previous Ubuntu releases and other architectures are not validated release configurations.
 
-## Windows (VS Code / PowerShell)
-
-From the repository root, with the project's dependencies already configured:
-
-```powershell
-cmake -S source -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON
-cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
-```
-
-Use your existing configured `build` directory when it already works; reconfiguring is not required for documentation-only changes. A clean configure may download GoogleTest through CMake `FetchContent` unless a compatible local `GTest` package is available.
-
-For targeted scientific/headless tests:
-
-```powershell
-ctest --test-dir build -C Release -R '^(scientific[.]|headless[.])' --output-on-failure
-```
-
-CTest labels overlap; use the full CTest run for an authoritative complete result.
-
-## Linux / macOS
-
-The CI workflow configures a Release Ninja build and runs CTest on each platform. Developer configuration is equivalent once the local dependencies and platform-specific packages are installed:
+Use Python 3.12 or newer for the build helpers, Ninja, Git and GitHub CLI (`gh`, authenticated for SDK download). From the repository root in an activated Python virtual environment:
 
 ```sh
-cmake -S source -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+python -m pip install -r requirements-build.txt
 ```
 
-## GUI, standalone headless, and installation
+Doxygen is not required. Runtime help uses Sphinx separately. On Windows open an x64 Developer PowerShell for Visual Studio so the MSVC compiler, linker and SDK headers are on the process environment. On macOS install Xcode command-line tools and `brew install eigen ninja`. On Ubuntu 26.04 install the numerical and graphics build prerequisites used by the release workflow:
 
-The normal build produces **`tonatiuhpp-gui`** and **`tonatiuhpp-cli`** (`.exe` on Windows) with one shared scientific kernel. On Windows Release, both executables and required DLLs live under `build/bin/Release/`. The CLI is a standalone QCoreApplication program and does not take the old `--headless` switch. The GUI cannot be used as an alternative headless CLI.
+```sh
+sudo apt-get update
+sudo apt-get install libeigen3-dev ninja-build clang-21 libc++-21-dev libc++abi-21-dev libgl-dev libglx-dev libegl-dev libx11-dev libxcb1-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 pkg-config
+```
 
-Typical build-tree checks from the repository root:
+The workflows in `.github/workflows/ci.yml` and `.github/workflows/release.yml` remain the authoritative platform-specific dependency and packaging recipes. No legacy dependency build is required.
+
+## Graphical application and CLI
+
+Use the single source-build helper, which delegates to the existing SDK verification and release-runtime preparation tools, then builds and tests the project with CMake. Set `QT_ROOT_DIR` to your installed Qt prefix or pass `--qt`. Supply `--eigen` only if Eigen cannot be found by CMake. For example, on Windows:
 
 ```powershell
-& .\build\bin\Release\tonatiuhpp-cli.exe --help
-& .\build\bin\Release\tonatiuhpp-cli.exe validate-scene .\examples\benchmarks\cylinder.tnhpp
-& .\build\bin\Release\tonatiuhpp-gui.exe
+python scripts/build_from_source.py --qt C:/Qt/6.10.1/msvc2022_64 --eigen C:/eigen-3.4.1
 ```
 
-Changing the installed command names is intentional. Scripts, shortcuts, and file associations must reference the new names; no old executable aliases are installed.
+On Linux/macOS, substitute the actual Qt installation prefix (the official Qt SDK layout):
 
-Build-tree tests are **not** a substitute for installed-runtime or real interactive GUI testing. If installed-runtime validation is needed, install to a disposable directory and verify both binaries, native dependencies, plugin discovery, GUI startup and shutdown, and export behavior. Do not install over a working copy during routine refactoring.
+```sh
+python scripts/build_from_source.py --qt "$QT_ROOT_DIR"
+```
 
-For delivery configurations, CMake uses `-DBUILD_TESTING=OFF` to exclude test-only binaries and the opt-in native GUI acceptance driver. The release workflow already passes this flag; its P2 installation and three-platform checks require independent validation. No public release is planned as part of routine code cleanup.
+The helper builds the pinned SDK bridge and matching materials under `build-native-filament/` (or the sibling of a custom `--build-dir`), collecting reviewed redistribution notices with the existing packaging helper. It does not compile Filament itself. To avoid a new download or build, supply an already verified SDK via `--filament-sdk`, or reuse a complete runtime prepared with that same Qt kit via `--filament-runtime` and `--filament-notices`. For subsequent rebuilds using the default paths:
 
-See [Scientific validation](scientific-validation.md) for regression and reference-integrity checks, and [Continuous integration](change-aware-ci.md) for the hosted test policy.
+```sh
+python scripts/build_from_source.py --qt "$QT_ROOT_DIR" --filament-runtime build-native-filament/runtime --filament-notices build-native-filament/notices
+```
+
+Use PowerShell's `$env:QT_ROOT_DIR` rather than the shell expansion above on Windows. Set a different build directory with `--build-dir` (use a fresh directory when switching generators, compilers or SDKs). For release packaging add `--no-tests` to exclude test targets. For raw CMake equivalent commands, configure `source` with `-DCMAKE_PREFIX_PATH=<Qt prefix>`, `-DTONATIUHPP_FILAMENT_RUNTIME_DIR=<prepared runtime>`, `-DTONATIUHPP_FILAMENT_NOTICES_DIR=<reviewed notices>` and the desired generator, then build and test in Release.
+
+## Scientific/headless-only build
+
+The same library and CLI can be built without Filament or Qt Widgets:
+
+```sh
+python scripts/build_from_source.py --qt "$QT_ROOT_DIR" --headless --build-dir build-headless
+```
+
+The corresponding CMake options are `-DTONATIUHPP_NATIVE_CLI_ONLY=ON -DTONATIUHPP_NATIVE_GUI=OFF`. Qt Core/Gui/Qml and Eigen remain required.
+
+## Validation and installation
+
+The Windows Release executables and library are under `build-native/bin/Release/`. Put Qt's bin directory on PATH for direct build-tree execution (CTest supplies its runtime environment).
+
+```powershell
+ctest --test-dir build-native -C Release --parallel 4 --output-on-failure --no-tests=error
+python tests/scientific/verify_reference_v2.py
+& .\build-native\bin\Release\tonatiuhpp-cli.exe --help
+& .\build-native\bin\Release\tonatiuhpp-gui.exe
+```
+
+Run `python scripts/build_runtime_help.py` before installation. Use a disposable staging directory with `cmake --install build-native --config Release --prefix <staging-directory>`. Follow [installer preparation](../installer/README.md) to deploy Qt, Filament and platform-specific runtime components for distribution. A CTest pass does not replace installed-runtime or interactive GUI acceptance.
+
+If upgrading a development checkout from the Coin-based release, archive the obsolete local `third_party/` directory and generated `cmake/LocalDepsHints.cmake` outside the repository; they are no longer used. Do not copy their libraries to the new installation or reuse old Coin-era CMake caches.
+
+See [scientific validation](scientific-validation.md) and [release policy](release-cycle-checklist.md). Do not regenerate the immutable scientific reference to make a test pass.

@@ -1,5 +1,10 @@
 # Tonatiuh++ testing architecture
 
+## Current native v0.2.0.0 candidate
+
+The maintainer's native Windows Release suite passed 51/51 CTests, with staged Windows GUI/Christmas field acceptance. The native and Filament hosted matrix and three-platform nonpublishing rehearsal passed before the final version/obsolete-build-tool cleanup. Previous Coin-based CTest inventories in this document are historical, not the expected inventory for the native graph. See [developer setup](developer-setup.md) and [release acceptance](release-acceptance-v0.2.0.0.md).
+
+
 ## Current production/test boundary (v0.1.8.33 candidate)
 
 Build with `BUILD_TESTING=ON` for independent tests; `TONATIUHPP_ENABLE_NATIVE_GUI_ACCEPTANCE=ON` enables the separate, noninstalled GUI acceptance host. The production GUI and CLI no longer contain hidden test drivers or signature export switches. Exact traces and ray histories use the bounded scientific harness linked against the shared scientific services. Actual CLI process repeatability uses public trace completion and exact canonical photon-export records and power. Installed GUI acceptance now checks actual relocated startup/liveness externally; dialog-level acceptance runs against the separate build-tree host compiled from the same GUI sources. Photon append rollback is tested independently and with real file failures; the old synthetic fault environment switches have been removed. Renderer features are not conditional on BUILD_TESTING. Earlier milestone-specific instrumentation commands and evidence below are historical, not instructions for enabling removed hooks. Native candidate validation is pending.
