@@ -602,7 +602,7 @@ jobs:
             throw "Eigen headers missing after copy: expected $(Join-Path $eigenRoot 'Eigen\Core')"
           }
 
-          "TONATIUH_EIGEN_ROOT=$eigenRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "EIGEN3_ROOT=$eigenRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Prepare official Filament SDK
         shell: pwsh
