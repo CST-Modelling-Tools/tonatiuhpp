@@ -6,7 +6,24 @@ Accepted by the maintainer on 2027-01-02. The candidate is not yet published. Th
 
 - Windows: 51/51 CTests passed; staged GUI and actual Christmas field, including Sun edit and automatic tracker changes, passed visual acceptance.
 - [Native CI 53223596580](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/53223596580) passed on Windows, Ubuntu 26.04 and macOS; [release rehearsal 53225619404](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/53225619404) at the above source SHA passed all three platform package jobs, publication skipped.
+- The final v0.2.0.0 clean-source local build and all 51 CTests passed. On source commit `d38282bcd9579ca30cd704937f4ec28946e2deeb`, [final CI 53233515083](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/53233515083) completed all three native application/Filament jobs successfully. [Final release rehearsal 53233540607](https://github.com/CST-Modelling-Tools/tonatiuhpp/actions/runs/53233540607) completed Windows x64, Linux x64 and macOS arm64 packaging and the rehearsal gate successfully; the publish job was skipped.
 - Physical Linux/macOS GUI use is not claimed to have been visually tested. Known product gaps are documented in [GUI functionality parity](gui-functionality-parity.md).
+
+
+### Retained versioned package artifacts
+
+The final rehearsal reported the following six artifacts (GitHub artifact IDs; archive digests are recorded by GitHub, not the individual installer checksums). The release jobs generated separate SHA-256 files for distribution files. Download and preserve the artifacts before expiry.
+
+| Artifact | ID |
+|---|---:|
+| asset-windows | 18438114936 |
+| asset-Linux | 18439104566 |
+| asset-macos-arm64 | 18440105421 |
+| ifw-repository-windows | 18439586476 |
+| ifw-repository-linux | 18438823258 |
+| ifw-repository-macos | 18439373920 |
+
+The rehearsal was a package build and staged-runtime validation, not a live update of an existing installation. The v0.1.8.32 MaintenanceTool-to-v0.2.0.0 upgrade against a staged IFW repository and physical Linux/macOS desktop association/interaction checks have not been independently demonstrated. Do not equate packaging success with those checks.
 
 ## Full scientific comparison
 
@@ -49,4 +66,4 @@ The maintainer accepts the unresolved measurement risk as allowed in [release po
 
 ## Closure and remaining release work
 
-M4.6 and M4 are closed. The maintainer selected v0.2.0.0 instead of v0.1.8.33 for the architectural transition. Prepare version metadata, retire the obsolete dependency bootstrap and validate a fresh native source build using the new instructions. Rehearse the final versioned packages and confirm same-revision CI before explicitly authorizing publication. No merge, tag or publication is authorized by this acceptance record. The existing citation DOI is retained pending confirmation of its applicability to this release.
+M4.6 and M4 are closed. The maintainer selected v0.2.0.0 instead of v0.1.8.33 for the architectural transition. Version metadata, obsolete dependency removal, clean native source build, local regression and same-revision CI and versioned rehearsal have been completed. The scientific/performance measurements above apply to the previously rehearsed architecture, with no numerical source or reference change in the version/cleanup commit. The final release-notes and publication-guard changes do not modify build/packaging payload recipes or scientific code. Review the final diff, retain the rehearsal artifacts, review outstanding installed-update/desktop limitations with the maintainer, and verify the eventual merged tree before authorizing a real version tag. Manual rehearsal continues to skip publication; a real version tag must identify the current master commit and matching project version and release notes. The existing citation DOI is retained; applicability to this release was not independently verified. No merge, tag or publication is authorized by this acceptance record.

@@ -19,10 +19,9 @@ path in the environment. The existing IFW staging copies the install tree;
 macOS deployment includes the bridge in its runtime audit and Linux checks
 its dynamic dependencies. The approved Linux build and release baseline is
 Ubuntu 26.04 LTS; older Linux distributions are no longer guaranteed for the
-new release. The three-platform rehearsal passed for the accepted native revision; final versioned rehearsal and publication remain pending. The native release is Filament-only; Coin3D and SoQt are no longer
+new release. The final versioned three-platform rehearsal passed at `d38282bc`; publication remains pending. The native release is Filament-only; Coin3D and SoQt are no longer
 production targets or required package runtimes. The release workflow permits
-nonpublishing manual rehearsal, but actual tag-triggered publication remains blocked
-until a separately authorized publication change. See [source build instructions](../docs/developer-setup.md).
+nonpublishing manual rehearsal without publication. Actual publication requires a separately approved real version tag identifying current master, matching the source version and having release notes. See [source build instructions](../docs/developer-setup.md).
 
 
 This directory contains the minimal Qt Installer Framework (Qt IFW) foundation for Tonatiuh++.

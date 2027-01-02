@@ -21,7 +21,7 @@ This folder documents **the current codebase**, not the sequence of changes used
 - [v0.1.8.30 release notes](release-notes-v0.1.8.30.md) and [acceptance record](release-acceptance-v0.1.8.30.md) document the previous published release.
 - [v0.1.8.31 release notes](release-notes-v0.1.8.31.md) and [acceptance record](release-acceptance-v0.1.8.31.md) document the published stable release.
 - [v0.1.8.32 release notes](release-notes-v0.1.8.32.md) and [candidate acceptance record](release-acceptance-v0.1.8.32.md) document the latest published stable release.
-- [v0.2.0.0 acceptance record](release-acceptance-v0.2.0.0.md) documents the native candidate and remaining publication gate.
+- [v0.2.0.0 release notes](release-notes-v0.2.0.0.md) and [acceptance record](release-acceptance-v0.2.0.0.md) document the validated native candidate and remaining publication gate.
 - [Desktop integration](desktop-integration.md) documents platform installation and file associations.
 - [Graphics benchmark](graphics-benchmark.md), [render diagnostics](render-diagnostics.md) and [instancing experiment](instancing-experiment.md) document optional development benchmarks.
 

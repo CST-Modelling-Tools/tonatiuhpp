@@ -20,13 +20,31 @@ jobs:
   native-release-gate:
     runs-on: ubuntu-26.04
     steps:
-      - name: Allow nonpublishing package rehearsal only
+      - name: Confirm nonpublishing package rehearsal
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "Manual rehearsal: package artifacts only; publication disabled."
+      - name: Checkout explicitly tagged release
+        if: github.event_name == 'push'
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release tag, master revision and release notes
+        if: github.event_name == 'push'
+        shell: bash
         run: |
-          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
-            echo "Native release acceptance is pending. Tag-triggered publication remains blocked."
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/tags/$GITHUB_REF_NAME" || "$GITHUB_REF_NAME" != v* ]]; then
+            echo "Publication requires an explicit version tag." >&2
             exit 1
           fi
-          echo "Manual rehearsal: package artifacts only; publication disabled."
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/master)" ]]; then
+            echo "The release tag must identify the current master commit." >&2
+            exit 1
+          fi
+          version="$(python3 installer/sync_ifw_metadata.py --check-tag "$GITHUB_REF_NAME" --print-version)"
+          test -s "docs/release-notes-v${version}.md"
+          echo "Release tag and master revision validated: $GITHUB_REF_NAME"
   build-and-package:
     needs: native-release-gate
     strategy:
@@ -685,7 +703,7 @@ jobs:
           path: installer/repositories/windows/
 
   publish:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs:
       - build-and-package
       - build-windows-installer
